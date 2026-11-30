@@ -15,7 +15,7 @@ import {generationSimulator} from '../src/simulator-store.ts';
 import {createSimulation,getSimulation} from '../src/simulation-history.ts';
 import {rebuildSimulationSource} from '../src/simulation-reprocessing-source.ts';
 import {baselineMonth} from '../public/simulator-monthly.js';
-import {digits} from '../src/domain.ts';
+import {digits,MAX_ROWS} from '../src/domain.ts';
 
 const enabled=!!process.env.MONGODB_URI&&!!process.env.MONGODB_TEST_URI_2&&!!process.env.MONGODB_TEST_URI_3;
 const actor={_id:'storage-workflow-admin',role:'admin',name:'Equipe sintética',email:'storage-workflow@example.test'};
@@ -64,7 +64,7 @@ test('três MongoDB preservam importação, reconsulta parcial, histórico, DRE,
     await t.test('tamanho previsto aceita UTF-8 e bloqueia subdeclaração antes de gravar o chunk',async()=>{
       const bytes=payloadBytes([unicodeRow]),input={clientId,importId:randomUUID(),fileName:'unicode-sintetico.csv',expectedRows:1,issuerUf:'MG'};
       assert(bytes>JSON.stringify(unicodeRow).length+1);assert(bytes>4096);
-      for(const invalid of [null,0,-1,1.5,'100',NaN,Infinity,50000*65536+1]){
+      for(const invalid of [null,0,-1,1.5,'100',NaN,Infinity,MAX_ROWS*65536+1]){
         await assert.rejects(createLookup(actor,{...input,expectedPayloadBytes:invalid},SALES_MODE),(error:any)=>error.code==='VALIDATION');
       }
       const underestimated=await createLookup(actor,{...input,expectedPayloadBytes:bytes-1},SALES_MODE);
