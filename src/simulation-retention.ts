@@ -67,7 +67,5 @@ export async function retainLatestAnalysisSimulation(actor:LookupActor,input:Ret
     await reprocessing.deleteMany(scope({childId:row._id}));
     await(await collection('analysisGenerationRequests')).deleteMany(scope({analysisId,simulationId:row._id}));
   }
-  // Current Fiscal and Accounting live in analyses; revisions no longer retain copies of their payloads.
-  const revisions=await(await collection('analysisRevisions')).deleteMany(scope({analysisId,clientId}));
-  return {analysisId,clientId,currentId,removed,removedRevisions:revisions.deletedCount};
+  return {analysisId,clientId,currentId,removed,removedRevisions:0};
 }

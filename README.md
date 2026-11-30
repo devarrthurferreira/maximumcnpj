@@ -1,4 +1,6 @@
-# Maximum CNPJ · v0.62.3
+# Maximum CNPJ · v0.62.4
+
+As planilhas CSV, XLSX e XLS de entradas e saídas aceitam até **15 MiB por arquivo** e **80.000 linhas de dados**. Um arquivo recusado pode ser selecionado novamente no mesmo cartão. As alterações de regime, as novas importações e os salvamentos preservam no banco os preenchimentos anteriores por competência do Fiscal e do Contábil. A geração da DRE mantém a última DRE por empresa e conserva as revisões dos setores.
 
 Em **Relatórios**, use **Gerar DRE** na empresa ou em **Preenchimento por setor**. O Fiscal e o Contábil oferecem **Salvar e gerar DRE**. Os valores por competência já cadastrados são mantidos ao concluir. A geração confere a revisão salva e o simulador carrega as despesas dos meses correspondentes. Para empresas que usam a análise por setor, **Salvar Contábil e gerar DRE** no simulador grava as despesas alteradas na respectiva competência e usa o Fiscal salvo. **Calcular prévia** permite experimentar ajustes. Um rascunho contábil com todos os campos dos meses lançados é concluído com os próprios valores salvos. Se um mês tiver campos em aberto, a tela orienta a completar o preenchimento. Ao abrir a DRE atual com permissão de edição, o sistema confere os setores da empresa e salva uma nova DRE quando os valores mudaram. Uma emissão parcial exige confirmação. Quem tem acesso de consulta pode abrir a última DRE salva.
 

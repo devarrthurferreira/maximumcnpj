@@ -1,6 +1,13 @@
-export const VERSION = '0.62.3';
+export const VERSION = '0.62.4';
 export const MAX_ROWS = 80_000;
 export const MAX_COLUMNS = 80;
+export const SPREADSHEET_LIMIT_MIB = 15;
+
+export function assertSpreadsheetSize(bytes: number): void {
+  if (bytes > SPREADSHEET_LIMIT_MIB * 1024 * 1024) {
+    throw new Error(`Arquivo acima de ${SPREADSHEET_LIMIT_MIB} MiB. Divida a planilha.`);
+  }
+}
 export type Status = 'OPTANTE' | 'NAO_OPTANTE' | 'NAO_CONFIRMADO';
 export type Row = { index: number; values: string[]; original: string; name: string; cnpj: string; valid: boolean; reason: string | null; duplicate: boolean; warnings: string[] };
 export type Result = { cnpj: string; name: string | null; status: Status; mei: boolean | null; reason: string | null; rawSimples: unknown; rawMei: unknown; sourceCount: number; optionDate: string | null; meiDate: string | null; uf: string | null };

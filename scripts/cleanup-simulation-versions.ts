@@ -6,7 +6,7 @@ try{
     const simulations=await collection('simulations');
     const rows=await simulations.aggregate([{$match:scope({deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}})},
       {$group:{_id:'$clientId',count:{$sum:1}}},{$group:{_id:null,companies:{$sum:1},obsolete:{$sum:{$max:[0,{$subtract:['$count',1]}]}}}}]).toArray();
-    console.log(JSON.stringify({mode:'PREVIEW',...rows[0],revisionCopies:await(await collection('analysisRevisions')).countDocuments(scope()),
+    console.log(JSON.stringify({mode:'PREVIEW',...rows[0],preservedRevisions:await(await collection('analysisRevisions')).countDocuments(scope()),
       apply:'npm run cleanup:versions -- --apply'}));
   }else{
     const administrator=await(await collection('users')).findOne(scope({role:'admin',active:true}),{projection:{_id:1,role:1,name:1,email:1}});

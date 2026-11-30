@@ -83,6 +83,27 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       assert.equal(analysis.fiscal.revision,fiscalRevision+1);assert.equal(analysis.accounting.revision,accountingRevision+1);
     });
 
+    await t.test('primeira edição de registro anterior exige preservar os valores já gravados',async t=>{
+      const revisions=await collection('analysisRevisions'),key=scope({analysisId:analysis.id,revision:analysis.revision});
+      const original=await revisions.findOne(key);
+      await revisions.updateOne(key,{$unset:{snapshot:''}});
+      const next={...analysis.fiscal.data,salesAnnex:2};
+      const updateOne=Collection.prototype.updateOne;
+      const unavailable=t.mock.method(Collection.prototype,'updateOne',async function(this:Collection,filter:any,update:any,options:any){
+        if(this.collectionName==='analysisRevisions' && filter.analysisId===analysis.id)throw new Error('Histórico indisponível');
+        return updateOne.call(this,filter,update,options);
+      });
+      try{await assert.rejects(saveFiscal(next,false),/Histórico indisponível/);}
+      finally{unavailable.mock.restore();}
+      assert.deepEqual((await getAnalysis(analysis.id)).analysis.fiscal,analysis.fiscal);
+      const prior=structuredClone(analysis);await saveFiscal(next,false);
+      const archived=await revisions.findOne(key);
+      assert.equal(archived!._id,original!._id);
+      assert.deepEqual(archived!.snapshot.fiscal,prior.fiscal);
+      assert.deepEqual(archived!.snapshot.accounting,prior.accounting);
+      await saveFiscal(prior.fiscal.data,false);
+    });
+
     await t.test('Fiscal liga fontes reais da empresa e o Contábil confirma somente os meses preenchidos',async()=>{
       const imported=await importAnalysisGeneration(actor,analysis.id,{expectedSectorRevision:analysis.fiscal.revision,expectedConfigRevision:analysis.config.revision});
       analysis=imported.analysis;assert.equal(analysis.fiscal.data.generationId,imported.generationId);
@@ -244,7 +265,9 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
 
     await t.test('escopo, autoria, revisões compactas e leituras não executam migração global',async()=>{
       const revisions=await(await collection('analysisRevisions')).find(scope({analysisId:analysis.id})).toArray();
-      assert.equal(revisions.length,0,'As cópias de preenchimentos anteriores foram removidas.');
+      assert.ok(revisions.length>1);
+      assert.ok(revisions.some(row=>row.kind==='accounting' && row.snapshot.accounting.data.months.length));
+      assert.ok(revisions.some(row=>row.kind==='fiscal' && row.snapshot.fiscal.data.generationId));
       assert.equal(analysis.accounting.updatedBy.id,accountant._id);
       const count=await(await collection('analyses')).countDocuments(scope());
       await route('GET','/analyses');await route('GET','/simulations');assert.equal(await(await collection('analyses')).countDocuments(scope()),count);
@@ -302,7 +325,7 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       const otherBefore=structuredClone(await getAnalysis(legacyAnalysis.id)),unrelatedBefore=structuredClone(await getSimulation(unrelated._id));
       const id=analysis.id,body={expectedRevision:analysis.revision,confirmed:true},snapshots=await collection('simulations');
       const owned=await snapshots.find(scope({analysisId:id})).project({_id:1}).toArray();assert.ok(owned.length>=1);
-      assert.equal(await(await collection('analysisRevisions')).countDocuments(scope({analysisId:id})),0);
+      assert.ok(await(await collection('analysisRevisions')).countDocuments(scope({analysisId:id})));
       assert.ok(await(await collection('analysisGenerationRequests')).countDocuments(scope({analysisId:id})));
       await(await collection('simulationReprocessItems')).insertOne({_id:randomUUID(),...scope(),originalId:owned[0]._id,childId:owned.at(-1)!._id,status:'QUEUED',company:{name:'Somente resultado removido'}});
       const result=await route('DELETE',`/analyses/${id}`,body);assert.deepEqual(result,{deleted:true,id,clientId});
@@ -420,7 +443,7 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       const id=outsideAnalysis.id,updateOne=Collection.prototype.updateOne;let release!:()=>void,reached!:()=>void,held=false;
       const gate=new Promise<void>(resolve=>{release=resolve;}),blocked=new Promise<void>(resolve=>{reached=resolve;});
       const delayed=t.mock.method(Collection.prototype,'updateOne',async function(this:Collection,filter:any,update:any,options:any){
-        if(this.collectionName==='analysisRevisions' && update.$setOnInsert?.analysisId===id && !held){held=true;reached();await gate;}
+        if(this.collectionName==='analysisRevisions' && filter.analysisId===id && update.$set?.kind==='accounting' && !held){held=true;reached();await gate;}
         return updateOne.call(this,filter,update,options);
       });
       const slow=updateAnalysisSector(accountant,id,'accounting',{expectedSectorRevision:outsideAnalysis.accounting.revision,
@@ -515,7 +538,7 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       assert.equal(current.fiscal.revision,revision+1);assert.equal(current.fiscal.status,'DRAFT');assert.equal(current.fiscal.confirmation,null);
       assert.deepEqual(current.accounting,accounting);assert.deepEqual(await getSimulation(snapshot._id),snapshot);
       const revisionSaved=await(await collection('analysisRevisions')).findOne(scope({analysisId:current.id,revision:current.revision}));
-      assert.equal(revisionSaved!.data,undefined);assert.equal(current.fiscal.data.rbt12,120000);
+      assert.deepEqual(revisionSaved!.snapshot.fiscal,current.fiscal);assert.equal(current.fiscal.data.rbt12,120000);
       await assert.rejects(patch(current.fiscal.data,true),code('ANALYSIS_GENERATION_UNAVAILABLE'));
       await assert.rejects(patch(current.fiscal.data,false,revision),code('ANALYSIS_CONFLICT'));
       await assert.rejects(patch(current.fiscal.data,false,current.fiscal.revision,viewer),code('FORBIDDEN'));

@@ -27,7 +27,8 @@ self.onmessage = async ({data}) => {
   try {
     const parser = await import('./purchase-parser.js');
     if (data.action === 'open') {
-      if (data.buffer.byteLength > 10 * 1024 * 1024) throw new Error('Arquivo acima de 10 MiB. Divida o relatório.');
+      const D = await import('./domain.js');
+      D.assertSpreadsheetSize(data.buffer.byteLength);
       if (/\.csv$/i.test(data.name)) {
         book = null;
         csvSource = parser.decodePurchaseCsv(data.buffer, data.encoding);
@@ -35,7 +36,6 @@ self.onmessage = async ({data}) => {
         if (!data.automatic) self.postMessage({type:'sheets', sheets:['CSV'], encoding});
       } else if (/\.xlsx?$/i.test(data.name)) {
         csvSource = null;
-        const D = await import('./domain.js');
         if (/\.xlsx$/i.test(data.name)) D.inspectXlsxZip(data.buffer);
         if (!self.XLSX) importScripts('/vendor/xlsx.full.min.js');
         book = XLSX.read(data.buffer, {type:'array', cellFormula:true, cellDates:false, sheetRows:D.MAX_ROWS + 22});

@@ -315,7 +315,7 @@ async function cleanupVersions() {
   finally{setBusy(false);}
   try{await openList();}catch(caught){showError(caught);return;}
   if(error){showError(error);return;}
-  feedback(`Limpeza conferida em ${result.companies} empresa(s): ${result.removed} versão(ões) antiga(s) e ${result.removedRevisions} revisão(ões) removida(s). Os dados dos setores foram preservados.${result.failed.length?` Há ${result.failed.length} empresa(s) pendente(s); tente novamente para concluir.`:''}`,result.failed.length?'warning':'');
+  feedback(`Limpeza conferida em ${result.companies} empresa(s): ${result.removed} DRE(s) antiga(s) removida(s). O histórico do Fiscal e do Contábil foi preservado.${result.failed.length?` Há ${result.failed.length} empresa(s) pendente(s); tente novamente para concluir.`:''}`,result.failed.length?'warning':'');
 }
 
 function setDeleteBusy(value) {

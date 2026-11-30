@@ -17,7 +17,6 @@ export async function cleanupSavedVersions(actor:LookupActor,input:unknown){
     if(typeof clientId!=='string')continue;
     try{
       const before=await(await collection('simulations')).countDocuments(scope({clientId}));
-      const revisionsBefore=await(await collection('analysisRevisions')).countDocuments(scope({clientId}));
       const existing=known.get(clientId);let id=existing?._id;
       if(existing&&existing.activated===false){
         // The legacy bridge must adopt the last monthly inputs before its pointer is advanced and old rows removed.
@@ -35,7 +34,6 @@ export async function cleanupSavedVersions(actor:LookupActor,input:unknown){
       await cleanupAnalysisVersions(actor,id);
       result.companies++;
       result.removed+=Math.max(0,before-await(await collection('simulations')).countDocuments(scope({clientId})));
-      result.removedRevisions+=Math.max(0,revisionsBefore-await(await collection('analysisRevisions')).countDocuments(scope({clientId})));
     }catch(error:any){result.failed.push({clientId,code:typeof error?.code==='string'?error.code:'RETENTION_FAILED'});}
   }
   return result;

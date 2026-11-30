@@ -5,7 +5,7 @@ self.onmessage = async ({data}) => {
     const D = await import('./domain.js');
     if(data.action==='open') {
       filename=data.name;
-      if(data.buffer.byteLength>10*1024*1024) throw new Error('Arquivo acima de 10 MiB. Divida a planilha.');
+      D.assertSpreadsheetSize(data.buffer.byteLength);
       if(/\.csv$/i.test(filename)) { book=null; matrix=D.csvParse(new TextDecoder(data.encoding||'utf-8').decode(data.buffer)); self.postMessage({type:'sheets',sheets:['CSV']}); }
       else if(/\.xlsx$/i.test(filename)) {
         D.inspectXlsxZip(data.buffer);

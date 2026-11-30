@@ -295,6 +295,7 @@ async function ensureAnalysis(actor:LookupActor,clientId:string,year:2027|2028,s
       let snapshot;
       try{snapshot=await getSimulation(latest._id);}
       catch(error){if(error instanceof AppError && error.code==='NOT_FOUND')return;throw error;}
+      await preserveRevision(current);
       seedLegacy(current,snapshot,actor);
       if(difalPolicy)current.fiscal.data.difalPolicy=structuredClone(difalPolicy);
       const updated=await c.updateOne(scope({_id:item._id,revision:0,...active(),leaseOwner:owner,leaseUntil:{$gt:new Date()}}),
@@ -320,16 +321,26 @@ async function withAnalysis<T>(id:string,action:(item:Analysis,owner:string)=>Pr
   try{if(!deleting)await assertAnalysisNotDeleted(id);return await action(item as Analysis,owner);}
   finally{await c.updateOne(scope({_id:id,leaseOwner:owner}),{$unset:{leaseOwner:'',leaseUntil:''}});}
 }
-async function revisionAudit(item:Analysis,actor:LookupActor,kind:'config'|'fiscal'|'accounting'|'import'){
+// A revision is the committed state of both sectors. Save the raw stored months
+// before replacing them, including the first edit of a pre-existing analysis.
+async function preserveRevision(item:Analysis,change?:{kind:'config'|'fiscal'|'accounting'|'import';actor:LookupActor}){
   await assertAnalysisNotDeleted(item._id);
   const c=await collection('analysisRevisions');
-  await c.updateOne(scope({_id:digest(`${item._id}:${item.revision}`)}),{$setOnInsert:{...scope(),analysisId:item._id,clientId:item.clientId,revision:item.revision,
-    kind,createdAt:item.updatedAt,createdBy:author(actor)}},{upsert:true});
-  await c.deleteMany(scope({analysisId:item._id,clientId:item.clientId,revision:{$ne:item.revision}}));
+  const key=scope({analysisId:item._id,revision:item.revision});
+  // Match the existing unique index, including legacy revisions with a different _id.
+  await c.updateOne(key,{
+    $setOnInsert:{_id:digest(JSON.stringify([key.workspaceId,item._id,item.revision])),clientId:item.clientId,createdAt:item.updatedAt},
+    $set:{snapshot:{config:item.config,fiscal:item.fiscal,accounting:item.accounting},
+      ...(change?{kind:change.kind,createdBy:author(change.actor)}:{})}
+  },{upsert:true});
   if(await analysisDeletionStarted(item._id)){
-    await c.deleteOne(scope({_id:digest(`${item._id}:${item.revision}`),analysisId:item._id}));
+    // Only a durable deletion receipt authorizes removing saved history.
+    if(await analysisDeletion(item._id))await c.deleteOne(key);
     await assertAnalysisNotDeleted(item._id);
   }
+}
+async function revisionAudit(item:Analysis,actor:LookupActor,kind:'config'|'fiscal'|'accounting'|'import'){
+  await preserveRevision(item,{kind,actor});
   await audit(actor._id,`analysis.${kind}`,item._id);
 }
 
@@ -348,9 +359,10 @@ export async function openAnalysis(actor:LookupActor,input:unknown,options:Analy
   const {item,created}=await ensureAnalysis(actor,analysisId(input.clientId),analysisYear(input.year),analysisSelection(input.regimeSelection),true,difalPolicy,deferDifalChoice);
   if(!item.activated){
     await withAnalysis(item._id,async(current,owner)=>{
+      if(current.activated)return;
       const latest=await companyHasAnalysisDeletion(item.clientId)?null:await(await collection('simulations')).find(scope({clientId:item.clientId,deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}})).sort({createdAt:-1,_id:-1}).limit(1).next();
       const reseeded=!!latest && latest._id!==current.currentSimulation?.id;
-      if(reseeded)seedLegacy(current,latest,actor);
+      if(reseeded){await preserveRevision(current);seedLegacy(current,latest,actor);}
       await(await analyses()).updateOne(scope({_id:item._id,...active(),leaseOwner:owner,leaseUntil:{$gt:new Date()}}),{$set:{activated:true,config:current.config,
         fiscal:current.fiscal,accounting:current.accounting,currentSimulation:current.currentSimulation,legacy:current.legacy,
         ...(current.legacyReference?{legacyReference:current.legacyReference}:{}),updatedAt:new Date()},...(reseeded?{$inc:{revision:1}}:{})});
@@ -373,9 +385,11 @@ export async function analysisHistory(page:number,filters:{clientId?:string;sear
 export async function updateAnalysisConfig(actor:LookupActor,id:string,input:unknown,options:AnalysisReadOptions={}){
   write(actor);analysisObject(input,['expectedConfigRevision','year','regimeSelection']);
   const expected=analysisRevision(input.expectedConfigRevision),year=analysisYear(input.year),selection=analysisSelection(input.regimeSelection),prior=await record(id);
+  if(prior.config.revision!==expected)throw conflict();
   const data=structuredClone(prior.fiscal.data),needs=requiresSimplesReference(selection);
   if(!needs)Object.assign(data,{rbt12Source:'NOT_REQUIRED',rbt12:null,rbt12ExtractionId:null,rbt12DocumentId:null,rbt12ManualConfirmed:false});
   else if(data.rbt12Source==='NOT_REQUIRED')data.rbt12Source='NOT_PROVIDED';
+  await preserveRevision(prior);
   const now=new Date();
   const updated=await(await analyses()).findOneAndUpdate(scope({_id:id,...active(),'config.revision':expected,'fiscal.revision':prior.fiscal.revision,...leaseFree()}),
     {$set:{activated:true,config:{revision:expected+1,year,regimeSelection:selection},'fiscal.data':data,'fiscal.status':'DRAFT','fiscal.completedAt':null,
@@ -414,6 +428,7 @@ export async function updateAnalysisSector(actor:LookupActor,id:string,kind:'fis
       confirmation={fingerprint:checked.fingerprint,generationId:fiscal.generationId!,purchaseJobId:checked.source.purchases.jobId,
       salesJobId:checked.source.sales.jobId,extractionId:fiscal.rbt12ExtractionId,months:checked.months,configRevision,analysisPeriod:checked.source.analysisPeriod};}
   }
+  await preserveRevision(prior);
   const now=new Date();const value={revision:expected+1,status:input.complete?'COMPLETE':'DRAFT',data,completedAt:input.complete?now:null,updatedAt:now,updatedBy:author(actor),confirmation};
   const updated=await(await analyses()).findOneAndUpdate(scope({_id:id,...active(),...(expectedAnalysisRevision===undefined?{}:{revision:expectedAnalysisRevision}),'config.revision':configRevision,[`${kind}.revision`]:expected,...leaseFree()}),
     {$set:{activated:true,[kind]:value,updatedAt:now},$inc:{revision:1}},{returnDocument:'after'});
@@ -436,6 +451,7 @@ export async function importAnalysisGeneration(actor:LookupActor,id:string,input
     need(item.fiscal.revision===expected && item.config.revision===configRevision,conflict().message,409,'ANALYSIS_CONFLICT');
     const generationId=deterministicId(`import:${item._id}:${expected}:${configRevision}`);
     const effectivePolicy=effectiveAnalysisDifalPolicy(item.fiscal.data.difalPolicy,item.config.regimeSelection);
+    await preserveRevision(item);
     await createGeneration(actor,{generationId,clientIds:[item.clientId],requiredReports:['PURCHASES','SALES'],companyDifalPolicies:[{clientId:item.clientId,difalPolicy:effectivePolicy}]});
     const now=new Date(),data={...item.fiscal.data,generationId,monthlyOverrides:null};
     const updated=await(await analyses()).findOneAndUpdate(scope({_id:id,...active(),leaseOwner:owner,leaseUntil:{$gt:new Date()},'fiscal.revision':expected,'config.revision':configRevision}),
@@ -582,7 +598,7 @@ export async function createLegacySimulation(actor:LookupActor,input:unknown){
   return withAnalysis(item._id,async(current,owner)=>{
     need(!current.activated,'Esta empresa já usa os setores Fiscal e Contábil. Abra a análise da empresa para editar e gerar uma nova versão.',409,'ANALYSIS_WORKFLOW_REQUIRED');
     try{
-      await assertAnalysisNotDeleted(current._id);
+      await preserveRevision(current);
       const simulation=await createSimulation(actor,input);await assertAnalysisNotDeleted(current._id);seedLegacy(current,simulation,actor);
       const updated=await(await analyses()).updateOne(scope({_id:current._id,...active(),leaseOwner:owner,leaseUntil:{$gt:new Date()},activated:false}),
         {$set:{config:current.config,fiscal:current.fiscal,accounting:current.accounting,currentSimulation:current.currentSimulation,
@@ -720,6 +736,7 @@ export async function promoteReprocessedAnalysis(actor:LookupActor,originalId:st
     if(item.currentSimulation?.id!==originalId || item.activated && (item.currentSimulation.analysisRevision!==item.revision || !child.analysisId))return;
     need(child.clientId===item.clientId&&(!child.analysisId||child.analysisId===item._id),'O resultado atualizado pertence a outra análise.',409,'ANALYSIS_INCONSISTENT');
     if(!item.activated){
+      await preserveRevision(item);
       const updated=structuredClone(item) as Analysis;seedLegacy(updated,child,actor);
       const changed=await c.updateOne(scope({_id:item._id,...active(),revision:item.revision,leaseOwner:owner,leaseUntil:{$gt:new Date()},'currentSimulation.id':originalId}),
         {$set:{config:updated.config,fiscal:updated.fiscal,accounting:updated.accounting,currentSimulation:updated.currentSimulation,legacy:true,
@@ -750,6 +767,7 @@ export async function withLegacyAnalysisDeletion<T>(simulationId:string,actor:Lo
   return withAnalysis(linked._id,async(item,owner)=>{
     need(item.currentSimulation?.id!==simulationId || !item.activated,
       'A versão corrente da análise é preservada. Edite os setores e gere uma nova versão.',409,'ANALYSIS_VERSION_PROTECTED');
+    if(item.currentSimulation?.id===simulationId)await preserveRevision(item);
     const result=await remove();
     if(item.currentSimulation?.id===simulationId){
       const latest=await(await collection('simulations')).find(scope({clientId:item.clientId,deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}})).sort({createdAt:-1,_id:-1}).limit(1).next();

@@ -60,7 +60,8 @@ test('MongoDB: média mensal e histórico sobrevivem à ordem dos setores e à m
       assert.deepEqual(raw.accounting,savedAccounting,'Importação altera somente o Fiscal; Contábil salvo permanece intacto.');
       const viewed=await getAnalysis(item.id,{includeSource:true});
       assert.deepEqual(viewed.analysis.accounting.data,item.accounting.data);
-      assert.equal(await(await collection('analysisRevisions')).countDocuments(scope({analysisId:item.id,kind:'accounting'})),0,'O salvamento fiscal descarta revisões anteriores sem alterar o Contábil atual.');
+      assert.deepEqual(await(await collection('analysisRevisions')).find(scope({analysisId:item.id,kind:'accounting'})).toArray(),historyBefore);
+      assert.deepEqual(historyBefore[0].snapshot.accounting,savedAccounting);
       const generated=await generateAnalysis(actor,item.id,{requestId:randomUUID(),expectedRevision:item.revision});
       assert.equal(generated.simulation.monthlyInputs.length,9);
       assert(generated.simulation.monthlyInputs.every((row:any)=>row.values.salaries===1000));
@@ -127,7 +128,7 @@ test('MongoDB: média mensal e histórico sobrevivem à ordem dos setores e à m
       await assert.rejects(save(previous,'accounting',data(2026,250000),false),(error:any)=>error.code==='ANALYSIS_CONFLICT');
       assert.equal((await getAnalysis(item.id,options)).analysis.accounting.data.monthlyAverage!.values.salariesCents,150000);
       const revisions=await(await collection('analysisRevisions')).find(scope({analysisId:item.id,kind:'accounting'})).sort({revision:1}).toArray();
-      assert.equal(revisions.length,1);assert.equal(revisions[0].data,undefined);
+      assert.deepEqual(revisions.map(row=>row.snapshot.accounting.data.monthlyAverage.values.salariesCents),[100000,150000]);
       assert.equal((await getAnalysis(item.id,options)).analysis.accounting.data.monthlyAverage!.values.salariesCents,150000);
     });
     await t.test('lançamentos antigos só mudam ao salvar a média; revisões originais mantêm cada valor',async()=>{
@@ -139,7 +140,8 @@ test('MongoDB: média mensal e histórico sobrevivem à ordem dos setores e à m
       assert.deepEqual(item.accounting,original);
       item=(await save(item,'accounting',data(2025,50000))).analysis;
       const revisions=await(await collection('analysisRevisions')).find(scope({analysisId:item.id,kind:'accounting'})).sort({revision:1}).toArray();
-      assert.equal(revisions.length,1);assert.equal(revisions[0].data,undefined);
+      assert.equal(revisions.length,2);assert.deepEqual(revisions[0].snapshot.accounting,original);
+      assert.equal(revisions[1].snapshot.accounting.data.monthlyAverage.values.salariesCents,50000);
       assert.equal(item.accounting.data.monthlyAverage!.values.salariesCents,50000);
     });
   }finally{await(await database()).dropDatabase();await closeDatabase();resetLookupIndexes();

@@ -35,7 +35,8 @@ test('MongoDB retenção: publicação interrompida, revisão canônica, isolame
       await(await collection('analysisGenerationRequests')).insertOne({_id:randomUUID(),...scope(),analysisId,simulationId:oldId});
       await(await collection('simulationReprocessItems')).insertOne({_id:randomUUID(),...scope(),originalId:oldId,childId:staleChildId});
       const result=await retainLatestAnalysisSimulation(actor,input());
-      assert.equal(result.currentId,currentId);assert.equal(result.removed,3);assert.equal(result.removedRevisions,1);
+      assert.equal(result.currentId,currentId);assert.equal(result.removed,3);assert.equal(result.removedRevisions,0);
+      assert.ok(await(await collection('analysisRevisions')).findOne(scope({analysisId,clientId,revision:1})));
       assert.equal((await simulations.findOne(scope({_id:currentId})))!.analysisPublication,'PUBLISHED');
       assert.equal((await analyses.findOne(scope({_id:analysisId})))!.currentSimulation.id,currentId);
       assert.ok(await simulations.findOne(scope({_id:futurePendingId})),'Uma revisão futura não comprovada não deve ser removida.');

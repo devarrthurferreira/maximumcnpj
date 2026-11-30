@@ -142,13 +142,13 @@ test('limpeza da Diretoria exige confirmação e apresenta as contagens confirma
   const {errors}=await setup(page,'fiscal',true,'admin');let cleanup=0;
   await page.route('**/api/v4/analyses/cleanup-versions',async route=>{
     cleanup++;expect(route.request().method()).toBe('POST');expect(route.request().postDataJSON()).toEqual({confirmed:true});
-    await route.fulfill({json:{companies:12,removed:35,removedRevisions:18,failed:[{clientId,code:'BUSY'}]}});
+    await route.fulfill({json:{companies:12,removed:35,removedRevisions:0,failed:[{clientId,code:'BUSY'}]}});
   });
   await page.goto('/analyses.html?view=list');await page.locator('.analysis-other-access > summary').click();
   const button=page.locator('#analysis-cleanup-versions');await expect(button).toBeVisible();
   page.once('dialog',dialog=>dialog.dismiss());await button.click();expect(cleanup).toBe(0);
   page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Fiscal e no Contábil');await dialog.accept();});
-  await button.click();await expect(page.locator('#analysis-feedback')).toContainText('12 empresa(s): 35 versão(ões) antiga(s) e 18 revisão(ões) removida(s)');
+  await button.click();await expect(page.locator('#analysis-feedback')).toContainText('35 DRE(s) antiga(s) removida(s). O histórico do Fiscal e do Contábil foi preservado.');
   await expect(page.locator('#analysis-feedback')).toContainText('1 empresa(s) pendente(s)');await expect(page.locator('#analysis-cleanup-versions')).toBeEnabled();
   expect(cleanup).toBe(1);expect(errors).toEqual([]);
 });

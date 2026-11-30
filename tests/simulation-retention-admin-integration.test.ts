@@ -26,9 +26,10 @@ test('limpeza do workspace preserva os dois setores e os arquivos, remove só ve
     await assert.rejects(cleanupSavedVersions({...actor,role:'operator'},{confirmed:true}),(error:any)=>error.code==='FORBIDDEN');
     await assert.rejects(cleanupSavedVersions(actor,{confirmed:false}),(error:any)=>error.code==='RETENTION_CONFIRMATION');
     assert.equal(await s.countDocuments(scope()),4);
-    assert.deepEqual(await cleanupSavedVersions(actor,{confirmed:true}),{companies:2,removed:2,removedRevisions:2,failed:[]});
+    assert.deepEqual(await cleanupSavedVersions(actor,{confirmed:true}),{companies:2,removed:2,removedRevisions:0,failed:[]});
     assert.equal(await s.countDocuments(scope()),2);assert.equal(await s.countDocuments({workspaceId:'another-workspace'}),1);
     assert.equal(await(await collection('generations')).countDocuments(scope()),1);
+    assert.equal(await r.countDocuments(scope()),2);
     const after=await c.find(scope()).sort({_id:1}).toArray();
     for(let i=0;i<before.length;i++){
       assert.deepEqual(after[i].fiscal,before[i].fiscal);assert.deepEqual(after[i].accounting,before[i].accounting);

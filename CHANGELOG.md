@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.62.4] - 2026-11-30
+
+- Amplia para 15 MiB o limite por planilha na seleção e na leitura de arquivos.
+- Preserva os preenchimentos dos setores antes das alterações e mantém as revisões existentes durante a limpeza de DREs antigas.
+
 ## [0.62.3] - 2026-11-27
 
 - Abrir a DRE atual pela empresa, pelo histórico ou pelo painel confere a revisão e os valores por competência dos dois setores, inclusive quando a última DRE era parcial.

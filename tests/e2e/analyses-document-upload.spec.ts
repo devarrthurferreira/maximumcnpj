@@ -126,6 +126,27 @@ for(const firstType of ['PURCHASES','SALES'] as const)test(`Adicionar ${firstTyp
   expect(purchases.totals.lines).toBe(1);expect(sales.totals.lines).toBe(1);expect(errors).toEqual([]);
 });
 
+test('Saídas de exatamente 15 MiB entram na mesma geração após recusa de um arquivo maior',async({page,baseURL,documentAccounts})=>{
+  test.setTimeout(90_000);
+  const analysis=await create(page.request,baseURL!,documentAccounts.writer);
+  await page.goto(documentsUrl(analysis.id));
+  await selectDocument(page,'PURCHASES');await completeDocument(page,'PURCHASES');
+  const initial=await generationFor(page.request,baseURL!,analysis.id);
+  const sales=report('SALES'),limit=15*1024*1024;
+  // Blank CSV lines pad the input to an exact byte boundary without adding fiscal rows.
+  const buffer=Buffer.alloc(limit+1,10);sales.buffer.copy(buffer);
+  const input=page.locator('[data-analysis-document-file="SALES"]');
+  await input.setInputFiles({...sales,buffer});
+  await expect(card(page,'SALES')).toContainText('Arquivo acima de 15 MiB');
+  await completeDocument(page,'PURCHASES');
+  await input.setInputFiles({...sales,buffer:buffer.subarray(0,limit)});
+  await expect(card(page,'SALES')).toContainText('Leitura concluída',{timeout:45_000});
+  const saved=await generationFor(page.request,baseURL!,analysis.id);
+  expect(saved._id).toBe(initial._id);
+  expect(saved.companies[0].purchase._id).toBe(initial.companies[0].purchase._id);
+  expect(saved.companies[0].sales.uploaded).toBe(1);
+});
+
 test('Selecionar documento aguarda os metadados existentes sem preparar outra geração',async({page,baseURL,documentAccounts})=>{
   test.setTimeout(60_000);page.setDefaultTimeout(12_000);
   const analysis=await create(page.request,baseURL!,documentAccounts.writer);

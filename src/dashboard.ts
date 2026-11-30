@@ -88,7 +88,8 @@ export async function activityHistory({clientId='',page=1,search='',kind=''}:{cl
   ];
   const stages:any[]=[...jobs,
     branch('simulations',{...filter,deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}},{kind:{$literal:'SIMULATION'},title:1,status:{$literal:'COMPLETED'},analysisId:1}),
-    branch('analysisRevisions',filter,{analysisId:1,revision:1,title:{$concat:['Revisão ',{$toString:'$revision'}]},status:'$data.status',
+    branch('analysisRevisions',{...filter,kind:{$exists:true}},{analysisId:1,revision:1,title:{$concat:['Revisão ',{$toString:'$revision'}]},
+      status:{$ifNull:[{$cond:[{$eq:['$kind','accounting']},'$snapshot.accounting.status','$snapshot.fiscal.status']},'$data.status']},
       kind:{$switch:{branches:[{case:{$eq:['$kind','accounting']},then:'ACCOUNTING'},{case:{$eq:['$kind','config']},then:'CONFIG'}],default:'FISCAL'}}}),
     branch('batches',filter,{kind:{$literal:'LEGACY'},title:'$fileName',status:1,clientName:1}),
     ...(searching?companyStages:[]),
