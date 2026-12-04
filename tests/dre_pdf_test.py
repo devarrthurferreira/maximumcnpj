@@ -118,6 +118,20 @@ class DrePdfTests(unittest.TestCase):
             self.assertNotIn('Resumo dos resultados', document[0].get_text())
             self.assertIn('Impostos e indicadores', document[0].get_text())
             self.assertIn('CBS/IBS do cenário: 11,30%', document[0].get_text())
+            note_title = 'OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA'
+            first_page = normalized(document[0].get_text())
+            self.assertEqual(first_page.count(note_title), 1)
+            self.assertIn('Para manter o valor final de venda, a simulação reduz proporcionalmente o preço dos produtos '
+                          'e inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente. Assim, a composição da '
+                          'receita é alterada e eventuais diferenças tributárias impactam margens e resultado.', first_page)
+            self.assertIn('Fórmula gerencial: novo valor do produto = preço final atual ÷ '
+                          '(1 + alíquota CBS + alíquota IBS).', first_page)
+            self.assertNotIn(note_title, document[1].get_text())
+            heading = document[0].search_for(note_title)[0]
+            last_indicator = document[0].search_for('Resultado líquido (%)')[-1]
+            self.assertLess(last_indicator.y1, heading.y0)
+            formula_end = document[0].search_for('alíquota IBS).')[-1]
+            self.assertLess(formula_end.y1, document[0].search_for('1 / 2')[0].y0)
             self.assertIn('DRE - Consolidado', document[1].get_text())
             self.assertIn('Receitas de serviços', document[1].get_text())
             self.assertIn('Receita de vendas', document[1].get_text())
@@ -237,8 +251,8 @@ process.stdout.write(JSON.stringify(s));
                     text = normalized(document[0].get_text())
                     self.assertIn('CBS/IBS do cenário: ' + expected, text)
                     self.assertIn('Sem redução' if retained == 100 else f'Redução de {100 - retained}%', text)
-                    self.assertIn('Base gerencial de CBS/IBS', text)
-                    self.assertIn('menos os débitos de CBS e IBS', text)
+                    self.assertNotIn('Base gerencial de CBS/IBS', text)
+                    self.assertNotIn('os percentuais de presunção do IRPJ e da CSLL', text)
 
     def test_missing_optional_tax_captures_are_unavailable_not_zero(self):
         from dre_irpj_quarter_test import quarter_fixture

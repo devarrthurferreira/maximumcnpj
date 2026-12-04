@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.66.1] - 2026-12-04
+
+- Inclui a observação sobre a formação da receita na primeira página do PDF e da impressão da DRE de janeiro a setembro e retira a nota sobre a base gerencial de CBS/IBS.
+
 ## [0.66.0] - 2026-12-04
 
 - Aplica a alíquota residual do DAS Híbrido à receita de cada atividade dividida por (1 + CBS efetiva + IBS efetivo). A memória registra a base da competência e a DRE soma os valores do período.

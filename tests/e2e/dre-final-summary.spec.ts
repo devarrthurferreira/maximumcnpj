@@ -124,6 +124,11 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   await expect(pages.locator('.dre-print-letterhead')).toHaveCount(2);
   await expect.poll(()=>pages.locator('.dre-print-letterhead').evaluateAll(images=>images.every(image=>(image as HTMLImageElement).naturalWidth===1414))).toBe(true);
   await expect(pages.first()).toContainText('Impostos e indicadores');
+  const revenueNote=pages.first().locator('.dre-revenue-formation');
+  await expect(revenueNote.locator('h3')).toHaveText('Observações sobre a formação da receita');
+  await expect(revenueNote).toContainText('preço final atual ÷ (1 + alíquota CBS + alíquota IBS)');
+  await expect(pages.last().locator('.dre-revenue-formation')).toHaveCount(0);
+  await expect(printed).not.toContainText('os percentuais de presunção');
   await expect(pages.first().locator('[data-dre-combined-rate]')).toContainText('11,30%');
   await expect(pages.first()).not.toContainText('Resumo dos resultados');
   await expect(pages.first().locator('[data-tax-row="taxBurden"] + .dre-indicator-spacer + [data-tax-row="grossAfterCosts"]')).toHaveCount(1);
@@ -138,6 +143,12 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   await expect(pages.last()).toContainText('Resultado Antes do IRPJ/CSLL');
   await expect(printed).not.toContainText('Simples Puro');
   await page.emulateMedia({media:'print'});
+  const fitsAboveFooter=await revenueNote.evaluate(note=>{
+    const previous=note.previousElementSibling!.getBoundingClientRect(),box=note.getBoundingClientRect();
+    const footer=note.nextElementSibling!.getBoundingClientRect();
+    return previous.bottom<=box.top && box.bottom<footer.top;
+  });
+  expect(fitsAboveFooter).toBe(true);
   await page.pdf({path:info.outputPath('dre-impressao.pdf'),preferCSSPageSize:true,printBackground:true});
   await page.emulateMedia({media:'screen'});
   await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));

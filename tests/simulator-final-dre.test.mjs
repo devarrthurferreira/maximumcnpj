@@ -107,9 +107,10 @@ test('DRE, impressão e CSV exibem os novos nomes também ao abrir uma versão s
     saved.result.incomeTaxAssessment.presumedRevenueBasis=basis;
     const presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
     const document={...options,presentation};
-    for(const content of [renderAnnualDre(document),renderDrePrintDocument(document),buildDreCsv(document)]){
+    for(const content of [renderAnnualDre(document),buildDreCsv(document)]){
       assert(content.includes(note));
     }
+    assert(!renderDrePrintDocument(document).includes(note));
   }
 });
 test('DRE, impressão e CSV exibem a base capturada do DAS apenas para o Híbrido visível',()=>{

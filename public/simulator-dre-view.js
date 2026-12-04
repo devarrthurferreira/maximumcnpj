@@ -312,7 +312,25 @@ function finalPrintDocument(presentation,company,year){
   const header=`<header class="dre-final-identification"><h1>Simulador Reforma Tributária</h1><h2>${esc(company.name||'Empresa')}</h2><p>${company.code?'Código '+esc(company.code)+' · ':''}${company.cnpj?'CNPJ '+esc(company.cnpj)+' · ':''}Jan–Set / ${esc(presentation.analysisPeriod.sourceYear)} · Cenário ${esc(year)}</p></header>`;
   const pending=presentation.regimes.filter(regime=>regime.available!==true).map(regime=>regime.name+': '+(regime.status?.length>180?'Cálculo pendente em uma ou mais competências. Confira os motivos por mês na análise.':regime.status||'Cálculo pendente')).join(' · ');
   const partialWarning=presentation.report?.warnings?.find(item=>item.code==='analysis-partial-sectors');
-  return `<section id="dre-print-document" class="sim-dre dre-complete dre-print-document dre-final-print"><section class="dre-final-page">${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}<p class="dre-final-note">${esc(presentation.taxStatement.note)} ${esc(hybridDasPeriodNote(presentation))} ${columns.some(column=>column.id==='presumed')?esc(presentation.taxStatement.presumedRevenueNote||''):''} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p><footer>1 / 2</footer></section><section class="dre-final-page">${letterhead}${header}<p>DEMONSTRAÇÃO DO RESULTADO</p><h2>DRE - Consolidado</h2>${table({presentation,columns,showPercent:false,indicatorLabel:'Valores em R$'})}<p class="dre-final-note">${esc(presentation.statement.note)} — indica indisponível. ${esc(dreReportCoverage(presentation).label)}</p><footer>2 / 2</footer></section></section>`;
+  return `<section id="dre-print-document" class="sim-dre dre-complete dre-print-document dre-final-print">
+    <section class="dre-final-page">
+      ${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}
+      ${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}
+      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${esc(hybridDasPeriodNote(presentation))} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
+      <aside class="dre-revenue-formation">
+        <h3>Observações sobre a formação da receita</h3>
+        <p>Para manter o valor final de venda, a simulação reduz proporcionalmente o preço dos produtos e inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente. Assim, a composição da receita é alterada e eventuais diferenças tributárias impactam margens e resultado.</p>
+        <p>Fórmula gerencial: novo valor do produto = preço final atual ÷ (1 + alíquota CBS + alíquota IBS).</p>
+      </aside>
+      <footer>1 / 2</footer>
+    </section>
+    <section class="dre-final-page">
+      ${letterhead}${header}<p>DEMONSTRAÇÃO DO RESULTADO</p><h2>DRE - Consolidado</h2>
+      ${table({presentation,columns,showPercent:false,indicatorLabel:'Valores em R$'})}
+      <p class="dre-final-note">${esc(presentation.statement.note)} — indica indisponível. ${esc(dreReportCoverage(presentation).label)}</p>
+      <footer>2 / 2</footer>
+    </section>
+  </section>`;
 }
 /** January–September always opens the complete statement, using captured cells only. */
 function renderJanSepDre({presentation,calendar,year,showPercent=false,reportPeriod='complete',visibleRegimeIds,expandedDreGroups=DRE_EXPANDABLE_GROUP_KEYS}){

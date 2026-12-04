@@ -1,4 +1,8 @@
-# Maximum CNPJ · v0.66.0
+# Maximum CNPJ · v0.66.1
+
+A primeira página da DRE de janeiro a setembro traz o quadro **Observações sobre a formação da receita** abaixo dos impostos e indicadores, no PDF e na impressão. A nota sobre a base gerencial de CBS/IBS foi retirada desse demonstrativo. O relatório usa os valores da emissão salva.
+
+## v0.66.0
 
 Na linha **Simples** da coluna **Simples Híbrido**, a simulação divide a receita tributável de vendas e serviços da competência por **(1 + alíquota efetiva de CBS + alíquota efetiva de IBS)**. Depois aplica a cada atividade a parcela da alíquota do Simples que permanece no DAS, conforme o anexo e a RBT12 usada na competência.
 

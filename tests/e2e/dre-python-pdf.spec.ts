@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {MongoClient,type Db} from 'mongodb';
 import {hashPassword} from '../../src/security.ts';
 import {drePdfFixture} from '../fixtures/dre-pdf.mjs';
+import {showDreRegimes} from './dre-controls.ts';
 
 type PdfWorkspace={db:Db;workspaceId:string;snapshot:any;accountId:string;pdfUrl:string;requests:any[]};
 
@@ -85,40 +86,55 @@ async function download(page:Page,path:string){
   return file;
 }
 function inspectPdf(path:string){
-  const code='import pymupdf,json,sys;d=pymupdf.open(sys.argv[1]);print(json.dumps({"pages":len(d),"text":"\\n".join(p.get_text() for p in d),"images":sum(len(p.get_images()) for p in d),"vectors":sum(len(p.get_drawings()) for p in d)}))';
-  return JSON.parse(execFileSync('python',['-c',code,path],{encoding:'utf8',maxBuffer:4_000_000}));
+  const code='import pymupdf,json,sys;d=pymupdf.open(sys.argv[1]);print(json.dumps([{"text":" ".join(p.get_text().split()),"images":len(p.get_images()),"vectors":len(p.get_drawings())} for p in d]))';
+  return JSON.parse(execFileSync('python',['-c',code,path],{encoding:'utf8',maxBuffer:4_000_000})) as {text:string;images:number;vectors:number}[];
 }
 
-test('PDF Python único conserva snapshot, timbrado, comparativos e opções de período para viewer',async({page,pdfWorkspace},info)=>{
+test('PDF Python de duas páginas mantém snapshot, timbrado e regimes selecionados para viewer',async({page,pdfWorkspace},info)=>{
   const {db,workspaceId,snapshot,requests}=pdfWorkspace;
   const before=JSON.stringify(await db.collection<any>('simulations').findOne({_id:snapshot._id,workspaceId}));
   const errors:string[]=[],writes:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().includes('/api/')&&!['GET','HEAD'].includes(request.method())&&!request.url().endsWith('/api/reports'))writes.push(request.method()+' '+new URL(request.url()).pathname);});
   await open(page,pdfWorkspace);
-  const modes=['complete','annual','monthly'] as const,pageCounts:Record<string,number>={};
-  for(const period of modes){
-    await page.locator('#dre-report-period').selectOption(period);
-    if(period==='monthly'){
-      for(const id of ['pure','hybrid','presumed'])await page.locator(`[data-dre-visible-regime="${id}"]`).uncheck();
-      await expect(page.locator('#dre-demonstrativo [data-dre-row="netMargin"]')).toBeVisible();
-      await expect(page.locator('[data-dre-visible-regime="actual"]')).toBeChecked();
-    }
-    const path=info.outputPath('dre-python-'+period+'.pdf');
+  await expect(page.locator('#download-dre-pdf')).toContainText('2 páginas');
+  await expect(page.locator('#dre-report-period')).toHaveCount(0);
+  for(const regimeIds of [['pure','hybrid','presumed','actual'],['actual']]){
+    await showDreRegimes(page,regimeIds);
+    const path=info.outputPath('dre-python-'+regimeIds.join('-')+'.pdf');
     const file=await download(page,path);
-    expect(file.suggestedFilename()).toMatch(new RegExp('^dre-.*'+snapshot._id+'-'+period+'\\.pdf$'));
-    const parsed=inspectPdf(path);pageCounts[period]=parsed.pages;
-    expect(parsed.text).toContain(snapshot.company.name);expect(parsed.text).toContain('2025');expect(parsed.text).toContain('2027');
-    expect(parsed.pages).toBeGreaterThan(1);expect(parsed.images).toBeGreaterThan(0);expect(parsed.vectors).toBeGreaterThan(10);
-    if(period==='complete'){
-      for(const regime of snapshot.result.regimes){expect(parsed.text).toContain(regime.name);expect(parsed.text).toContain(regime.dre.netProfit.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}));}
-      await info.attach('DRE Python completa sintética',{path,contentType:'application/pdf'});
+    expect(file.suggestedFilename()).toBe(`dre-DEMO01-${snapshot._id}-annual.pdf`);
+    const pages=inspectPdf(path);
+    expect(pages).toHaveLength(2);
+    for(const pdfPage of pages){
+      expect(pdfPage.text).toContain(snapshot.company.name);
+      expect(pdfPage.text).toContain('Jan/2025 a Set/2025');
+      expect(pdfPage.text).toContain('Cenário 2027');
+      expect(pdfPage.images).toBeGreaterThan(0);
+      expect(pdfPage.vectors).toBeGreaterThan(10);
+      expect(pdfPage.text).not.toContain('Base gerencial de CBS/IBS');
+      expect(pdfPage.text).not.toContain('os percentuais de presunção');
     }
+    const [taxes,statement]=pages;
+    const title='OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA';
+    expect(taxes.text).toContain('Impostos e indicadores');
+    expect(taxes.text.split(title)).toHaveLength(2);
+    expect(taxes.text).toContain('inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente');
+    expect(taxes.text).toContain('novo valor do produto = preço final atual ÷ (1 + alíquota CBS + alíquota IBS)');
+    expect(statement.text).toContain('DRE - Consolidado');
+    expect(statement.text).not.toContain(title);
+    expect(statement.text).not.toContain('novo valor do produto');
+    for(const regime of snapshot.result.regimes){
+      if(regimeIds.includes(regime.id)){
+        expect(statement.text).toContain(regime.name);
+        expect(statement.text).toContain(regime.dre.netProfit.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}));
+      }else expect(statement.text).not.toContain(regime.name);
+    }
+    if(regimeIds.length===4)await info.attach('DRE Python completa sintética',{path,contentType:'application/pdf'});
     await expect(page.locator('#dre-pdf-status')).toContainText('PDF baixado:');
-    expect(requests.at(-1)).toEqual({action:'dre-pdf',simulationId:snapshot._id,period,regimeIds:period==='monthly'?['actual']:['pure','hybrid','presumed','actual'],showPercent:false});
-    expect(await page.locator('#dre-print-document').count()).toBe(0);
+    expect(requests.at(-1)).toEqual({action:'dre-pdf',simulationId:snapshot._id,period:'annual',regimeIds,showPercent:false});
+    await expect(page.locator('#dre-print-document')).toHaveCount(0);
   }
-  expect(pageCounts.complete).toBeGreaterThan(pageCounts.annual);
   expect(writes).toEqual([]);expect(errors).toEqual([]);
   expect(JSON.stringify(await db.collection<any>('simulations').findOne({_id:snapshot._id,workspaceId}))).toBe(before);
   for(const width of [1440,390]){
@@ -157,11 +173,11 @@ test('trocar as opções cancela um PDF pendente e não baixa uma resposta antig
   try{
     await expect(page.locator('#download-dre-pdf')).toBeDisabled();
     await expect(page.locator('#download-dre-pdf')).toHaveAttribute('aria-busy','true');
-    await page.locator('#dre-report-period').selectOption('annual');
+    await page.locator('[data-dre-visible-regime="hybrid"]').uncheck();
     await expect(page.locator('#download-dre-pdf')).toBeEnabled();
     await expect(page.locator('#download-dre-pdf')).toHaveAttribute('aria-busy','false');
   }finally{release();}
   await download(page,info.outputPath('dre-current-choice.pdf'));
-  expect(pdfWorkspace.requests).toHaveLength(1);expect(pdfWorkspace.requests[0].period).toBe('annual');
+  expect(pdfWorkspace.requests).toHaveLength(1);expect(pdfWorkspace.requests[0]).toMatchObject({period:'annual',regimeIds:['pure','presumed','actual']});
   expect(downloads).toBe(1);await expect(page.locator('#dre-pdf-status')).not.toHaveAttribute('data-state','error');
 });

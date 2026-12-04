@@ -8,7 +8,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
-from reportlab.platypus import Paragraph
+from reportlab.platypus import Paragraph, Table, TableStyle
 from .dre_charts import FONT, BOLD
 from .dre_model import SUBTOTALS, PERCENT_ROWS, money, percentage, finite
 
@@ -16,6 +16,12 @@ PAGE_W, PAGE_H = A4
 LEFT, RIGHT, BOTTOM = 34, PAGE_W - 34, 87
 WIDTH = RIGHT - LEFT
 BURGUNDY, INK, MUTED = '#750207', '#24272C', '#62666D'
+
+FORMATION_TITLE = 'OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA'
+FORMATION_BODY = ('Para manter o valor final de venda, a simulação reduz proporcionalmente o preço dos produtos e '
+                  'inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente. Assim, a composição da receita '
+                  'é alterada e eventuais diferenças tributárias impactam margens e resultado.')
+FORMATION_FORMULA = 'Fórmula gerencial: novo valor do produto = preço final atual ÷ (1 + alíquota CBS + alíquota IBS).'
 
 
 def render_final_pdf(model, letterhead):
@@ -27,10 +33,13 @@ def render_final_pdf(model, letterhead):
     label_width = 205 if len(regimes) == 4 else 220
     column_width = (WIDTH - label_width) / len(regimes)
 
-    def paragraph(value, x, top, width, size=8, bold=False, color=INK, align=0):
+    def styled_text(value, size=8, bold=False, color=INK, align=0):
         style = ParagraphStyle('final', fontName=BOLD if bold else FONT, fontSize=size,
                                leading=size * 1.22, textColor=colors.HexColor(color), alignment=align)
-        item = Paragraph(escape(str(value)), style)
+        return Paragraph(escape(str(value)), style)
+
+    def paragraph(value, x, top, width, size=8, bold=False, color=INK, align=0):
+        item = styled_text(value, size, bold, color, align)
         _, height = item.wrap(width, PAGE_H)
         item.drawOn(pdf, x, top - height)
         return height
@@ -120,19 +129,7 @@ def render_final_pdf(model, letterhead):
                      ' (CBS ' + percentage(rates['cbs'], 2) + ' + IBS ' + percentage(rates['ibs'], 2) + ')')
         if finite(rates['reduction']):
             rate_text += ' · ' + ('Sem redução' if rates['reduction'] == 0 else 'Redução de ' + percentage(rates['reduction'], 0))
-        top -= paragraph(rate_text, LEFT, top, WIDTH, 8, color=MUTED) + 4
-        if any(entry.get('id') in ('regular.cbsIbsBase', 'hybrid.cbsIbsBase') for entry in model.result.get('memory', [])) and any(regime['id'] != 'pure' for regime in regimes):
-            formula = 'Base gerencial de CBS/IBS = receita ÷ (1 + alíquota efetiva combinada) − ICMS sobre vendas − ISS sobre serviços.'
-            if any(regime['id'] == 'presumed' for regime in regimes):
-                basis = (model.result.get('incomeTaxAssessment') or {}).get('presumedRevenueBasis')
-                if basis == 'REVENUE_LESS_CBS_IBS_DEBITS':
-                    formula += (' No Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a receita '
-                                'de cada atividade após devoluções, menos os débitos de CBS e IBS sobre as vendas e os serviços.')
-                elif basis == 'CBS_IBS_BY_ACTIVITY':
-                    formula += (' Nesta versão do Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL '
-                                'incidem sobre a base de CBS/IBS de cada atividade.')
-            top -= paragraph(formula, LEFT, top, WIDTH, 7, color=MUTED) + 3
-        top -= 4
+        top -= paragraph(rate_text, LEFT, top, WIDTH, 8, color=MUTED) + 8
     hybrid_base = next((entry for entry in model.memory() if entry.get('id') == 'hybrid.dasBase'
                         and entry.get('unit') == 'currency' and finite(entry.get('value')) and entry['value'] >= 0
                         and entry.get('formula')), None)
@@ -140,16 +137,12 @@ def render_final_pdf(model, letterhead):
         formula = f"A base do DAS do Simples Híbrido no período foi de {money(hybrid_base['value'])}. {hybrid_base['formula']}"
         top -= paragraph(formula, LEFT, top, WIDTH, 7, color=MUTED) + 4
     fiscal_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') in ('icms-anticipation-partial', 'partial-fiscal-coverage', 'rbt12-partial-coverage')), None)
-    # Preserve a full blank row between tax burden and operating indicators.
-    top = table(top, model.tax_rows(), taxes=True, body_height=top - BOTTOM - (115 if fiscal_warning else 65))
-    notes = ('D = Débito; C = Crédito. Tributos líquidos dos créditos utilizados. '
-             'Percentuais sobre a receita bruta de serviços e vendas; sem receita positiva, '
-             'não se aplica. — indica valor indisponível.')
-    note_top = top - 7
-    note_height = paragraph(notes, LEFT, note_top, WIDTH, 6.8, color=MUTED)
-    after_notes = note_top - note_height - 4
+    captions = [styled_text('D = Débito; C = Crédito. Tributos líquidos dos créditos utilizados. '
+                            'Percentuais sobre a receita bruta de serviços e vendas; sem receita positiva, '
+                            'não se aplica. — indica valor indisponível.', 6.8, color=MUTED)]
     if fiscal_warning:
-        after_notes -= paragraph('Estimativa parcial: há pendências de UF, cobertura fiscal ou RBT12. Confira os documentos na análise.', LEFT, after_notes, WIDTH, 6.3, color=BURGUNDY) + 4
+        captions.append(styled_text('Estimativa parcial: há pendências de UF, cobertura fiscal ou RBT12. '
+                                    'Confira os documentos na análise.', 6.3, color=BURGUNDY))
     pending = []
     for regime in regimes:
         if regime.get('available') is True:
@@ -158,7 +151,26 @@ def render_final_pdf(model, letterhead):
         reason = status if len(status) <= 100 else 'Cálculo pendente. Confira os motivos por competência na análise.'
         pending.append(regime['name'] + ': ' + reason)
     if pending:
-        paragraph(' | '.join(pending), LEFT, after_notes, WIDTH, 6.3, color=BURGUNDY)
+        captions.append(styled_text(' | '.join(pending), 6.3, color=BURGUNDY))
+
+    formation_note = Table([[[
+        styled_text(FORMATION_TITLE, 8.5, True, BURGUNDY),
+        styled_text(FORMATION_BODY, 7.5),
+        styled_text(FORMATION_FORMULA, 7.5),
+    ]]], colWidths=[WIDTH], style=TableStyle([
+        ('BOX', (0, 0), (-1, -1), .55, colors.HexColor('#E2D9DA')),
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FCF9F9')),
+        ('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8), ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    _, box_height = formation_note.wrap(WIDTH, PAGE_H)
+    caption_heights = [caption.wrap(WIDTH, PAGE_H)[1] for caption in captions]
+    table_bottom = BOTTOM + box_height + 8 + sum(height + 4 for height in caption_heights) + 7
+    cursor = table(top, model.tax_rows(), taxes=True, body_height=top - table_bottom) - 7
+    for caption, height in zip(captions, caption_heights):
+        caption.drawOn(pdf, LEFT, cursor - height)
+        cursor -= height + 4
+    formation_note.drawOn(pdf, LEFT, BOTTOM)
     pdf.showPage()
     pdf.bookmarkPage('dre')
     pdf.addOutlineEntry('DRE - Consolidado', 'dre', 0)
