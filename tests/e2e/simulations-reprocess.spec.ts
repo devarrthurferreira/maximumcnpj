@@ -4,15 +4,17 @@ import {REPROCESS_VERSION} from '../../public/simulation-reprocess-contract.js';
 const originalId = '00000000-0000-4000-8000-000000000001';
 const childId = '00000000-0000-4000-8000-000000000002';
 const original = {_id:originalId, title:'Cenário original', company:{code:'936',name:'EMPRESA SINTÉTICA'}, year:2027,
-  createdAt:'2026-10-01T12:00:00Z', createdBy:{name:'Equipe de teste'}, annualRevenue:120000, bestAnnualProfit:30000, bestRegimeName:'Simples Puro', reportMonths:3};
+  createdAt:'2026-10-01T12:00:00Z', createdBy:{name:'Equipe de teste'}, annualRevenue:5600000, bestAnnualProfit:30000, bestRegimeName:'Simples Puro', reportMonths:3};
 const completed = {version:REPROCESS_VERSION,modelVersion:'current',startedAt:'2026-10-19T12:00:00Z',updatedAt:'2026-10-19T12:01:00Z',
-  total:4,counts:{queued:0,processing:0,ok:2,pending:1,failed:1},retryableFailed:1,inventoryComplete:true,hasMore:false,retryAfterMs:0,page:1,pageSize:100,totalPages:1,
+  total:5,counts:{queued:0,processing:0,ok:3,pending:1,failed:1},impact:{updated:1,unchanged:1,outOfScope:1},retryableFailed:1,inventoryComplete:true,hasMore:false,retryAfterMs:0,page:1,pageSize:100,totalPages:1,
   items:[
-    {originalId,childId,status:'OK',code:'UPDATED',message:'Nova versão criada com serviços e DIFAL.',company:original.company,title:original.title},
+    {originalId,childId,originalAvailable:false,status:'OK',code:'UPDATED',message:'DRE substituída após a conferência de IRPJ e CSLL.',company:original.company,title:original.title},
     {originalId:'00000000-0000-4000-8000-000000000003',childId:null,status:'PENDING',code:'SOURCE_MISSING',message:'Relatório de vendas indisponível. Confira o original.',company:{code:'937',name:'EMPRESA PENDENTE'},title:'Precisa de conferência'},
-    {originalId:'00000000-0000-4000-8000-000000000004',childId:null,status:'FAILED',code:'SOURCE_FAILED',message:'Não foi possível conferir o relatório.',company:{code:'938',name:'EMPRESA COM FALHA'},title:'Falha na conferência'}
+    {originalId:'00000000-0000-4000-8000-000000000004',childId:null,status:'FAILED',code:'SOURCE_FAILED',message:'Não foi possível conferir o relatório.',company:{code:'938',name:'EMPRESA COM FALHA'},title:'Falha na conferência'},
+    {originalId:'00000000-0000-4000-8000-000000000008',childId:null,status:'OK',code:'PRESUMED_UNCHANGED',message:'O IRPJ e a CSLL coincidem em todas as competências.',company:{code:'939',name:'EMPRESA SEM DIFERENÇA'},title:'Valores conferidos'},
+    {originalId:'00000000-0000-4000-8000-000000000009',childId:null,status:'OK',code:'PRESUMED_OUT_OF_SCOPE',message:'Receita documentada dentro do limite.',company:{code:'940',name:'EMPRESA SEM EXCEDENTE'},title:'DRE preservada'}
   ]};
-const queued = {...completed,counts:{queued:4,processing:0,ok:0,pending:0,failed:0},retryableFailed:0,hasMore:true,items:[]};
+const queued = {...completed,impact:{updated:0,unchanged:0,outOfScope:0},counts:{queued:5,processing:0,ok:0,pending:0,failed:0},retryableFailed:0,hasMore:true,items:[]};
 
 async function mockHistory(page:Page, role='operator') {
   await page.route('**/api/auth/session', route => route.fulfill({json:{user:{_id:'synthetic-user',role,name:'Teste'}}}));
@@ -31,16 +33,20 @@ for (const role of ['admin','operator']) test(`Histórico ${role} retoma lote au
     methods.push(route.request().method());
     if(route.request().method()==='GET') return route.fulfill({json:queued});
     bodies.push(route.request().postDataJSON()); posts++;
-    return route.fulfill({json:posts===1 ? {...completed,counts:{queued:1,processing:0,ok:1,pending:1,failed:1},hasMore:true} : completed});
+    return route.fulfill({json:posts===1 ? {...completed,counts:{queued:2,processing:0,ok:1,pending:1,failed:1},impact:{updated:1,unchanged:0,outOfScope:0},hasMore:true} : completed});
   });
   await page.goto('/simulations.html?search=936&year=2027');
   const panel=page.locator('#history-reprocess');
   await expect(panel.getByRole('heading',{name:'Atualização encerrada com pendências'})).toBeVisible();
-  await expect(panel).toContainText('resultado acumulado antes de IRPJ/CSLL');
-  await expect(panel).toContainText('As novas DREs usam a referência combinada de 11,30% (CBS + IBS)');
-  await expect(panel).toContainText('A consulta a uma versão histórica exibe os valores e as alíquotas capturados na geração.');
+  await expect(panel).toContainText('receita após devoluções menos os débitos de CBS e IBS das saídas');
+  await expect(panel).toContainText('acima de R$ 5 milhões no mesmo ano-calendário');
+  await expect(panel).toContainText('competências documentadas, sem projeção');
+  await expect(panel).toContainText('Fiscal e o Contábil devem estar completos na emissão e na conferência atual');
+  await expect(panel.locator('[data-reprocess-impact="updated"]')).toHaveText('DREs substituídas1');
+  await expect(panel.locator('[data-reprocess-impact="unchanged"]')).toHaveText('Elegíveis sem diferença de IRPJ ou CSLL1');
+  await expect(panel.locator('[data-reprocess-impact="outOfScope"]')).toHaveText('Preservadas fora dos critérios do lote1');
   expect(methods).toEqual(['GET','POST','POST']);expect(bodies).toEqual([{},{}]);
-  await expect(panel.locator('[data-reprocess-count="ok"] dd')).toHaveText('2');
+  await expect(panel.locator('[data-reprocess-count="ok"] dd')).toHaveText('3');
   await expect(panel.locator('[data-reprocess-count="pending"] dd')).toHaveText('1');
   await expect(panel.locator('[data-reprocess-count="failed"] dd')).toHaveText('1');
   await expect(panel.locator('details')).not.toHaveAttribute('open');
@@ -50,8 +56,12 @@ for (const role of ['admin','operator']) test(`Histórico ${role} retoma lote au
   expect(historyReads()).toBe(2);
   await panel.getByText('Conferir pendências e versões',{exact:true}).click();
   await expect(panel.getByRole('link',{name:'Abrir versão atualizada'})).toHaveAttribute('href',`/simulator.html?simulation=${childId}&current=1`);
-  await expect(panel.getByText('Relatório de vendas indisponível. Confira o original.',{exact:true})).toBeVisible();
-  await expect(panel).not.toContainText('As simulações verificadas estão atualizadas.');
+  await expect(panel.locator(`a[href="/simulator.html?simulation=${originalId}&historical=1"]`)).toHaveCount(0);
+  const pendingRow=panel.locator('li').filter({hasText:'EMPRESA PENDENTE'});
+  await expect(pendingRow.getByText('Relatório de vendas indisponível. Confira o original.',{exact:true})).toBeVisible();
+  await expect(pendingRow.getByRole('link',{name:'Abrir original'})).toHaveAttribute('href',`/simulator.html?simulation=${completed.items[1].originalId}&historical=1`);
+  await expect(panel.getByText('Receita documentada dentro do limite.',{exact:true})).toBeVisible();
+  await expect(panel.getByText('O IRPJ e a CSLL coincidem em todas as competências.',{exact:true})).toBeVisible();
 });
 
 test('Perfil de leitura acompanha o lote com GET e pagina detalhes sem iniciar processamento', async({page}) => {
@@ -74,21 +84,21 @@ test('Perfil de leitura acompanha o lote com GET e pagina detalhes sem iniciar p
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
 
-test('Pendência antiga de serviços em lote encerrado é atualizada automaticamente uma vez e preserva as versões já OK', async({page}) => {
+test('Lote V22 retoma a DRE elegível uma vez e preserva a versão já conferida', async({page}) => {
   await mockHistory(page);
   await page.clock.install();
-  const pendingId='00000000-0000-4000-8000-000000000003', migratedChildId='00000000-0000-4000-8000-000000000005';
-  const pendingOriginal={...original,_id:pendingId,title:'Serviços adicionais informados no cenário antigo',company:{code:'937',name:'EMPRESA SINTÉTICA COM SERVIÇOS'}};
+  const eligibleId='00000000-0000-4000-8000-000000000003', migratedChildId='00000000-0000-4000-8000-000000000005';
+  const eligibleOriginal={...original,_id:eligibleId,title:'Lucro Presumido com excedente comprovado',company:{code:'937',name:'EMPRESA ELEGÍVEL'}};
   const unchangedChild={...original,_id:childId,title:'Versão já atualizada'};
-  const pendingItem={originalId:pendingId,childId:null,status:'PENDING',code:'SERVICE_REVENUE_AMBIGUOUS',message:'Receita de serviços informada manualmente. Conferência pendente.',company:pendingOriginal.company,title:pendingOriginal.title};
-  const priorBatch={...completed,total:2,counts:{queued:0,processing:0,ok:1,pending:1,failed:0},retryableFailed:0,hasMore:false,
-    items:[completed.items[0],pendingItem]};
-  const migratedBatch={...priorBatch,counts:{queued:0,processing:0,ok:2,pending:0,failed:0},
-    items:[completed.items[0],{...pendingItem,childId:migratedChildId,status:'OK',code:'UPDATED',message:'Nova versão criada com serviços importados e serviços adicionais do cenário original.'}]};
+  const eligibleItem={originalId:eligibleId,childId:null,status:'QUEUED',code:'QUEUED',message:'DRE aguardando conferência.',company:eligibleOriginal.company,title:eligibleOriginal.title};
+  const priorBatch={...completed,total:2,counts:{queued:1,processing:0,ok:1,pending:0,failed:0},impact:{updated:1,unchanged:0,outOfScope:0},retryableFailed:0,hasMore:true,
+    items:[completed.items[0],eligibleItem]};
+  const migratedBatch={...priorBatch,counts:{queued:0,processing:0,ok:2,pending:0,failed:0},impact:{updated:2,unchanged:0,outOfScope:0},hasMore:false,
+    items:[completed.items[0],{...eligibleItem,childId:migratedChildId,originalAvailable:false,status:'OK',code:'UPDATED',message:'DRE substituída após diferença de IRPJ no Lucro Presumido.'}]};
   let migrated=false,created=0,posts=0,release!:()=>void;
   const methods:string[]=[],bodies:unknown[]=[],gate=new Promise<void>(resolve=>release=resolve);
   await page.route('**/api/v4/simulations?*',route=>{
-    const items=[original,unchangedChild,pendingOriginal,...(migrated?[{...pendingOriginal,_id:migratedChildId,title:'Serviços atualizados'}]:[])];
+    const items=[unchangedChild,migrated?{...eligibleOriginal,_id:migratedChildId,title:'DRE atualizada'}:eligibleOriginal];
     return route.fulfill({json:{items,total:items.length,page:1,pageSize:20}});
   });
   await page.route('**/api/v4/simulations/reprocess',async route=>{
@@ -103,8 +113,8 @@ test('Pendência antiga de serviços em lote encerrado é atualizada automaticam
   const panel=page.locator('#history-reprocess');
   try {
     await expect.poll(()=>posts).toBe(1);
-    await expect(panel.locator('[data-reprocess-count="pending"] dd')).toHaveText('1');
-    await expect(panel.locator('.history-reprocess-status')).toContainText('IRPJ e CSLL por trimestre');
+    await expect(panel.locator('[data-reprocess-count="pending"] dd')).toHaveText('0');
+    await expect(panel.locator('.history-reprocess-status')).toContainText('IRPJ e CSLL por competência');
     await expect(page.locator('#simulations-app details[open]')).toHaveCount(0);
     expect(methods).toEqual(['GET','POST']);expect(bodies).toEqual([{}]);
   } finally {release();}
@@ -112,7 +122,7 @@ test('Pendência antiga de serviços em lote encerrado é atualizada automaticam
   await expect(panel.locator('[data-reprocess-count="ok"] dd')).toHaveText('2');
   await expect(panel.locator('[data-reprocess-count="pending"] dd')).toHaveText('0');
   await expect(page.locator('#simulations-app details[open]')).toHaveCount(0);
-  await expect(page.locator(`[data-simulation-id="${pendingId}"]`)).toHaveCount(1);
+  await expect(page.locator(`[data-simulation-id="${eligibleId}"]`)).toHaveCount(0);
   await expect(page.locator(`[data-simulation-id="${migratedChildId}"]`)).toHaveCount(1);
   await expect(page.locator(`[data-simulation-id="${childId}"]`)).toHaveCount(1);
   await panel.getByText('Conferir pendências e versões',{exact:true}).click();
@@ -160,7 +170,7 @@ test('Contrato desconhecido interrompe antes do POST e a versão atual permite r
   expect(methods).toEqual(['GET']);expect(bodies).toEqual([]);expect(historyReads()).toBe(1);
   current=true;await panel.getByRole('button',{name:'Tentar atualização novamente'}).click();
   await expect(panel.getByRole('heading',{name:'Atualização encerrada com pendências'})).toBeVisible();
-  await expect(panel.locator('[data-reprocess-count="ok"] dd')).toHaveText('2');
+  await expect(panel.locator('[data-reprocess-count="ok"] dd')).toHaveText('3');
   await expect(page.locator(`[data-simulation-id="${originalId}"]`)).toBeVisible();
   expect(methods).toEqual(['GET','GET','POST']);expect(bodies).toEqual([{}]);expect(historyReads()).toBe(2);
 });
@@ -182,7 +192,7 @@ test('Falhas finais só voltam ao processamento por ação explícita, sem repet
   await page.route('**/api/v4/simulations/reprocess', route => {
     if(route.request().method()==='GET')return route.fulfill({json:completed});
     const body=route.request().postDataJSON();bodies.push(body);
-    return route.fulfill({json:body.retryFailed ? {...completed,counts:{queued:0,processing:0,ok:3,pending:1,failed:0},retryableFailed:0} : completed});
+    return route.fulfill({json:body.retryFailed ? {...completed,counts:{queued:0,processing:0,ok:4,pending:1,failed:0},impact:{updated:2,unchanged:1,outOfScope:1},retryableFailed:0} : completed});
   });
   await page.goto('/simulations.html');const panel=page.locator('#history-reprocess');
   await expect(panel.getByRole('button',{name:'Repetir simulações com falha'})).toBeVisible();
@@ -215,7 +225,7 @@ test('Ocultar a aba aborta o envio em andamento e voltar retoma o lote do servid
   await page.route('**/api/v4/simulations/reprocess', async route => {
     if(route.request().method()==='GET')return route.fulfill({json:queued});
     posts++;
-    if(posts===1){await gate;await route.fulfill({json:{...queued,counts:{queued:1,processing:0,ok:1,pending:1,failed:1}}}).catch(()=>{});return;}
+    if(posts===1){await gate;await route.fulfill({json:{...queued,impact:{updated:1,unchanged:0,outOfScope:0},counts:{queued:2,processing:0,ok:1,pending:1,failed:1}}}).catch(()=>{});return;}
     return route.fulfill({json:completed});
   });
   await page.goto('/simulations.html');await expect.poll(()=>posts).toBe(1);
@@ -236,7 +246,7 @@ test('Versões concluídas aparecem no histórico mesmo quando uma etapa posteri
   const items=posts>=2?[{...original,updatedSimulationId:childId},{...original,_id:childId,title:'Versão mensal concluída',calculationMethod:'REPORT_MONTHS_V1'}]:[original];
   return route.fulfill({json:{items,total:items.length,page:1,pageSize:20}});
  });
- const partial={...queued,counts:{queued:3,processing:0,ok:1,pending:0,failed:0},items:[completed.items[0]]};
+ const partial={...queued,impact:{updated:1,unchanged:0,outOfScope:0},counts:{queued:4,processing:0,ok:1,pending:0,failed:0},items:[completed.items[0]]};
  await page.route('**/api/v4/simulations/reprocess',route=>{
   if(route.request().method()==='GET')return route.fulfill({json:queued});
   posts++;
@@ -246,8 +256,8 @@ test('Versões concluídas aparecem no histórico mesmo quando uma etapa posteri
  const panel=page.locator('#history-reprocess');
  await expect(panel.getByRole('heading',{name:'Atualização interrompida'})).toBeVisible();
  await expect(panel.getByRole('progressbar',{name:'Progresso da revisão do histórico'})).toHaveAttribute('value','1');
- await expect(panel.getByRole('progressbar')).toHaveAttribute('max','4');
- await expect(panel).toContainText('1 de 4 processadas');await expect(panel).not.toContainText('Verificação concluída');
+ await expect(panel.getByRole('progressbar')).toHaveAttribute('max','5');
+ await expect(panel).toContainText('1 de 5 processadas');await expect(panel).not.toContainText('Verificação concluída');
  await expect(page.locator(`[data-simulation-id="${childId}"]`)).toContainText('Versão mensal concluída');
  await expect(page.locator(`[data-simulation-id="${originalId}"]`).getByRole('link',{name:'Abrir versão atualizada'})).toBeVisible();
  await expect(page.getByLabel('Buscar simulações')).toHaveValue('936');await expect(page.getByLabel('Ano do cenário')).toHaveValue('2027');

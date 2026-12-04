@@ -1,4 +1,12 @@
-# Maximum CNPJ · v0.64.0
+# Maximum CNPJ · v0.65.0
+
+No **Lucro Presumido**, a DRE desconta da receita de cada atividade, após devoluções, os débitos de CBS e IBS das vendas. Sobre esse valor aplica os percentuais de presunção de IRPJ e CSLL. Os créditos das compras entram na apuração de CBS e IBS. No Lucro Real, a base continua sendo o resultado antes de IRPJ e CSLL.
+
+Com R$ 11.130,00 em vendas de mercadorias, R$ 918,40 de CBS e R$ 8,20 de IBS, a receita para a presunção é **R$ 10.203,40**. Na faixa normal, com os coeficientes de 8% e 12% e sem outras receitas, a simulação resulta em R$ 122,44 de IRPJ e R$ 110,20 de CSLL.
+
+Os quadros da DRE, a impressão, o CSV e o PDF apresentam **Lucro bruto**, **Margem bruta (%)** e **Outras despesas**. A conferência da espécie das notas permanece disponível no Fiscal. No histórico, o lote desta versão verifica os meses documentados de um mesmo ano e só substitui DREs completas com receita acima de R$ 5 milhões e alteração em centavos no IRPJ ou na CSLL do Lucro Presumido.
+
+## v0.64.0
 
 No **Lucro Presumido**, o acréscimo de 20% incide sobre os percentuais de presunção da parcela da receita bruta que excede R$ 5 milhões no ano do cenário. Para o IRPJ, o acréscimo vale desde janeiro de 2027. Para a CSLL, o acréscimo é de 10% em janeiro e fevereiro de 2027 e passa a 20% em março. Em 2028, ambos usam 20% no excedente.
 
@@ -73,7 +81,7 @@ O Fiscal apresenta a quantidade e a base de NFC-e classificadas como internas, a
 
 No relatório de saídas, a espécie da coluna D é preservada em cada linha. Valores identificados como NFC-e são tratados como vendas internas no ICMS, inclusive se a UF do destinatário for diferente ou estiver ausente; a UF original não é alterada. Outras espécies continuam classificadas pelas UFs. As devoluções do relatório de entradas mantêm suas regras anteriores.
 
-Relatórios antigos que não guardaram a espécie, ou linhas com a coluna vazia, mostram alerta de ICMS a conferir e orientam nova importação das saídas. O sistema conserva a estimativa anterior e as versões históricas; não presume quais linhas são NFC-e. O alerta aparece na DRE e no PDF. Após reimportar, gere uma nova simulação para usar a nova regra.
+A conferência no Fiscal identifica relatórios antigos ou linhas sem espécie na coluna D. Nesses casos, a estimativa do ICMS utiliza a UF disponível. Após reimportar as saídas, gere uma nova simulação para usar os documentos atualizados.
 
 ## v0.60.0 — Reduções de CBS/IBS no Fiscal (05/11/2026)
 

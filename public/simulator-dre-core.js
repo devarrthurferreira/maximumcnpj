@@ -1,5 +1,6 @@
 import {dreRows, MONTH_NAMES} from './simulator-calendar.js';
 import {buildRevenueReconciliation} from './revenue-reconciliation.js';
+import {financialWarningDetail} from './financial-alerts-view.js';
 import {resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
 import {reconcileIrpj,IRPJ_RECONCILIATION_VERSION,QUARTERLY_IRPJ_RECONCILIATION_VERSION,usesQuarterlyIncomeTax} from './irpj-reconciliation.js';
 
@@ -220,7 +221,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     {key:'revenue',label:'Receitas',rows:['services','sales','revenue'].map(base)},
     {key:'deductions',label:'Tributos sobre a receita',rows:[...deductions.map(base),subtotal('revenueDeductions','Deduções tributárias da receita',deductions,'netRevenue','revenue'),base('netRevenue')]},
     {key:'costs',label:'Compras, custos e créditos',rows:[...['cmvSimple','cmvRegular','cmv','cbsUsed','ibsUsed'].map(base),subtotal('cmvNetCredits','Compras/CMV após créditos de CBS e IBS',['cmv','cbsUsed','ibsUsed'],'grossProfit','netRevenue'),base('grossProfit')]},
-    {key:'expenses',label:'Despesas operacionais',rows:[...['salaries','benefits','payroll','personnel','administrative','rent','cards'].map(base),subtotal('operatingExpenses','Total de despesas operacionais',['personnel','administrative','rent','cards'],'ebitda','grossProfit'),row('ebitda','Resultado operacional (EBITDA)','subtotal',f=>currency(f.get('ebitda'))),row('financialResult','Despesas/Receitas financeiras','line',f=>currency(f.get('financialResult'))),base('preTax')]},
+    {key:'expenses',label:'Outras despesas',rows:[...['salaries','benefits','payroll','personnel','administrative','rent','cards'].map(base),subtotal('operatingExpenses','Total de outras despesas',['personnel','administrative','rent','cards'],'ebitda','grossProfit'),row('ebitda','Resultado operacional (EBITDA)','subtotal',f=>currency(f.get('ebitda'))),row('financialResult','Despesas/Receitas financeiras','line',f=>currency(f.get('financialResult'))),base('preTax')]},
     {key:'profit',label:'Tributos sobre o lucro e resultado',rows:[base('irpj'),base('csll'),subtotal('incomeTaxes','Total de IRPJ e CSLL',['irpj','csll'],'netProfit','preTax'),base('netProfit')]}
   ];
   const detail=(key,label,parentKey,compute,options={})=>row(key,label,'detail',compute,{informative:true,parentKey,...options});
@@ -421,7 +422,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     indicator('netMargin','Margem líquida',ratio('netProfit',{stored:'margin'})),
     indicator('taxBurden','Tributos e encargos sobre receita utilizada',ratio(taxes,{stored:'taxBurden'})),
     indicator('cmvBurden','Compras/CMV sobre receita utilizada',ratio('cmv',{negative:true})),
-    indicator('operatingExpenseBurden','Despesas operacionais sobre receita utilizada',ratio(reconciledSum(['personnel','administrative','rent','cards'],'ebitda','grossProfit'),{negative:true})),
+    indicator('operatingExpenseBurden','Outras despesas sobre receita utilizada',ratio(reconciledSum(['personnel','administrative','rent','cards'],'ebitda','grossProfit'),{negative:true})),
     indicator('totalTaxes','Tributos e encargos totais',taxes,{unit:'currency',notes:['Inclui encargos sobre a folha. Créditos utilizados já foram abatidos; não deduzir novamente.']})
   ];
   // The source is already net of returns. This bridge explains the captured amount;
@@ -482,7 +483,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       return finite(value)?good(value):missing('Os débitos e créditos utilizados de CBS/IBS não estão completos nesta versão.');
     },{notes:['CBS/IBS apurado = débitos de CBS e IBS menos os créditos efetivamente utilizados de cada tributo, sem compensar saldos entre tributos ou competências. O valor devido já integra o total de impostos.'],
       sourceRefs:['result.regimes[].dre.cbsDebit','result.regimes[].dre.ibsDebit','result.regimes[].dre.cbsUsed','result.regimes[].dre.ibsUsed']});
-    const expensesWithoutPayroll=row('operatingExpensesBeforePayroll','Total de despesas operacionais','subtotal',f=>{
+    const expensesWithoutPayroll=row('operatingExpensesBeforePayroll','Total de outras despesas','subtotal',f=>{
       const value=sum(['salaries','benefits','administrative','rent','cards'].map(key=>f.get(key)));
       const expected=sum([f.get('preTax'),finite(f.get('grossProfit'))?-f.get('grossProfit'):null,finite(f.get('payroll'))?-f.get('payroll'):null]);
       return close(value,expected)?good(value):missing('As despesas sem encargos não conciliam com os subtotais salvos.');
@@ -512,7 +513,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       sourceRefs:[`result.regimes[].dre.${key}`]});
     const assessedRows=[display('das','Simples'),display('icmsNet','ICMS (D − C)'),combinedTaxes,
       display('irpj','IRPJ'),display('csll','CSLL'),optionalTax('icmsAnticipation','Antecipação de ICMS',['Antecipação de ICMS capturada no cenário, incluída uma única vez no total de impostos.']),optionalTax('difal','DIFAL',['DIFAL capturado no cenário, incluído uma única vez no total de impostos.']),
-      display('payroll','INSS',{notes:['Encargos patronais da folha capturados no cenário. No Simples, somente a parcela fora do DAS; não somar novamente às despesas operacionais.']})].filter(Boolean);
+      display('payroll','INSS',{notes:['Encargos patronais da folha capturados no cenário. No Simples, somente a parcela fora do DAS; não somar novamente às outras despesas.']})].filter(Boolean);
     const iss=captured.get('iss');
     // Retain tax components whenever they are applied or their absence is not confirmed.
     if(iss&&originals.some(regime=>[iss.values[regime.id],iss.calendarAnnualValues[regime.id],...(iss.monthlyValues[regime.id]||[])].some(value=>value===null||value!==0)))assessedRows.push(display('iss','ISS fora do DAS'));
@@ -524,7 +525,12 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       const base=memory((f.regime.id==='hybrid'?'hybrid':'regular')+'.cbsIbsBase',f);
       return currency(base===null?null:base*f.scale);
     },{informative:true,sourceRefs:['result.memory:hybrid.cbsIbsBase','result.memory:regular.cbsIbsBase']}):undefined;
+    const presumedRevenueNote={
+      REVENUE_LESS_CBS_IBS_DEBITS:'No Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a receita de cada atividade após devoluções, menos os débitos de CBS e IBS sobre as vendas e os serviços.',
+      CBS_IBS_BY_ACTIVITY:'Nesta versão do Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a base de CBS/IBS de cada atividade.'
+    }[result.incomeTaxAssessment?.presumedRevenueBasis];
     taxStatement={version:'DRE_TAX_STATEMENT_V1',label:'Impostos',taxRates,...(consumptionBase?{consumptionBase}:{}),
+      ...(presumedRevenueNote?{presumedRevenueNote}:{}),
       rows:[...assessedRows.map(item=>opposite(item)),taxTotal,
         display('taxBurden','% sobre a receita',{notes:['Total de impostos ÷ Receita Total utilizada no mesmo período e regime × 100.']}),
         display('netProfit','Resultado',{kind:'subtotal',notes:['Resultado final da DRE, reproduzido para comparação. Não é uma parcela do total de impostos.']}),
@@ -560,12 +566,12 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       return good(value);
     },{sourceRefs:['result.regimes[].dre']});
     const finalRatio=(key,label,numerator)=>indicator(key,label,ratio(f=>currency(get(f,numerator))));
-    const contribution=finalRow('grossAfterCosts','Lucro bruto (Margem de contribuição)','subtotal','grossProfit');
+    const grossProfit=finalRow('grossAfterCosts','Lucro bruto','subtotal','grossProfit');
     const ebitda=finalRow('ebitda','Resultado operacional (EBITDA)','subtotal','ebitda');
-    const contributionMargin=finalRatio('contributionMargin','Margem de contribuição (%)','grossAfterCosts');
+    const grossMargin=finalRatio('contributionMargin','Margem bruta (%)','grossAfterCosts');
     const ebitdaMargin=finalRatio('ebitdaMargin','EBITDA (%)','ebitda');
     taxStatement.rows=taxStatement.rows.filter(item=>!['netProfit','netMargin'].includes(item.key));
-    taxStatement.rows.push({...contribution,label:'Margem de contribuição',breakBefore:true},contributionMargin,
+    taxStatement.rows.push({...grossProfit,breakBefore:true},grossMargin,
       ebitda,ebitdaMargin,display('netProfit','Resultado líquido',{kind:'subtotal'}),display('netMargin','Resultado líquido (%)'));
     taxStatement.note='D = Débito; C = Crédito. Impostos líquidos dos créditos utilizados. Percentuais: valor do indicador ÷ Receita bruta (serviços + vendas) do mesmo período e regime. Sem receita positiva, o percentual não se aplica.';
     statement={version:'DRE_STATEMENT_V1',layout:'FINAL_TWO_PAGES_V1',taxRates,
@@ -577,14 +583,26 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
         {key:'costs',label:'Compras e Serviços',rows:[finalRow('costsWithAnticipation','Compras e Serviços','subtotal'),
           display('cmvSimple','Compras e serviços (do Simples)'),display('cmvRegular','Compras e serviços (fora do Simples)'),
           optionalTax('icmsAnticipation','Antecipação de ICMS nas compras',['Antecipação deduzida uma única vez.']),
-          finalRow('cbsIbsCredit','CBS/IBS Crédito'),finalRow('icmsCredit','ICMS Crédito'),contribution]},
-        {key:'expenses',label:'Despesas operacionais',rows:[finalRow('operatingExpensesWithPayroll','Despesas operacionais','subtotal'),
+          finalRow('cbsIbsCredit','CBS/IBS Crédito'),finalRow('icmsCredit','ICMS Crédito'),grossProfit]},
+        {key:'expenses',label:'Outras despesas',rows:[finalRow('operatingExpensesWithPayroll','Outras despesas','subtotal'),
           display('salaries','Salários e pró-labore'),display('benefits','Benefícios e Encargos'),display('payroll','INSS'),
           display('rent','Aluguel'),display('cards','Taxas de cartão'),display('administrative','Outras despesas')]},
         {key:'profit',label:'Resultado',rows:[ebitda,finalRow('financialResult','Despesas/Receitas financeiras'),
           finalRow('resultBeforeIncomeTaxes','Resultado Antes do IRPJ/CSLL','subtotal','preTax'),
           display('irpj','IRPJ'),display('csll','CSLL'),display('netProfit','Resultado líquido')]}
       ],note:'Receita bruta = serviços + vendas utilizados no cenário (devoluções já tratadas na origem). Deduções negativas; créditos utilizados positivos. Resultado financeiro = receitas menos despesas financeiras. INSS representa os encargos de folha capturados, sem discriminação das parcelas.'};
+  }
+  const warnings=structuredClone((Array.isArray(result?.warnings)?result.warnings:[]).filter(item=>
+    item.code!=='sales-species-missing'&&(!regimeSelection||regimeWarningApplies(item.code,regimeSelection))));
+  for(const warning of warnings){
+    if(warning.code==='costs-above-revenue')warning.detail=financialWarningDetail(warning);
+  }
+  const reportMemory=structuredClone((Array.isArray(result?.memory)?result.memory:[]).filter(item=>
+    !regimeSelection||regimeMemoryApplies(item.id,regimeSelection)));
+  for(const item of reportMemory){
+    if(item.id.endsWith('.ebitda')&&typeof item.formula==='string'){
+      item.formula=item.formula.replaceAll('despesas operacionais','outras despesas');
+    }
   }
   return {version:DRE_PRESENTATION_VERSION,method:actual?'REPORT_MONTHS_V1':null,regimes,sections,details,indicators,revenueReconciliation,icmsReconciliation,irpjReconciliation,months,calendarYear,
     ...(statement?{statement,taxStatement}:{}),
@@ -594,8 +612,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     ...(hasSimples&&result?.simplesDiagnostic?.version==='SIMPLES_DIAGNOSTIC_V1'?{simplesDiagnostic:structuredClone(result.simplesDiagnostic)}:{}),
     report:{modelVersion:typeof result?.version==='string'?result.version:null,
       sourceMonths:actual?(result.monthlyResults||[]).map(row=>row.sourceMonth):[],
-      warnings:structuredClone((Array.isArray(result?.warnings)?result.warnings:[]).filter(item=>!regimeSelection||regimeWarningApplies(item.code,regimeSelection))),
-      memory:structuredClone((Array.isArray(result?.memory)?result.memory:[]).filter(item=>!regimeSelection||regimeMemoryApplies(item.id,regimeSelection))),
+      warnings,memory:reportMemory,
       sources:structuredClone(Array.isArray(taxSources)?taxSources:[]),
       reportPeriod:structuredClone(calendar?.reportPeriod??source?.period??null)},
     ...(capturedDifalVersion(result?.difalPolicy)?{difalPolicy:structuredClone(result.difalPolicy)}:{}),

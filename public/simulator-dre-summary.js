@@ -12,7 +12,7 @@ export function buildDreSummary(presentation,column) {
     ['revenue','Receita utilizada','revenue'],
     ['revenueDeductions','Tributos sobre a receita','deduction'],
     ['cmvNetCredits','Compras e custos após créditos','deduction'],
-    ['operatingExpenses','Despesas operacionais','deduction'],
+    ['operatingExpenses','Outras despesas','deduction'],
     ['financialResult','Despesas/Receitas financeiras','deduction'],
     ['incomeTaxes','IRPJ e CSLL','deduction'],
     ['netProfit','Resultado líquido','result']
@@ -39,7 +39,7 @@ export function buildDreExecutiveSummary(presentation,column) {
       ['revenueDeductions','− Impostos sobre a receita','line'],
       ['netRevenue','Receita líquida','subtotal'],
       ['cmvNetCredits','− Compras líquidas de créditos','line'],
-      ['operatingExpenses','− Despesas operacionais','line'],
+      ['operatingExpenses','− Outras despesas','line'],
       ['incomeTaxes','− IRPJ e CSLL','line'],
       ['netProfit','Resultado · lucro ou prejuízo','result']
     ].filter(([key])=>key!=='financialResult'||rows.some(row=>row.key===key)).map(([key,label,kind])=>({key,label,kind,value:get(key),row:rows.find(row=>row.key===key)}))};

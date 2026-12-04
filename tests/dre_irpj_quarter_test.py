@@ -137,13 +137,37 @@ process.stdout.write(JSON.stringify(saved));
         checked = reconcile_irpj(saved['result'], 'presumed')
         self.assertTrue(checked['available'])
         self.assertEqual(checked['status'], 'CONFIRMED')
-        self.assertEqual(list(checked['values'].values()), [63972.8, 60000, 60000, 3972.8, 9595.92, 397.28, 9993.2, 0, 9993.2])
+        self.assertEqual(list(checked['values'].values()), [81811.0736, 60000, 60000, 21811.0736, 12271.66, 2181.11, 14452.77, 0, 14452.77])
         view = model(saved)
         regime = next(row for row in view.regimes if row['id'] == 'presumed')
-        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [4797.96, 8636.33, 9993.2])
-        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-4797.96, -3838.37, -1356.87])
+        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [6135.83, 12407.49, 14452.77])
+        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-6135.83, -6271.66, -2045.28])
         self.assertAlmostEqual(sum(view.value(regime, 'irpj', index) for index in range(3)), regime['dre']['irpj'])
         self.assertEqual(saved, before)
+
+    def test_net_activity_revenue_reconciles_to_output_debits_including_returns(self):
+        result = quarter_fixture(sales=[1000, -300], services=[1000, 1000], rents=[])['result']
+        checked = reconcile_irpj(result, 'presumed')
+        self.assertTrue(checked['available'], checked['reason'])
+        period = result['incomeTaxAssessment']['regimes']['presumed']['periods'][0]
+        activities = [(row['presumedSalesRevenue'], row['presumedServiceRevenue']) for row in period['inputs']]
+        self.assertEqual(activities, [(918.81, 904.12), (-300, 934.58)])
+        self.assertEqual(checked['values']['irpjTaxBase'], 637.8888)
+        self.assertEqual(period['provision']['csllCents'], 5964)
+        for corruption in ('debit', 'allocation', 'netEvidence', 'oldBasis'):
+            altered = copy.deepcopy(result)
+            first = altered['monthlyResults'][0]['result']
+            if corruption == 'debit':
+                next(row for row in first['regimes'] if row['id'] == 'presumed')['dre']['ibsDebit'] += .01
+            elif corruption == 'allocation':
+                next(row for row in first['memory'] if row['id'] == 'regular.cbsIbsSalesBase')['value'] += 100
+            elif corruption == 'netEvidence':
+                next(row for row in first['memory'] if row['id'] == 'presumed.serviceRevenueAfterDebits')['value'] -= .01
+            else:
+                for container in [altered['incomeTaxAssessment'], *(row['result']['incomeTaxAssessment'] for row in altered['monthlyResults'])]:
+                    container['presumedRevenueBasis'] = 'CBS_IBS_BY_ACTIVITY'
+            with self.subTest(corruption=corruption):
+                self.assert_unavailable(reconcile_irpj(altered, 'presumed'))
 
     def test_real_loss_reverses_components_and_keeps_signed_pre_tax(self):
         saved = quarter_fixture()
@@ -166,7 +190,7 @@ process.stdout.write(JSON.stringify(saved));
         self.assertFalse(checked['closure']['available'])
         self.assertIsNone(checked['closure']['taxes'])
         self.assertEqual(checked['values']['irpjAdditionalLimit'], 60000)
-        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 322.56)
+        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 2085.55)
         self.assert_unavailable(reconcile_irpj(saved['result'], 'presumed', source_month='2025-02'))
 
     def test_quarter_rule_does_not_reuse_the_legacy_monthly_excess(self):
@@ -258,8 +282,8 @@ process.stdout.write(JSON.stringify(saved));
         result = quarter_fixture(sales=[556500, 556500, 556500], rents=[])['result']
         checked = reconcile_irpj(result, 'presumed')
         self.assertTrue(checked['available'], checked['reason'])
-        self.assertEqual(checked['values']['irpjTotalAssessed'], 19195.40)
-        self.assertEqual(result['incomeTaxAssessment']['regimes']['presumed']['provision']['csllCents'], 1338851)
+        self.assertEqual(checked['values']['irpjTotalAssessed'], 26220.92)
+        self.assertEqual(result['incomeTaxAssessment']['regimes']['presumed']['provision']['csllCents'], 1712178)
         altered = copy.deepcopy(result)
         altered['incomeTaxAssessment']['regimes']['presumed']['periods'][0]['lc224']['upliftRates']['csllByMonth'][1]['rate'] = .2
         self.assert_unavailable(reconcile_irpj(altered, 'presumed'))

@@ -20,6 +20,23 @@ export function consumptionRevenue(input, icms, iss) {
     ibs:roundedCents(mul(decimal(base), decimal(input.rates.ibs))) / 100};
 }
 
+/** Deduct only the monthly output debits actually recognized in the DRE. */
+export function revenueAfterConsumptionDebits(input, basis) {
+  const salesWeight = decimal(Math.max(0, basis.sales));
+  const serviceWeight = decimal(Math.max(0, basis.services));
+  const totalWeight = add(salesWeight, serviceWeight);
+  // Allocate each rounded tax separately. Returns keep their sign in the
+  // income-tax revenue, but a negative activity cannot receive an output debit.
+  const salesShare = totalWeight.n > 0n ? div(salesWeight, totalWeight) : decimal(0);
+  const salesDebitCents = roundedCents(mul(decimal(basis.cbs), salesShare))
+    + roundedCents(mul(decimal(basis.ibs), salesShare));
+  const serviceDebitCents = roundedCents(decimal(basis.cbs)) + roundedCents(decimal(basis.ibs)) - salesDebitCents;
+  return {
+    presumedSalesRevenue: amount(sub(decimal(input.salesRevenue), decimal(salesDebitCents / 100))),
+    presumedServiceRevenue: amount(sub(decimal(input.serviceRevenue), decimal(serviceDebitCents / 100)))
+  };
+}
+
 /** Allocate the ICMS of this supplier group only to its eligible proportion. */
 export function consumptionPurchase(group, purchases, purchaseIcms) {
   const allocated = purchases > 0 ? div(mul(decimal(purchaseIcms), decimal(group.base)), decimal(purchases)) : decimal(0);

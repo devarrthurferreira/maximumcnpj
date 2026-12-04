@@ -4,7 +4,7 @@ import {expectConsolidatedDre} from './dre-controls.ts';
 
 test('DRE parcial abre sem exigir relatórios ausentes e direciona ao setor pendente',async({page})=>{
   const saved:any=drePdfFixture();
-  saved.analysisId='96969696-9696-4696-8696-969696969606';
+  saved.analysisId='96969696-9696-4696-8696-969696969606';saved.analysisRevision=1;
   saved.generationId=null;saved.source.generationId=null;saved.source.sourceKind='ACCOUNTING_ONLY';
   for(const key of ['purchases','sales'])Object.assign(saved.source[key],{jobId:null,available:false});
   saved.partialData={status:'INCOMPLETE',missingSectors:['fiscal'],warning:'DRE gerada sem o setor Fiscal concluído. Os valores fiscais não representam dados confirmados.'};
@@ -13,6 +13,10 @@ test('DRE parcial abre sem exigir relatórios ausentes e direciona ao setor pend
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().endsWith('/refresh'))refreshRequests.push(request.url());});
   await page.route('**/api/auth/session',route=>route.fulfill({json:{user:{_id:'synthetic',role:'viewer',name:'Conferência sintética'}}}));
+  await page.route('**/api/v4/analyses/'+saved.analysisId,route=>route.fulfill({json:{analysis:{
+    id:saved.analysisId,clientId:saved.clientId,revision:saved.analysisRevision,
+    currentSimulation:{id:saved._id,analysisRevision:saved.analysisRevision,stale:false}
+  }}}));
   await page.route('**/api/v4/simulations/'+saved._id,route=>route.fulfill({json:saved}));
   await page.goto('/simulator.html?simulation='+saved._id+'&current=1');
   await expectConsolidatedDre(page);
@@ -24,16 +28,17 @@ test('DRE parcial abre sem exigir relatórios ausentes e direciona ao setor pend
   expect(errors).toEqual([]);expect(refreshRequests).toEqual([]);
 });
 
-test('DRE e impressão alertam quando espécie das saídas não foi capturada',async({page})=>{
+test('DRE e impressão omitem o aviso de espécie presente na simulação salva',async({page})=>{
   const saved=drePdfFixture();
   saved.result.warnings.push({code:'sales-species-missing',severity:'warning',title:'Espécie das vendas não identificada',detail:'Reimporte o relatório de saídas para identificar NFC-e.'});
   await page.route('**/api/auth/session',route=>route.fulfill({json:{user:{_id:'synthetic',role:'viewer',name:'Conferência sintética'}}}));
   await page.route('**/api/v4/simulations/'+saved._id,route=>route.fulfill({json:saved}));
   await page.goto('/simulator.html?simulation='+saved._id);
   await expectConsolidatedDre(page);
-  await expect(page.locator('#tax-demonstrativo [data-sales-species-warning]')).toContainText('Reimporte o relatório de saídas');
+  await expect(page.locator('body')).not.toContainText('Reimporte o relatório de saídas');
   await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
-  await expect(page.locator('#dre-print-document [data-sales-species-warning]')).toContainText('identificar NFC-e');
+  await expect(page.locator('#dre-print-document')).toBeAttached();
+  await expect(page.locator('#dre-print-document')).not.toContainText('Reimporte o relatório de saídas');
 });
 
 test('DRE e impressão usam devoluções no débito de ICMS e compras no crédito',async({page},info)=>{

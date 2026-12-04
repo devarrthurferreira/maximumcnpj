@@ -1,6 +1,6 @@
 import { collection, scope, audit } from './store.ts';
 import type { Doc } from './store.ts';
-import {lc239TaxChange} from './simulation-model-upgrade.ts';
+import {presumedTaxChange} from './simulation-model-upgrade.ts';
 import { AppError, need, text, digest, escapeRegex, integer } from './security.ts';
 import { write } from './lookup-db.ts';
 import type { LookupActor } from './lookup-db.ts';
@@ -213,7 +213,7 @@ export async function createReprocessedSimulation(actor: LookupActor, input: unk
   return createSimulationSnapshot(actor, input, context);
 }
 
-type AnalysisContext={analysisId:string;analysisRevision:number;source:Source;beforeInsert:()=>Promise<void>;evidence:Record<string,unknown>;missingSectors?:MissingSector[];accountingOnly?:boolean;fiscalDataUsed?:boolean;previousForLc239?:Doc};
+type AnalysisContext={analysisId:string;analysisRevision:number;source:Source;beforeInsert:()=>Promise<void>;evidence:Record<string,unknown>;missingSectors?:MissingSector[];accountingOnly?:boolean;fiscalDataUsed?:boolean;previousForPresumedBase?:Doc};
 /** Server-only: the HTTP contract never accepts a source, computed result or analysis linkage. */
 export async function createAnalysisSimulation(actor:LookupActor,input:unknown,context:AnalysisContext){
   return createSimulationSnapshot(actor,input,undefined,context);
@@ -225,10 +225,10 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   const requestHash = digest(JSON.stringify(validated));
   const c = await simulations();
   const keepPriorIfUnchanged=(candidate:Doc)=>{
-    const previous=analysis?.previousForLc239;
+    const previous=analysis?.previousForPresumedBase;
     if(!previous)return false;
-    const change=lc239TaxChange(previous,candidate);
-    need(change!=='unknown','DRE preservada. Não foi possível conciliar os valores do Lucro Presumido nas mesmas competências.',409,'LC239_EVIDENCE_MISSING');
+    const change=presumedTaxChange(previous,candidate);
+    need(change!=='unknown','DRE preservada. Não foi possível conciliar os valores do Lucro Presumido nas mesmas competências.',409,'PRESUMED_EVIDENCE_MISSING');
     return change==='unchanged';
   };
   const repeated = async (record: Doc) => {
@@ -240,7 +240,7 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
     const sameAnalysis=analysis && record.analysisId===analysis.analysisId && record.analysisRevision===analysis.analysisRevision;
     need((record.createdBy.id === actor._id || sameReprocessing || sameAnalysis) && record.requestHash === requestHash,
       'Este identificador já pertence a outra simulação. Gere uma nova versão para guardar alterações.', 409, 'SIMULATION_EXISTS');
-    return keepPriorIfUnchanged(record)?getSimulation(analysis!.previousForLc239!._id):visible(record);
+    return keepPriorIfUnchanged(record)?getSimulation(analysis!.previousForPresumedBase!._id):visible(record);
   };
   await assertSimulationNotDeleted(simulationId);
   const existing = await c.findOne(scope({_id: simulationId}));
@@ -322,7 +322,7 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   };
   await requireSources();
   if(analysis)await analysis.beforeInsert();
-  if(keepPriorIfUnchanged(snapshot))return getSimulation(analysis!.previousForLc239!._id);
+  if(keepPriorIfUnchanged(snapshot))return getSimulation(analysis!.previousForPresumedBase!._id);
   try { await c.insertOne(snapshot); }
   catch (error: any) {
     if (error.code !== 11000) throw error;

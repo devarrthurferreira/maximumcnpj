@@ -55,6 +55,18 @@ test('alertas financeiros dos documentos ficam visíveis sem confirmação ou tr
   assert.equal(renderFinancialAlerts({source:{warnings:['Outra premissa']}}), '');
 });
 
+test('avisos de origem históricos preservam outros itens da mesma competência',()=>{
+  const species='3 venda(s) sem espécie registrada na coluna D. NFC-e não pode ser identificada nessas linhas; reimporte as saídas para conferir o ICMS.';
+  const suffix='São alertas para conferência e não impedem continuar a análise.';
+  const source={warnings:[`Conferência financeira · 2025-01: ${species} ${suffix}`,
+    `Conferência financeira · 2025-02: ${species} Devoluções superam as vendas. ${suffix}`]};
+  const before=structuredClone(source);
+  const view=renderFinancialAlerts({source});
+  assert.doesNotMatch(view,/2025-01|espécie|reimporte/);
+  assert.match(view,/2025-02: Devoluções superam as vendas/);
+  assert.deepEqual(source,before);
+});
+
 test('alertas do resultado usam o cenário salvo e incluem despesas superiores à receita',()=>{
   const source={warnings:['Conferência financeira · 2025-01: Saldo negativo nos documentos.']};
   const costs={code:'costs-above-revenue',title:'Custos acima da receita',detail:'2025-01: As despesas superam a receita.'};

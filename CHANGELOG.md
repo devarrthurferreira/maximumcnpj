@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.65.0] - 2026-12-04
+
+- Calcula a presunção de IRPJ e CSLL sobre a receita de mercadorias e serviços após devoluções e débitos de CBS e IBS das vendas. A memória da competência identifica as duas parcelas.
+- Exibe Lucro bruto, Margem bruta (%) e Outras despesas na DRE e nos relatórios. Retira o aviso sobre espécie ausente na coluna D da apresentação da DRE.
+- A abertura de uma DRE consulta os valores publicados. O lote desta versão compara apenas DREs completas com receita documentada acima de R$ 5 milhões no mesmo ano e só substitui as que tiveram alteração em IRPJ ou CSLL do Presumido.
+
 ## [0.64.0] - 2026-12-04
 
 - No Lucro Presumido, aplica o acréscimo de 20% aos coeficientes sobre a parcela de receita acima do limite de R$ 5 milhões anuais, proporcional por trimestre e atividade.

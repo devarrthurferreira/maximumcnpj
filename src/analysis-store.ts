@@ -23,7 +23,7 @@ import type {AnalysisConfig,AccountingData,FiscalData,AnalysisIssue} from './ana
 import {accountingOnlyPeriod,partialAnalysisAvailability,incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
 import type {MissingSector,PartialAnalysis} from './analysis-partial.ts';
 import {retainLatestAnalysisSimulation} from './simulation-retention.ts';
-import {lc239SnapshotEligibility,priorPendingSnapshotIds} from './simulation-model-upgrade.ts';
+import {presumedBaseEligibility,priorPendingSnapshotIds} from './simulation-model-upgrade.ts';
 import {analysisDeletion,analysisDeletionStarted,assertAnalysisNotDeleted,companyHasAnalysisDeletion,reserveAnalysisDeletion} from './analysis-deletion.ts';
 import type {AnalysisDeletionReceipt} from './analysis-deletion.ts';
 
@@ -553,8 +553,8 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
         'DRE preservada. A emissão anterior exige conferência de ambos os setores.',409,'REPROCESS_INCOMPLETE');
       need(previous.analysisId===id&&previous.analysisRevision===expected&&prepared.checked?.fingerprint&&
         previous.analysisEvidence.fiscal.sourceFingerprint===prepared.checked.fingerprint,
-        'DRE preservada. As fontes fiscais ou os setores mudaram desde a emissão.',409,'LC239_EVIDENCE_MISSING');
-      need(lc239SnapshotEligibility(previous)==='affected','DRE preservada. O excedente do Lucro Presumido precisa estar comprovado.',409,'LC239_EVIDENCE_MISSING');
+        'DRE preservada. As fontes fiscais ou os setores mudaram desde a emissão.',409,'PRESUMED_EVIDENCE_MISSING');
+      need(presumedBaseEligibility(previous)==='eligible','DRE preservada. A receita documentada do Lucro Presumido precisa superar R$ 5 milhões no mesmo ano.',409,'PRESUMED_EVIDENCE_MISSING');
     }
     need(prepared.ready||prepared.partial.allowed,prepared.issues.map(issue=>issue.message).join(' '),422,'ANALYSIS_NOT_READY');
     need(!missingSectors.length||isDeepStrictEqual(input.confirmedMissingSectors,missingSectors),'Confirme que deseja gerar a DRE com pendências no '+missingSectors.map(sector=>sector==='fiscal'?'Fiscal':'Contábil').join(' e no ')+'.',422,'ANALYSIS_NOT_READY');
@@ -580,7 +580,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
       need(!(await priorPendingSnapshotIds(retained.map(row=>row._id))).size,
         'DRE preservada. A publicação substituiria uma versão pendente de conferência no lote anterior.',409,'REPROCESS_PREVIOUS_PENDING');
       need(retained.every(row=>row._id===options.completeReplacementOf||row._id===simulationId),
-        'DRE preservada. A publicação também removeria outro histórico da empresa. Confira as versões antes de gerar.',409,'LC239_OTHER_HISTORY');
+        'DRE preservada. A publicação também removeria outro histórico da empresa. Confira as versões antes de gerar.',409,'PRESUMED_OTHER_HISTORY');
     }
     if(accountingOnly)return generateAccountingOnly(actor,item,owner,expected,requestId,requestKey,simulationId,source,prepared,options);
     const sources=[source.purchases.jobId,source.sales.jobId].sort();
@@ -597,7 +597,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
         lastChecked=checked;
       };
       await unchanged();
-      const simulation=await createAnalysisSimulation(actor,calculationInput(item,source,simulationId,missingSectors,fiscalDataUsed),{analysisId:id,analysisRevision:expected,source,beforeInsert:unchanged,previousForLc239:previous,missingSectors,fiscalDataUsed,
+      const simulation=await createAnalysisSimulation(actor,calculationInput(item,source,simulationId,missingSectors,fiscalDataUsed),{analysisId:id,analysisRevision:expected,source,beforeInsert:unchanged,previousForPresumedBase:previous,missingSectors,fiscalDataUsed,
         evidence:{version:ANALYSIS_VERSION,configRevision:item.config.revision,...(missingSectors.length?{missingSectors,partialConfirmedAt:new Date(),partialConfirmedBy:author(actor)}:{}),
           fiscal:{revision:item.fiscal.revision,confirmedAt:item.fiscal.completedAt,confirmedBy:item.fiscal.updatedBy,sourceFingerprint,
             ...(fiscalDataUsed?{status:'PENDING_CONFIRMATION',issueCodes:prepared.issues.filter(issue=>issue.sector==='fiscal').map(issue=>issue.code)}:{})},
@@ -610,7 +610,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
       if(!updated)throw conflict();
       await(await collection('simulations')).updateOne(scope({_id:simulationId,analysisId:id,analysisRevision:expected}),{$set:{analysisPublication:'PUBLISHED'}});
       await saveGenerationRequest(id,requestKey,{requestId,revision:expected,simulationId,createdAt:new Date(),createdBy:author(actor)});
-      await retainLatestAnalysisSimulation(actor,{analysisId:id,clientId:item.clientId,currentId:simulationId,leaseOwner:owner});
+      await retainLatestAnalysisSimulation(actor,{analysisId:id,clientId:item.clientId,currentId:simulationId,leaseOwner:owner,completeReplacementOf:previous?._id});
       await audit(actor._id,'analysis.generate',id);
       // The final source check above still owns all three leases and the CAS.
       // Reuse its verified result for presentation instead of reconciling every line again.

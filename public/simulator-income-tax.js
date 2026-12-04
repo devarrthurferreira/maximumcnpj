@@ -2,7 +2,7 @@ import {rational,decimal,add,sub,mul,div,compare,zero,positive,total,amount,exac
 /** Quarterly income-tax provisions. No historical snapshot is recalculated here. */
 export const INCOME_TAX_ASSESSMENT_VERSION='INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD='QUARTERLY_CUMULATIVE_PROVISION';
-export const INCOME_TAX_MODEL_VERSION='1.25.0-quarterly-income-tax-lc239-v1';
+export const INCOME_TAX_MODEL_VERSION='1.26.0-quarterly-income-tax-lc239-net-revenue-v1';
 const LIMIT=60000,LC_QUARTER=1250000,LC_ANNUAL=5000000;
 const AMOUNT_KEYS=['irpjNormalCents','irpjAdditionalCents','irpjTotalCents','csllCents'];
 const BASE_KEYS=['salesRevenue','serviceRevenue','revenue','preTax','irpjBaseWithoutIncrease','csllBaseWithoutIncrease','irpjIncrease','csllIncrease','irpjBase','csllBase','irpjAdditionalLimit','irpjBaseWithinLimit','irpjExcessBase'];
@@ -28,8 +28,8 @@ function sums(inputs){
   return {
     sales:total(inputs.map(row=>decimal(row.salesRevenue))),
     services:total(inputs.map(row=>decimal(row.serviceRevenue))),
-    presumedSales:total(inputs.map(row=>decimal(row.cbsIbsSalesBase??row.salesRevenue))),
-    presumedServices:total(inputs.map(row=>decimal(row.cbsIbsServicesBase??row.serviceRevenue))),
+    presumedSales:total(inputs.map(row=>decimal(row.presumedSalesRevenue??row.cbsIbsSalesBase??row.salesRevenue))),
+    presumedServices:total(inputs.map(row=>decimal(row.presumedServiceRevenue??row.cbsIbsServicesBase??row.serviceRevenue))),
     financialIncome:total(inputs.map(row=>decimal(row.financialIncome??0))),
     preTax:inputs.every(row=>row.actualAvailable!==false&&row.preTax!==null)?total(inputs.map(row=>decimal(row.preTaxExact??row.preTax))):null
   };
@@ -41,8 +41,8 @@ function csllUplift(inputs,year,rates){
   for(const row of inputs){
     const rate=year===2027&&row.month<3?previousIncrease:PRESUMPTION_INCREASE;
     csllByMonth.push({month:row.month,rate});
-    const sales=decimal(row.cbsIbsSalesBase??row.salesRevenue);
-    const services=decimal(row.cbsIbsServicesBase??row.serviceRevenue);
+    const sales=decimal(row.presumedSalesRevenue??row.cbsIbsSalesBase??row.salesRevenue);
+    const services=decimal(row.presumedServiceRevenue??row.cbsIbsServicesBase??row.serviceRevenue);
     const activityBase=add(mul(sales,decimal(rates.csSales)),mul(services,decimal(rates.csServices)));
     basesByRate.set(rate,add(basesByRate.get(rate)??zero(),activityBase));
   }
@@ -56,7 +56,7 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
   const period={regimeId,quarter,periodId:`${year}-Q${quarter}`,sourceQuarter:sourceYears.length===1?`${sourceYears[0]}-Q${quarter}`:null,throughMonth,expectedMonths,observedMonths,missingMonths,sourceMonths,inputs:inputs.map(row=>({...row,...(row.preTaxExact?{preTaxExact:{...row.preTaxExact}}:{})})),complete,
     available:false,status:'UNAVAILABLE',reason:'',bases:null,exactBases:null,provision:null,closure:null,lc224:null};
   const pending=reason=>({...period,reason,closure:closure(false,reason,null)});
-  if(regimeId==='presumed'&&inputs.some(row=>row.presumedAvailable===false))return pending('Base de CBS/IBS do Presumido indisponível. Confira a composição de ICMS da competência.');
+  if(regimeId==='presumed'&&inputs.some(row=>row.presumedAvailable===false))return pending('Receita para a presunção indisponível. Confira os débitos de CBS e IBS da competência.');
   const values=sums(inputs),revenue=add(values.sales,values.services);
   let irBase,csBase,irIncrease=zero(),csIncrease=zero(),lc224=null;
   if(regimeId==='actual'){
@@ -169,10 +169,13 @@ export function assessQuarterlyIncomeTaxes({year,months,rates=DEFAULT_PRESUMPTIO
   for(const key of Object.keys(DEFAULT_PRESUMPTIONS))check(typeof rates[key]==='number'&&Number.isFinite(rates[key])&&rates[key]>=0&&rates[key]<=1,'Coeficiente de presunção inválido.');
   const seen=new Set(),sourceSeen=new Set(),sourceYears=new Set();
   const adjustedRevenue=months.some(row=>row&&(Object.hasOwn(row,'cbsIbsSalesBase')||Object.hasOwn(row,'cbsIbsServicesBase')));
+  const netRevenue=months.some(row=>row&&(Object.hasOwn(row,'presumedSalesRevenue')||Object.hasOwn(row,'presumedServiceRevenue')));
+  check(!(netRevenue&&adjustedRevenue),'Use uma única regra de receita para todas as competências da presunção.');
   const ordered=months.map(row=>{
     check(row&&/^\d{4}-(0[1-9]|1[0-2])$/.test(row.sourceMonth)&&row.month===Number(row.sourceMonth.slice(5))&&!seen.has(row.month)&&!sourceSeen.has(row.sourceMonth),'Competências fiscais ausentes, incoerentes ou duplicadas.');
     seen.add(row.month);sourceSeen.add(row.sourceMonth);sourceYears.add(row.sourceMonth.slice(0,4));
     for(const key of ['salesRevenue','serviceRevenue'])check(typeof row[key]==='number'&&Number.isFinite(row[key])&&Math.abs(row[key])<=1e12,'Receita fiscal inválida.');
+    if(netRevenue)for(const key of ['presumedSalesRevenue','presumedServiceRevenue'])check(Number.isFinite(row[key])&&Math.abs(row[key])<=1e12,'Receita após os débitos de CBS e IBS por atividade inválida.');
     if(adjustedRevenue)for(const key of ['cbsIbsSalesBase','cbsIbsServicesBase'])check(Number.isFinite(row[key])&&Math.abs(row[key])<=1e12,'Base CBS/IBS por atividade inválida.');
     check(row.financialIncome===undefined||typeof row.financialIncome==='number'&&Number.isFinite(row.financialIncome)&&row.financialIncome>=0&&row.financialIncome<=1e12,'Receita financeira inválida.');
     check(row.serviceRevenue>=0,'Receita de serviços inválida.');
@@ -191,7 +194,7 @@ export function assessQuarterlyIncomeTaxes({year,months,rates=DEFAULT_PRESUMPTIO
   const realAnnualLossZero=signedYear!==null&&signedYear.n<=0n;
   const baseContainer={version:INCOME_TAX_ASSESSMENT_VERSION,method:INCOME_TAX_METHOD,scenarioYear:year,rounding:'HALF_UP_COMPONENT_CENTS',basis,
     ...(regimeIds.includes('presumed')?{presumptionIncreasePolicy:'LC239_2026'}:{}),
-    ...(adjustedRevenue?{presumedRevenueBasis:'CBS_IBS_BY_ACTIVITY'}:{}),
+    ...(netRevenue?{presumedRevenueBasis:'REVENUE_LESS_CBS_IBS_DEBITS'}:adjustedRevenue?{presumedRevenueBasis:'CBS_IBS_BY_ACTIVITY'}:{}),
     ...(realAnnualLossZero?{realAnnualLossZero:'JAN_SEP_MANAGERIAL_V1'}:{}),
     presumptionRates:Object.fromEntries(Object.keys(DEFAULT_PRESUMPTIONS).map(key=>[key,rates[key]]))};
   const monthlyAssessments=Object.fromEntries(ordered.map(row=>[row.sourceMonth,{...baseContainer,frame:'MONTH',sourceMonths:[row.sourceMonth],regimes:{}}]));

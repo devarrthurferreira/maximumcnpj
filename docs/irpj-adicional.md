@@ -1,5 +1,9 @@
 # IRPJ e CSLL: apuração trimestral e movimentos mensais
 
+## Receita das atividades na v0.65.0
+
+Para cada competência, a DRE desconta os débitos de CBS e IBS sobre vendas da receita de mercadorias e de serviços após devoluções. O motor distribui o débito de cada tributo entre as bases tributáveis positivas das duas atividades, conciliando os centavos com o débito registrado na DRE. Aplica o coeficiente correspondente a cada atividade e acrescenta as receitas financeiras pelo valor integral. Os créditos de CBS e IBS das compras entram na apuração dos tributos sobre o consumo. Para verificar o limite anual de R$ 5 milhões, o motor considera a receita das atividades antes da dedução de CBS e IBS.
+
 ## Acréscimo de presunção na v0.64.0
 
 O acréscimo da LC 239/2026 passa a 20% **dos percentuais de presunção**, somente sobre a parcela da receita bruta anual que excede R$ 5 milhões. O motor compara a receita bruta das atividades com o limite proporcional de R$ 1,25 milhão por trimestre e incorpora o saldo conhecido dos trimestres anteriores. Na simulação da Maximum, a fração excedente alcança a base ajustada de cada atividade. As receitas financeiras entram separadamente, pelo valor integral.

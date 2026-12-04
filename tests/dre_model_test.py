@@ -270,6 +270,19 @@ class DreModelTests(unittest.TestCase):
                 self.assertTrue(any(item['detail'].rstrip('. ') in text for text in warnings), item['detail'])
         self.assertIn(saved['source']['warnings'][0], warnings)
 
+    def test_old_species_warning_does_not_hide_other_source_warnings(self):
+        saved = fixture()
+        species = ('2 venda(s) sem espécie registrada na coluna D. NFC-e não pode ser identificada '
+                   'nessas linhas; reimporte as saídas para conferir o ICMS.')
+        suffix = 'São alertas para conferência e não impedem continuar a análise.'
+        saved['source']['warnings'] = [f'Conferência financeira · 2025-07: {species} {suffix}',
+            f'Conferência financeira · 2025-08: {species} As devoluções superam as vendas. {suffix}']
+        saved['result']['warnings'] = [{'code': 'sales-species-missing', 'detail': species}]
+        before = copy.deepcopy(saved)
+        self.assertEqual(model(saved).warnings(), [f'Conferência financeira · 2025-08: As devoluções superam as vendas. {suffix}'])
+        self.assertEqual(screen(saved)['warnings'], [])
+        self.assertEqual(saved, before)
+
     def test_negative_revenue_preserves_documentary_composition_and_alerts(self):
         saved = fixture('negative-revenue')
         view = model(saved)

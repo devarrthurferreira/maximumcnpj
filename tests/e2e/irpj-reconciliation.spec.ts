@@ -40,9 +40,9 @@ test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e o
     const row=rows.find(item=>item.key===key)!;
     return month===undefined?row.values[id]!:row.monthlyValues[id][month]!;
   };
-  expect(expected('irpjNormalAssessed','presumed')).toBe(9595.92);
-  expect(expected('irpjAdditionalAssessed','presumed')).toBe(397.28);
-  expect(expected('irpjTotalAssessed','presumed')).toBe(9993.20);
+  expect(expected('irpjNormalAssessed','presumed')).toBe(12271.66);
+  expect(expected('irpjAdditionalAssessed','presumed')).toBe(2181.11);
+  expect(expected('irpjTotalAssessed','presumed')).toBe(14452.77);
   expect(expected('irpjTotalAssessed')).toBe(3000);
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().includes('/api/')&&!['GET','HEAD'].includes(request.method()))writes.push(request.method());});
@@ -54,8 +54,8 @@ test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e o
   expect(await table.locator('[data-tax-row]').evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.taxRow)))
     .toEqual(['das','icmsNet','cbsIbsNet','irpj','csll','icmsAnticipation','difal','payroll','totalTaxes','taxBurden','grossAfterCosts','contributionMargin','ebitda','ebitdaMargin','netProfit','netMargin']);
   await expect(table.locator('[data-dre-row="icmsAnticipation"] td')).toHaveText(['—','—','—','—']);
-  await expect(table.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','R$ 9.993,20','R$ 3.000,00']);
-  await expect(dre.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','-R$ 9.993,20','-R$ 3.000,00']);
+  await expect(table.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','R$ 14.452,77','R$ 3.000,00']);
+  await expect(dre.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','-R$ 14.452,77','-R$ 3.000,00']);
   expect(await taxes.evaluate(element=>element.parentElement===document.querySelector('#dre-demonstrativo')?.parentElement)).toBe(true);
   await expect(dre.locator('[data-tax-statement],[data-irpj-reconciliation],[data-icms-reconciliation]')).toHaveCount(0);
   await expect(taxes.locator('[data-dre-combined-rate]')).toContainText('11,30%');
@@ -154,11 +154,11 @@ test('Lucro Presumido exibe os tributos do excesso com a transição da CSLL em 
   await open(page,saved);
   const taxes = page.locator('#tax-demonstrativo');
   const table = taxes.locator(':scope > .dre-tax-table');
-  await expect(table.locator('[data-dre-row="irpj"] td').nth(2)).toHaveText('R$ 19.195,40');
-  await expect(table.locator('[data-dre-row="csll"] td').nth(2)).toHaveText('R$ 13.388,51');
+  await expect(table.locator('[data-dre-row="irpj"] td').nth(2)).toHaveText('R$ 26.220,92');
+  await expect(table.locator('[data-dre-row="csll"] td').nth(2)).toHaveText('R$ 17.121,78');
   await showDreRegimes(page,['presumed']);
   const csv = await downloadText(page,'#export-dre-csv');
   const taxLine = (tax:string) => csv.split('\r\n').find(line=>line.startsWith('"Impostos";"Impostos";"'+tax+'";'));
-  expect(taxLine('IRPJ')).toContain(';19195,40;');
-  expect(taxLine('CSLL')).toContain(';13388,51;');
+  expect(taxLine('IRPJ')).toContain(';26220,92;');
+  expect(taxLine('CSLL')).toContain(';17121,78;');
 });

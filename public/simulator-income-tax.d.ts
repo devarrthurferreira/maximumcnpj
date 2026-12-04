@@ -1,10 +1,10 @@
 export const INCOME_TAX_ASSESSMENT_VERSION: 'INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD: 'QUARTERLY_CUMULATIVE_PROVISION';
 export const PRESUMPTION_INCREASE: 0.20;
-export const INCOME_TAX_MODEL_VERSION: '1.25.0-quarterly-income-tax-lc239-v1';
+export const INCOME_TAX_MODEL_VERSION: '1.26.0-quarterly-income-tax-lc239-net-revenue-v1';
 export type ExactAmount = {numerator:string;denominator:string};
 export type IncomeTaxAmounts = {irpjNormalCents:number;irpjAdditionalCents:number;irpjTotalCents:number;csllCents:number};
-export type IncomeTaxMonthInput = {sourceMonth:string;month:number;salesRevenue:number;serviceRevenue:number;cbsIbsSalesBase?:number;cbsIbsServicesBase?:number;presumedAvailable?:boolean;financialIncome?:number;preTax:number|null;preTaxExact?:ExactAmount;actualAvailable?:boolean;actualReason?:string};
+export type IncomeTaxMonthInput = {sourceMonth:string;month:number;salesRevenue:number;serviceRevenue:number;presumedSalesRevenue?:number;presumedServiceRevenue?:number;cbsIbsSalesBase?:number;cbsIbsServicesBase?:number;presumedAvailable?:boolean;financialIncome?:number;preTax:number|null;preTaxExact?:ExactAmount;actualAvailable?:boolean;actualReason?:string};
 export type IncomeTaxBases = {
   salesRevenue:number;serviceRevenue:number;revenue:number;preTax:number|null;
   irpjBaseWithoutIncrease:number;csllBaseWithoutIncrease:number;irpjIncrease:number;csllIncrease:number;
@@ -34,7 +34,7 @@ export type IncomeTaxAssessmentContainer = {
   version:'INCOME_TAX_ASSESSMENT_V2';method:'QUARTERLY_CUMULATIVE_PROVISION';frame:'CONSOLIDATED'|'MONTH';
   scenarioYear:2027|2028;sourceMonths:string[];rounding:'HALF_UP_COMPONENT_CENTS';
   presumptionRates:{irSales:number;irServices:number;csSales:number;csServices:number};
-  presumedRevenueBasis?:'CBS_IBS_BY_ACTIVITY';
+  presumedRevenueBasis?:'CBS_IBS_BY_ACTIVITY'|'REVENUE_LESS_CBS_IBS_DEBITS';
   presumptionIncreasePolicy?:'LC239_2026';
   basis:'ACTUAL_REPORT_MONTHS'|'UNIFORM_PROJECTION';realAnnualLossZero?:'JAN_SEP_MANAGERIAL_V1';regimes:Partial<Record<'presumed'|'actual',IncomeTaxAssessment>>;
   /** Only uniform projections capture their monthly movements here. */

@@ -110,17 +110,17 @@ def _main_expense(model):
         total = model.value(model.focus, denominator_key)
         components = [model.value(model.focus, key) for key, _ in definitions]
         if finite(total) and total == 0 and all(finite(value) and value == 0 for value in components):
-            return _card('main_expense', 'Despesas operacionais', money(0),
-                         'Não há despesas operacionais registradas neste cenário. '
+            return _card('main_expense', 'Outras despesas', money(0),
+                         'Não há outras despesas registradas neste cenário. '
                          'A participação percentual não se aplica a um total zero.')
-        return _card('main_expense', 'Maior despesa operacional', 'n/d',
+        return _card('main_expense', 'Maior despesa', 'n/d',
                      'A composição requer todas as despesas confirmadas e um total positivo de gastos.')
     largest = rows[0]
     ties = [row for row in rows if close(row['amount'], largest['amount'])]
     label = 'Maior despesa · ' + largest['label'] if len(ties) == 1 else 'Maiores despesas em empate'
     names = ', '.join(row['label'] for row in ties)
     share_label = 'Participação individual' if len(ties) > 1 else 'Participação'
-    detail = (f'{names}. {share_label}: {percentage(largest["share"])} das despesas operacionais '
+    detail = (f'{names}. {share_label}: {percentage(largest["share"])} das outras despesas '
               f'confirmadas ({money(largest["denominator"])}).')
     return _card('main_expense', label, money(largest['amount']), detail)
 

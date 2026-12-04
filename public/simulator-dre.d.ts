@@ -20,7 +20,7 @@ export type DrePresentation = {
   sections:Array<{key:string;label:string;rows:DrePresentationRow[]}>;
   statement?:{version:'DRE_STATEMENT_V1';sections:Array<{key:string;label:string;rows:DrePresentationRow[]}>;note:string;
     taxRates:DreTaxRates};
-  taxStatement?:{version:'DRE_TAX_STATEMENT_V1';label:'Impostos';rows:DrePresentationRow[];taxRates:DreTaxRates;consumptionBase?:DrePresentationRow;note:string};
+  taxStatement?:{version:'DRE_TAX_STATEMENT_V1';label:'Impostos';rows:DrePresentationRow[];taxRates:DreTaxRates;consumptionBase?:DrePresentationRow;presumedRevenueNote?:string;note:string};
   details:Array<{key:string;label:string;parentKey:string;rows:DrePresentationRow[]}>;indicators:DrePresentationRow[];
   revenueReconciliation?:{key:'revenueReconciliation';label:string;note:string;rows:DrePresentationRow[]};
   icmsReconciliation?:{key:'icmsReconciliation';label:string;note:string;rows:DrePresentationRow[]};

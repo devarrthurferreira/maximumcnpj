@@ -96,7 +96,7 @@ test('uma nova simulação respeita a CBS personalizada e a partilha do Simples 
 
 test('CBS de 11,20% usa o ICMS das vendas no débito e o das compras na base regular do crédito', () => {
   assert.equal(DEFAULT_RATES.cbs, .112);
-  assert.equal(MODEL_VERSION, '1.25.0-quarterly-income-tax-lc239-v1');
+  assert.equal(MODEL_VERSION, '1.26.0-quarterly-income-tax-lc239-net-revenue-v1');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;
@@ -129,12 +129,47 @@ test('a ordem confirmada para R$ 11.130 gera R$ 926,60 mesmo com crédito de ICM
   input.credits.regular.base = 500;
   const result = calculateTax(input);
   close(memory(result, 'regular.cbsIbsBase') / 12, 8200);
+  const sales = memory(result, 'presumed.salesRevenueAfterDebits') / 12;
+  const services = memory(result, 'presumed.serviceRevenueAfterDebits') / 12;
+  close(sales, 9188.13);
+  close(services, 1015.27);
+  close(sales + services, 10203.40);
   for (const id of ['presumed', 'actual']) {
     const {dre} = result.regimes.find(regime => regime.id === id);
     close(dre.cbsDebit / 12, -918.4);
     close(dre.ibsDebit / 12, -8.2);
     close(dre.cbsUsed / 12, 45.92); // (500 − 90 de ICMS proporcional) × 11,2%.
     close(dre.ibsUsed / 12, .41);
+  }
+});
+
+test('as presunções incidem sobre as receitas por atividade após os débitos de saída, com a redução de CBS/IBS escolhida', () => {
+  const input = zero();
+  Object.assign(input, {salesRevenue:10000, serviceRevenue:2000, rbt12:144000});
+  for (const [cbs, ibs, sales, services] of [[.0448, .0004, 9648.90, 1918.04], [0, 0, 10000, 2000]]) {
+    Object.assign(input.rates, {cbs, ibs});
+    const result = calculateTax(input);
+    const jan = result.incomeTaxAssessment.monthlyAssessments['2027-01'].regimes;
+    const regular = result.regimes.find(r => r.id === 'presumed').dre;
+    assert.equal(result.incomeTaxAssessment.presumedRevenueBasis, 'REVENUE_LESS_CBS_IBS_DEBITS');
+    close(memory(result,'presumed.salesRevenueAfterDebits') / 12, sales);
+    close(memory(result,'presumed.serviceRevenueAfterDebits') / 12, services);
+    close(sales + services, 12000 + (regular.cbsDebit + regular.ibsDebit) / 12);
+    close(jan.presumed.bases.irpjBase, sales * .08 + services * .32);
+    close(jan.presumed.bases.csllBase, sales * .12 + services * .32);
+
+    const purchased = structuredClone(input);
+    purchased.regularPurchases = 1000;
+    purchased.credits.regular.base = 500;
+    const revised = calculateTax(purchased);
+    assert(revised.credits.cbs.potential > 0);
+    if (cbs > 0) assert(revised.credits.cbs.used > result.credits.cbs.used);
+    const revisedJan = revised.incomeTaxAssessment.monthlyAssessments['2027-01'].regimes;
+    assert.deepEqual(revisedJan.presumed.provision, jan.presumed.provision);
+    close(revisedJan.presumed.bases.irpjBase, jan.presumed.bases.irpjBase);
+    close(revisedJan.presumed.bases.csllBase, jan.presumed.bases.csllBase);
+    close(revisedJan.actual.bases.irpjBase, revised.regimes.find(r => r.id === 'actual').dre.preTax / 12);
+    assert(revisedJan.actual.bases.irpjBase < jan.actual.bases.irpjBase);
   }
 });
 
@@ -248,9 +283,9 @@ test('negative merchandise balance remains signed through quarterly presumed bas
   }
   assert.equal(memory(result,'simples.salesDas'),0);
   assert.equal(memory(result,'simples.serviceDas'),memory(positiveServices,'simples.serviceDas'));
-  // Base total R$ 798,47; vendas negativas R$ 898,47, serviços líquidos R$ 1.696,94.
-  close(memory(result,'presumed.irBase'), (-898.47 * .08 + 1696.94 * .32) * 12);
-  close(memory(result,'presumed.csBase'), (-898.47 * .12 + 1696.94 * .32) * 12);
+  // O débito total de R$ 90,23 pertence aos serviços. A devolução mantém seus R$ 1.000,00 de sinal negativo.
+  close(memory(result,'presumed.irBase'), (-1000 * .08 + 1909.77 * .32) * 12);
+  close(memory(result,'presumed.csBase'), (-1000 * .12 + 1909.77 * .32) * 12);
   close(result.credits.cbs.debit, 89.43 * 12);
   assert(result.warnings.some(row=>row.code==='negative-sales'));
   assert(!result.warnings.some(row=>row.code==='negative-revenue'));
@@ -564,8 +599,8 @@ test('Lucro Presumido signals eligibility and warns above 78 million without dec
 test('presumed profit bases use separate service and sales coefficients plus the relative excess rule', () => {
   const input = example(); input.serviceRevenue = 300000; input.salesRevenue = 200000;
   const result = calculateTax(input);
-  const normalIr = (143694.52 * .08 + 254541.78 * .32) * 12;
-  const normalCs = (143694.52 * .12 + 254541.78 * .32) * 12;
+  const normalIr = (183762.51 * .08 + 271236.78 * .32) * 12;
+  const normalCs = (183762.51 * .12 + 271236.78 * .32) * 12;
   const totalIr = normalIr + 1000000 * (normalIr / 6000000) * .2;
   const csExcessShare = 250000 * (normalCs / 6000000);
   const csFirstQuarter = normalCs / 4 + csExcessShare * (.1 + .1 + .2) / 3;
@@ -583,8 +618,8 @@ test('ISS applies only to services, and sales-only scenarios use sales presumpti
   const input = example(); input.serviceRevenue = 0;
   const result = calculateTax(input);
   assert.equal(result.regimes[2].dre.iss, 0);
-  close(memory(result, 'presumed.irBase'), 5987.27 * 12 * input.rates.irSales);
-  close(memory(result, 'presumed.csBase'), 5987.27 * 12 * input.rates.csSales);
+  close(memory(result, 'presumed.irBase'), 7656.77 * 12 * input.rates.irSales);
+  close(memory(result, 'presumed.csBase'), 7656.77 * 12 * input.rates.csSales);
 });
 
 test('all DRE subtotals reconcile without duplicated CMV, personnel or ICMS credits', () => {

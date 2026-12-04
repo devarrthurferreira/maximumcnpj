@@ -1,5 +1,5 @@
 import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
-import {consumptionPurchase,consumptionRevenue,localTaxAmount} from './simulator-cbs-ibs.js';
+import {consumptionPurchase,consumptionRevenue,localTaxAmount,revenueAfterConsumptionDebits} from './simulator-cbs-ibs.js';
 import {parseIcmsOperations,projectIcmsOperations} from './simulator-icms.js';
 import {REGIME_IDS,REGIME_LABELS,parseRegimeSelection,resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
 
@@ -796,6 +796,12 @@ export function calculateTax(rawInput) {
     const monthlyIcms = icmsProjection ? icmsProjection.debitCents / 100 : localTaxAmount(positive(input.salesRevenue), input.rates.icms);
     const monthlyIss = localTaxAmount(input.serviceRevenue, input.rates.iss);
     const regularBasis = consumptionRevenue(input, monthlyIcms, monthlyIss);
+    const presumedRevenues = revenueAfterConsumptionDebits(input, regularBasis);
+    if (regimeSelection.selected.includes('presumed')) {
+      const allocation = 'Cada débito mensal de CBS e IBS das saídas é repartido entre as bases positivas de vendas e serviços. O arredondamento de cada tributo é conciliado nos serviços.';
+      add('presumed.salesRevenueAfterDebits', 'Lucro Presumido', 'Receita de vendas para a presunção', 'Vendas após devoluções menos os débitos de CBS e IBS atribuídos às vendas. ' + allocation, presumedRevenues.presumedSalesRevenue * MONTHS);
+      add('presumed.serviceRevenueAfterDebits', 'Lucro Presumido', 'Receita de serviços para a presunção', 'Receita de serviços menos os débitos de CBS e IBS atribuídos aos serviços. ' + allocation, presumedRevenues.presumedServiceRevenue * MONTHS);
+    }
     const hybridIcms = input.icmsOutside ? monthlyIcms : localTaxAmount(positive(input.salesRevenue), salesIcmsEffective);
     const hybridIss = input.icmsOutside ? monthlyIss : localTaxAmount(input.serviceRevenue, serviceIssEffective);
     const hybridBasis = consumptionRevenue(input, hybridIcms, hybridIss);
@@ -959,7 +965,7 @@ export function calculateTax(rawInput) {
       regimeIds:regimeSelection.selected.filter(id=>['presumed','actual'].includes(id)),
       months:Array.from({length:12},(_,index)=>({sourceMonth:`${input.year}-${String(index+1).padStart(2,'0')}`,month:index+1,
         salesRevenue:input.salesRevenue,serviceRevenue:input.serviceRevenue,financialIncome:input.financialIncome??0,
-        cbsIbsSalesBase:regularBasis.sales,cbsIbsServicesBase:regularBasis.services,presumedAvailable:!icmsProjection||icmsProjection.available,
+        ...presumedRevenues,presumedAvailable:!icmsProjection||icmsProjection.available,
         preTax:icmsProjection&&!icmsProjection.available?null:actualPreTax/12,
         ...(icmsProjection&&!icmsProjection.available?{}:{preTaxExact}),actualAvailable:!icmsProjection||icmsProjection.available}))});
     const incomeTaxAssessment={...incomeTaxes.incomeTaxAssessment,monthlyAssessments:incomeTaxes.monthlyAssessments};
@@ -982,7 +988,7 @@ export function calculateTax(rawInput) {
         [
             'irBase',
             'Base IRPJ sem acréscimo',
-            `No trimestre, receitas ajustadas de CBS/IBS por atividade × presunção de vendas (${percent(input.rates.irSales)}) e serviços (${percent(input.rates.irServices)}), mais receitas financeiras integrais. Premissa gerencial da Maximum.`,
+            `No trimestre, (receita da atividade após devoluções − CBS de débito − IBS de débito) × presunção de vendas (${percent(input.rates.irSales)}) e serviços (${percent(input.rates.irServices)}), mais receitas financeiras integrais. Premissa gerencial da Maximum.`,
             irBase
         ],
         [
@@ -1018,7 +1024,7 @@ export function calculateTax(rawInput) {
         [
             'csBase',
             'Base CSLL sem acréscimo',
-            `No trimestre, receitas ajustadas de CBS/IBS por atividade × presunção de vendas (${percent(input.rates.csSales)}) e serviços (${percent(input.rates.csServices)}), mais receitas financeiras integrais. Premissa gerencial da Maximum.`,
+            `No trimestre, (receita da atividade após devoluções − CBS de débito − IBS de débito) × presunção de vendas (${percent(input.rates.csSales)}) e serviços (${percent(input.rates.csServices)}), mais receitas financeiras integrais. Premissa gerencial da Maximum.`,
             csBase
         ],
         [
@@ -1165,7 +1171,7 @@ export function calculateTax(rawInput) {
             financialResult: 'Receitas financeiras menos despesas financeiras, após o EBITDA.',
             financialIncome: 'Receitas financeiras mensais × 12; adicionadas integralmente à base de IRPJ/CSLL do Presumido.',
             financialExpenses: 'Despesas financeiras mensais × 12; deduzidas após o EBITDA.',
-            ebitda: 'Lucro bruto menos despesas operacionais e encargos.',
+            ebitda: 'Lucro bruto menos outras despesas e encargos.',
             preTax: 'EBITDA + receitas financeiras − despesas financeiras',
             irpj: isSimple ? 'Zero: IRPJ já no DAS' : id === 'presumed' ? '−IRPJ total presumido' : '−IRPJ total sobre base positiva do Real',
             csll: isSimple ? 'Zero: CSLL já no DAS' : id === 'presumed' ? '−CSLL presumida' : '−CSLL sobre base positiva do Real',
@@ -1214,8 +1220,8 @@ export function calculateTax(rawInput) {
     if(icmsProjection&&!icmsProjection.available)warn('icms-operations-pending','warning','Apuração de ICMS exige conferência',icmsProjection.status+' Os regimes com ICMS fora do DAS dependem dessa apuração.'+(purchaseCreditPending?' O crédito de CBS/IBS do Híbrido também depende da UF das compras.':''));
     if(!input.revenueContext)warn('projection', 'info', 'Projeção gerencial de 12 meses', 'Um mês é repetido 12 vezes, com quatro estimativas trimestrais de IRPJ/CSLL e movimentos mensais de provisão. Compras/CMV simplificam o custo; não há controle de estoque, ajustes fiscais do Lucro Real ou compensação de prejuízos entre trimestres. A comparação permanece sujeita a enquadramento e premissas.');
     warn('credits-eligibility', 'info', 'Bases e percentuais creditáveis', 'Bases de CBS/IBS são informadas separadamente do CMV. Fornecedor Simples com tributos no DAS não transfere automaticamente a taxa regular integral. Créditos excedentes ficam separados e não aumentam o lucro.');
-    if (regimeSelection.selected.includes('presumed')) warn('presumed-consumption-base', 'info', 'IRPJ/CSLL sobre receita ajustada',
-      'Na comparação gerencial da Maximum, as presunções por atividade usam as receitas da base de CBS/IBS. A apuração fiscal de IRPJ/CSLL segue regras próprias.');
+    if (regimeSelection.selected.includes('presumed')) warn('presumed-net-revenue', 'info', 'Receita para a presunção de IRPJ e CSLL',
+      'No Lucro Presumido, a simulação aplica os percentuais de vendas e serviços à receita de cada atividade após devoluções, descontados os débitos de CBS e IBS das saídas. As receitas financeiras entram integralmente.');
     warn('presumed-eligibility', 'info', 'Lucro Presumido sujeito ao enquadramento', 'A opção exige verificar a receita bruta total do ano-calendário anterior, limitada a R$ 78 milhões ou ao limite proporcional quando aplicável, além das situações que obrigam o Lucro Real (Lei 9.718/1998, arts. 13 e 14). A receita do ano anterior não é coletada; RBT12 e projeção não a substituem. A apresentação dos cálculos não confirma elegibilidade.');
     if (input.rbt12 > PRESUMED_ELIGIBILITY_REFERENCE || revenueReference > PRESUMED_ELIGIBILITY_REFERENCE) {
         const causes = [
@@ -1237,7 +1243,7 @@ export function calculateTax(rawInput) {
     if (revenue < 0) warn('negative-revenue', 'warning', 'Receita negativa aceita', 'A receita após devoluções e ajustes ficou negativa e foi preservada integralmente. A DRE continua calculando compras, custos e despesas. Margem, carga sobre receita e ranking ficam sem percentual ou classificação quando a receita não é positiva.');
     if (cmv > 0 && cmv > revenue) warn('purchases-above-revenue', 'warning', 'Compras superiores à receita', 'As compras/CMV superam a receita após devoluções e ajustes. Os valores permanecem na DRE e não impedem concluir a análise. Confira formação de estoque, período dos documentos e a classificação das operações.');
     const operatingCosts = cmv + annual.salaries + annual.benefits + annual.administrative + annual.rent + annual.cards;
-    if (operatingCosts > 0 && operatingCosts > revenue) warn('costs-above-revenue', 'warning', 'Custos e despesas superiores à receita', 'A soma de compras/CMV e despesas operacionais supera a receita. O resultado negativo é mantido e a análise continua disponível, com os valores informados e as premissas do cenário.');
+    if (operatingCosts > 0 && operatingCosts > revenue) warn('costs-above-revenue', 'warning', 'Custos e despesas superiores à receita', 'A soma de compras/CMV e outras despesas supera a receita. O resultado negativo é mantido e a análise continua disponível, com os valores informados e as premissas do cenário.');
     warn('outgoing-difal-disabled', 'info', 'DIFAL de saída desativado', OUTGOING_DIFAL_MESSAGE+' Regra gerencial desta análise; não constitui determinação da incidência legal. A antecipação das compras permanece independente.');
     if (hasAnticipation) warn('icms-anticipation', 'info', 'DIFAL de entrada — antecipação de ICMS', missingRbt12?'Aplicação pendente no Simples porque a RBT12 não foi informada. A base e o valor dos documentos permanecem preservados para conferência.':anticipationBlocked ? 'Antecipação zerada nesta competência pela opção confirmada de ICMS fora do DAS. A RBT12 isoladamente não zera a entrada; a base importada permanece para conferência.' : 'Premissa gerencial de 7,32% sobre compras interestaduais elegíveis, somente no Simples Puro e Híbrido, com o cenário e a entrada selecionados. A dedução entra uma única vez na DRE e não gera crédito adicional.');
     if(!simpleAvailable){

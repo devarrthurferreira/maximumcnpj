@@ -180,7 +180,7 @@ test('the Real base comes from exact monthly operands at half-cent boundaries, w
   assert.deepEqual(large.incomeTaxAssessment.regimes.actual.periods[0].exactBases.preTax,{numerator:'9',denominator:'10'});
 });
 
-test('presunções usam a receita de CBS/IBS por atividade, com o limite LC 224 sobre a receita bruta',()=>{
+test('o contrato histórico mantém a base de CBS/IBS por atividade e o limite sobre a receita bruta',()=>{
   const inputs=[{...month(1,1000000,500000),cbsIbsSalesBase:720000,cbsIbsServicesBase:430000,financialIncome:800}];
   const out=assess(inputs),period=taxes(out).periods[0];
   assert.equal(out.incomeTaxAssessment.presumedRevenueBasis,'CBS_IBS_BY_ACTIVITY');
@@ -195,6 +195,23 @@ test('presunções usam a receita de CBS/IBS por atividade, com o limite LC 224 
   assert.equal(taxes(pending,'actual').available,true);
 });
 
+
+test('a presunção após os débitos mantém o limite na receita bruta e acrescenta financeiras após a presunção', () => {
+  const input = {...month(1, 1000000, 500000), presumedSalesRevenue:920000, presumedServiceRevenue:450000, financialIncome:800};
+  const out = assess([input]);
+  const quarter = taxes(out).periods[0];
+  assert.equal(out.incomeTaxAssessment.presumedRevenueBasis, 'REVENUE_LESS_CBS_IBS_DEBITS');
+  assert.equal(quarter.bases.revenue, 1500000);
+  assert.equal(quarter.lc224.excessRevenue, 250000);
+  assert.equal(quarter.bases.irpjBaseWithoutIncrease, 218400);
+  assert.equal(quarter.bases.csllBaseWithoutIncrease, 255200);
+  assert.equal(quarter.bases.irpjIncrease, 217600 / 30);
+  assert.equal(quarter.bases.csllIncrease, 254400 / 60);
+  assert.throws(() => assess([input, month(2)]), /por atividade inválida/);
+  const pending = assess([{...input, presumedAvailable:false}]);
+  assert.equal(taxes(pending).provision, null);
+  assert.equal(taxes(pending, 'actual').available, true);
+});
 
 test('LC 239 applies the scenario-month rate only to the quarter excess, including 2028 projections',()=>{
   for (const [year, csRates] of [[2027, [.1,.1,.2]], [2028, [.2,.2,.2]]]) {

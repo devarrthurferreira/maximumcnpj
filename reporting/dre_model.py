@@ -27,10 +27,10 @@ SECTIONS = (
                                     ('cmv', 'Compras / CMV total'), ('cbsUsed', 'Crédito CBS utilizado'),
                                     ('ibsUsed', 'Crédito IBS utilizado'),
                                     ('netCosts', 'Compras após créditos de CBS e IBS'), ('grossProfit', 'Lucro bruto'))),
-    ('Despesas operacionais', (('salaries', 'Salários e pró-labore'), ('benefits', 'Benefícios e Encargos'),
+    ('Outras despesas', (('salaries', 'Salários e pró-labore'), ('benefits', 'Benefícios e Encargos'),
                                ('payroll', 'INSS'), ('personnel', 'Pessoal e encargos'),
                                ('administrative', 'Outras despesas'), ('rent', 'Aluguéis'), ('cards', 'Taxas de cartão'),
-                               ('operatingExpenses', 'Total de despesas operacionais'), ('preTax', 'Resultado Antes do IRPJ/CSLL'))),
+                               ('operatingExpenses', 'Total de outras despesas'), ('preTax', 'Resultado Antes do IRPJ/CSLL'))),
     ('Resultado', (('irpj', 'IRPJ total (normal + adicional)'), ('csll', 'CSLL'),
                    ('incomeTaxes', 'Total de IRPJ e CSLL'), ('netProfit', 'Resultado líquido'))),
 )
@@ -42,8 +42,8 @@ STATEMENT_SECTIONS = (
     ('Compras e Serviços', (('costsWithAnticipation', 'Compras e Serviços'), ('cmvSimple', 'Compras e serviços (do Simples)'),
         ('cmvRegular', 'Compras e serviços (fora do Simples)'), ('icmsAnticipation', 'Antecipação de ICMS nas compras'),
         ('cbsIbsCredit', 'CBS/IBS Crédito'), ('icmsCredit', 'ICMS Crédito'),
-        ('grossAfterCosts', 'Lucro bruto (Margem de contribuição)'))),
-    ('Despesas operacionais', (('operatingExpensesWithPayroll', 'Despesas operacionais'),
+        ('grossAfterCosts', 'Lucro bruto'))),
+    ('Outras despesas', (('operatingExpensesWithPayroll', 'Outras despesas'),
         ('salaries', 'Salários e pró-labore'), ('benefits', 'Benefícios e Encargos'), ('payroll', 'INSS'),
         ('rent', 'Aluguel'), ('cards', 'Taxas de cartão'), ('administrative', 'Outras despesas'))),
     ('Resultado', (('ebitda', 'Resultado operacional (EBITDA)'), ('financialResult', 'Despesas/Receitas financeiras'),
@@ -54,8 +54,8 @@ TAX_STATEMENT_ROWS = (
     ('das', 'Simples'), ('icmsNet', 'ICMS (D - C)'), ('cbsIbsNet', 'CBS/IBS (D - C)'),
     ('irpj', 'IRPJ'), ('csll', 'CSLL'), ('icmsAnticipation', 'Antecipação de ICMS'), ('difal', 'DIFAL'),
     ('payroll', 'INSS'), ('iss', 'ISS fora do DAS'), ('totalTaxes', 'Total'),
-    ('taxBurden', '% sobre a receita'), ('grossAfterCosts', 'Margem de contribuição'),
-    ('contributionMargin', 'Margem de contribuição (%)'), ('ebitda', 'Resultado operacional (EBITDA)'),
+    ('taxBurden', '% sobre a receita'), ('grossAfterCosts', 'Lucro bruto'),
+    ('contributionMargin', 'Margem bruta (%)'), ('ebitda', 'Resultado operacional (EBITDA)'),
     ('ebitdaMargin', 'EBITDA (%)'), ('netProfit', 'Resultado líquido'), ('netMargin', 'Resultado líquido (%)'),
 )
 TAX_COMPONENT_KEYS = frozenset(key for key, _ in TAX_STATEMENT_ROWS if key not in ('totalTaxes', 'taxBurden', 'netProfit', 'netMargin', 'grossAfterCosts', 'contributionMargin', 'ebitda', 'ebitdaMargin'))
@@ -206,6 +206,41 @@ def _income_closure(closure, provision, *, complete):
         _income_require(closure.get('status') == 'UNAVAILABLE' and closure.get('taxes') is None)
 
 
+_GROSS_ACTIVITY_KEYS = ('salesRevenue', 'serviceRevenue')
+_VAT_ACTIVITY_KEYS = ('cbsIbsSalesBase', 'cbsIbsServicesBase')
+_NET_ACTIVITY_KEYS = ('presumedSalesRevenue', 'presumedServiceRevenue')
+
+
+def _capture_activity_revenue(revenue_basis, captured, values, regime, divisor):
+    def memory_value(identifier):
+        line = _unique(captured.get('memory'), 'id', identifier)
+        _income_require(line and line.get('unit') == 'currency' and finite(line.get('value'))
+                        and line.get('availability') != 'UNAVAILABLE')
+        return line['value'] / divisor
+
+    for key in _VAT_ACTIVITY_KEYS:
+        values[key] = memory_value(f'regular.{key}')
+    if revenue_basis != 'REVENUE_LESS_CBS_IBS_DEBITS':
+        return
+
+    # Prove the activity split from the signed DRE debits and each positive
+    # consumption base. Both taxes are independently apportioned in cents.
+    dre = regime['dre']
+    _income_require(all(finite(dre.get(key)) and dre[key] <= 0 for key in ('cbsDebit', 'ibsDebit')))
+    amounts = [values[key] for key in _VAT_ACTIVITY_KEYS] + [-dre[key] / divisor for key in ('cbsDebit', 'ibsDebit')]
+    cents = [round(amount * 100) for amount in amounts]
+    _income_require(all(abs(n) <= 9007199254740991 and irpj_close(n / 100, amount) for n, amount in zip(cents, amounts)))
+    sales, services, cbs, ibs = (max(0, n) for n in cents)
+    total = sales + services
+    _income_require(total or (not cbs and not ibs))
+    sales_debit = sum((2 * debit * sales + total) // (2 * total) for debit in (cbs, ibs)) if total else 0
+    expected = [values['salesRevenue'] - sales_debit / 100, values['serviceRevenue'] - (cbs + ibs - sales_debit) / 100]
+    ids = ('presumed.salesRevenueAfterDebits', 'presumed.serviceRevenueAfterDebits')
+    for key, identifier, expected_value in zip(_NET_ACTIVITY_KEYS, ids, expected):
+        values[key] = memory_value(identifier)
+        _income_require(irpj_close(expected_value, values[key]))
+
+
 def _csll_uplift_bands(lc224, inputs, rates, year, sales_key, services_key):
     schedule = lc224.get('upliftRates')
     _income_require(isinstance(schedule, dict) and schedule.get('irpj') == 0.2)
@@ -254,7 +289,7 @@ def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, bas
                         and irpj_close(item['serviceRevenue'], captured.get('serviceRevenue'))
                         and irpj_close(item.get('financialIncome', 0), captured.get('financialIncome', 0)))
         if regime_id == 'presumed':
-            for key in ('cbsIbsSalesBase', 'cbsIbsServicesBase'):
+            for key in (_NET_ACTIVITY_KEYS if 'presumedSalesRevenue' in captured else _VAT_ACTIVITY_KEYS):
                 if key in captured:
                     _income_require(item.get('presumedAvailable') is not False and irpj_close(item.get(key), captured[key]))
         if regime_id == 'actual':
@@ -294,8 +329,13 @@ def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, bas
     else:
         # Prove the saved LP bases from the captured coefficients and inputs.
         # A missing coefficient is unavailable; no current default rewrites history.
-        adjusted = 'cbsIbsSalesBase' in inputs_by_month[sources[0]]
-        sales_key, services_key = ('cbsIbsSalesBase', 'cbsIbsServicesBase') if adjusted else ('salesRevenue', 'serviceRevenue')
+        first = inputs_by_month[sources[0]]
+        if 'presumedSalesRevenue' in first:
+            sales_key, services_key = _NET_ACTIVITY_KEYS
+        elif 'cbsIbsSalesBase' in first:
+            sales_key, services_key = _VAT_ACTIVITY_KEYS
+        else:
+            sales_key, services_key = _GROSS_ACTIVITY_KEYS
         sales = sum((Fraction(str(item[sales_key])) for item in inputs), Fraction(0))
         services = sum((Fraction(str(item[services_key])) for item in inputs), Fraction(0))
         gross_revenue = sum((Fraction(str(item['salesRevenue'])) + Fraction(str(item['serviceRevenue'])) for item in inputs), Fraction(0))
@@ -472,20 +512,22 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
         _income_require((policy is None or lc239) and (not current_model or 'presumed' not in container['regimes'] or lc239)
                         and all(month.get('presumptionIncreasePolicy') == policy for month in containers.values()))
         revenue_basis = container.get('presumedRevenueBasis')
-        _income_require(revenue_basis in (None, 'CBS_IBS_BY_ACTIVITY')
+        _income_require(revenue_basis in (None, 'CBS_IBS_BY_ACTIVITY', 'REVENUE_LESS_CBS_IBS_DEBITS')
                         and all(month.get('presumedRevenueBasis') == revenue_basis for month in containers.values()))
         if regime_id == 'presumed':
-            _income_require((not current_model and 'cbs-ibs-base' not in str(result.get('version'))) or revenue_basis is not None)
-            if revenue_basis == 'CBS_IBS_BY_ACTIVITY':
+            version = str(result.get('version'))
+            if 'net-revenue' in version:
+                _income_require(revenue_basis == 'REVENUE_LESS_CBS_IBS_DEBITS')
+            elif current_model or 'cbs-ibs-base' in version:
+                _income_require(revenue_basis == 'CBS_IBS_BY_ACTIVITY')
+            if revenue_basis is not None:
                 for source, values in inputs_by_month.items():
                     if values is None:
                         continue
-                    memory = (entries[source] if actual else result).get('memory')
-                    for key in ('cbsIbsSalesBase', 'cbsIbsServicesBase'):
-                        line = _unique(memory, 'id', f'regular.{key}')
-                        _income_require(line and line.get('unit') == 'currency' and finite(line.get('value'))
-                                        and line.get('availability') != 'UNAVAILABLE')
-                        values[key] = line['value'] if actual else line['value'] / 12
+                    captured = entries[source] if actual else result
+                    regime = _unique(captured.get('regimes'), 'id', regime_id)
+                    _income_require(isinstance(regime, dict) and isinstance(regime.get('dre'), dict))
+                    _capture_activity_revenue(revenue_basis, captured, values, regime, 1 if actual else 12)
         loss_rule = container.get('realAnnualLossZero')
         _income_require(loss_rule in (None, 'JAN_SEP_MANAGERIAL_V1'))
         loss_zero = loss_rule == 'JAN_SEP_MANAGERIAL_V1'
@@ -1100,6 +1142,8 @@ class DreModel:
             if identifier in ('rate.payroll', 'payroll.regular') and not selected & {'presumed', 'actual'}:
                 continue
             item = dict(entry)
+            if identifier.endswith('.ebitda') and isinstance(item.get('formula'), str):
+                item['formula'] = item['formula'].replace('despesas operacionais', 'outras despesas')
             if self.actual and item.get('section') == 'Valores anuais':
                 item['section'] = 'Valores do período'
             if regime in pending and finite(item.get('value')):
@@ -1116,6 +1160,12 @@ class DreModel:
         simples = bool(selected & {'pure', 'hybrid'})
         for warning in [*self.result.get('warnings', []), *self.snapshot.get('source', {}).get('warnings', [])]:
             code = warning.get('code') if isinstance(warning, dict) else None
+            if code == 'sales-species-missing':
+                continue
+            if isinstance(warning, str) and warning.startswith('Conferência financeira · '):
+                warning = re.sub(r'\d+ venda\(s\) sem espécie registrada na coluna D\. NFC-e não pode ser identificada nessas linhas; reimporte as saídas para conferir o ICMS\. ', '', warning)
+                if re.fullmatch(r'Conferência financeira · \d{4}-\d{2}: São alertas para conferência e não impedem continuar a análise\.', warning):
+                    continue
             if not simples and code in ('sublimit', 'simples-unavailable', 'service-annex', 'annex-iv-payroll',
                                         'rbt12-source', 'estimated-rbt12', 'difal-estimate', 'difal-partial',
                                         'icms-anticipation', 'icms-anticipation-partial'):
@@ -1124,6 +1174,8 @@ class DreModel:
                 continue
             value = (warning.get('message') or warning.get('text') or warning.get('label') or
                      '. '.join(str(warning.get(key) or '') for key in ('title', 'detail')).strip('. ')) if isinstance(warning, dict) else warning
+            if code == 'costs-above-revenue' and isinstance(value, str):
+                value = value.replace('despesas operacionais', 'outras despesas')
             if value and str(value) not in values:
                 values.append(str(value))
         return values

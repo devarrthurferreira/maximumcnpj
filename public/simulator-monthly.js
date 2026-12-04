@@ -26,7 +26,7 @@ const isCoefficient=id=>id==='presumed.irCoefficient'||id==='presumed.csCoeffici
 const monthlyMemory=item=>{
   if(item.id==='months')return {...item,value:1,formula:'Uma competência dos relatórios, calculada separadamente com as premissas do modelo.'};
   if(item.unit!=='currency'||fixedMemory(item.id)||['difal.source','difal.monthly','icmsAnticipation.source','icmsAnticipation.base','icmsAnticipation.monthly'].includes(item.id)||/^group\..+\.(purchases|base|icmsExcluded|netBase)$/.test(item.id))return item;
-  if(/^(regular|hybrid)\.cbsIbs(Base|SalesBase|ServicesBase|Icms|Iss)$/.test(item.id))return {...item,value:item.value/12};
+  if(/^(regular|hybrid)\.cbsIbs(Base|SalesBase|ServicesBase|Icms|Iss)$/.test(item.id)||/^presumed\.(sales|service)RevenueAfterDebits$/.test(item.id))return {...item,value:item.value/12};
   const irpjFormula=item.id==='presumed.irBase'?item.formula.replace(/anuais/g,'da competência'):IRPJ_MONTHLY_FORMULAS[item.id];
   return {...item,value:item.value/12,label:item.label.replace(/anual/g,'da competência'),formula:irpjFormula??`Contribuição da competência: (${item.formula}) ÷ 12, no modelo aplicado somente aos valores deste mês.`};
 };
@@ -78,7 +78,7 @@ function applyIncomeTaxAssessment(result,container,monthly){
       setMemory(`${id}.${suffix}`,t?.[key]/100,`${label}: ${monthly?'movimento da competência':'total do período'}`,taxFormula,reason);
     }
     if(id==='presumed'){
-      for(const [suffix,key,label]of [['irBase','irpjBaseWithoutIncrease','Base IRPJ sem acréscimo'],['irIncrease','irpjIncrease','Acréscimo da base IRPJ'],['irTotalBase','irpjBase','Base presumida total IRPJ'],['csBase','csllBaseWithoutIncrease','Base CSLL sem acréscimo'],['csIncrease','csllIncrease','Acréscimo da base CSLL'],['csTotalBase','csllBase','Base presumida total CSLL']])setMemory(`${id}.${suffix}`,b?.[key],`${label} ${baseLabel}`,suffix.endsWith('Increase')?PRESUMED_INCREASE_FORMULA:baseFormula+' Presunções por atividade sobre a mesma receita ajustada de CBS e IBS. Receitas financeiras entram integralmente.',reason);
+      for(const [suffix,key,label]of [['irBase','irpjBaseWithoutIncrease','Base IRPJ sem acréscimo'],['irIncrease','irpjIncrease','Acréscimo da base IRPJ'],['irTotalBase','irpjBase','Base presumida total IRPJ'],['csBase','csllBaseWithoutIncrease','Base CSLL sem acréscimo'],['csIncrease','csllIncrease','Acréscimo da base CSLL'],['csTotalBase','csllBase','Base presumida total CSLL']])setMemory(`${id}.${suffix}`,b?.[key],`${label} ${baseLabel}`,suffix.endsWith('Increase')?PRESUMED_INCREASE_FORMULA:baseFormula+' As presunções incidem na receita de cada atividade após devoluções e dedução dos débitos de CBS e IBS das saídas. Receitas financeiras entram integralmente.',reason);
       setMemory('presumed.excessRevenue',assessment.available?sum(assessment.periods.map(period=>period.lc224?.excessRevenue??0)):null,`Receita excedente LC 224/2025 ${baseLabel}`,PRESUMED_EXCESS_FORMULA,reason);
       for(const [suffix,key]of [['irCoefficient','irpjActivityBase'],['csCoefficient','csllActivityBase']]){
         const item=result.memory.find(entry=>entry.id===`presumed.${suffix}`);if(!item)continue;
@@ -205,7 +205,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
       const projectedExact=uniform.actual?.periods[0].inputs[0].preTaxExact;
       const projected=uniform.presumed?.periods[0].inputs[0]??uniform.actual?.periods[0].inputs[0];
       return {sourceMonth:row.sourceMonth,month:row.month,salesRevenue:row.values.salesRevenue,serviceRevenue:row.values.serviceRevenue,financialIncome:row.values.financialIncome,
-        ...(projected?{cbsIbsSalesBase:projected.cbsIbsSalesBase,cbsIbsServicesBase:projected.cbsIbsServicesBase,presumedAvailable:projected.presumedAvailable}:{}),
+        ...(projected?{presumedSalesRevenue:projected.presumedSalesRevenue,presumedServiceRevenue:projected.presumedServiceRevenue,presumedAvailable:projected.presumedAvailable}:{}),
         preTax:actual?.available?actual.dre.preTax:null,...(actual?.available&&projectedExact?{preTaxExact:projectedExact}:{}),actualAvailable:actual?.available===true};
     })});
   for(const row of monthlyResults){
@@ -262,8 +262,6 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     if(p.length||v.length)warnings.push({code:'partial-fiscal-coverage',severity:'warning',title:'Competências com cobertura fiscal parcial',detail:`Entradas sem cobertura: ${p.join(', ')||'nenhuma'}; saídas sem cobertura: ${v.join(', ')||'nenhuma'}. O valor zero no lado sem documento é uma premissa provisória. Confira os relatórios; os valores disponíveis foram preservados.`});
   }
   if(rbt12Schedule&&!rbt12Schedule.complete)warnings.push({code:'rbt12-partial-coverage',severity:'warning',title:'RBT12 pendente em algumas competências',detail:`${rbt12Schedule.rows.filter(row=>row.status!=='CONFIRMED').map(row=>row.sourceMonth).join(', ')}: valores fiscais preservados; somente o Simples fica pendente nesses meses. Confira o histórico do quadro 2.2.`});
-  const missingSpecies=reports.reduce((total,row)=>total+(row.salesSpecies?.missingLines||0),0);
-  if(missingSpecies)warnings.push({code:'sales-species-missing',severity:'warning',title:'Espécie das vendas não identificada',detail:`${missingSpecies} venda(s) sem espécie registrada na coluna D. Não foi possível identificar NFC-e nessas linhas. O ICMS usa a UF disponível como estimativa; reimporte o relatório de saídas para aplicar a regra com segurança.`});
   if(reports.every(row=>row.salesSpecies?.version==='SALES_SPECIES_V1')){
     const nfceLines=reports.reduce((total,row)=>total+row.salesSpecies.nfceLines,0);
     const nfceBase=reports.reduce((total,row)=>total+row.salesSpecies.nfceBaseCents,0);

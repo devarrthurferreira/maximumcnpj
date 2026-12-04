@@ -482,8 +482,8 @@ class Report:
         expenses = ([('Salários e pró-labore', 'salaries'), ('Benefícios', 'benefits')] if m.compact_statement else
                     [('Pessoal e encargos', 'personnel')]) + [('Outras despesas', 'administrative'),
                     ('Aluguéis', 'rent'), ('Taxas de cartão', 'cards')]
-        self.add(KeepTogether([self.p('Composição das despesas operacionais', 'h2'),
-                 self.p('Participações calculadas sobre o total de despesas operacionais confirmado. ' +
+        self.add(KeepTogether([self.p('Composição das outras despesas', 'h2'),
+                 self.p('Participações calculadas sobre o total confirmado de outras despesas. ' +
                         ('INSS e encargos da folha estão no quadro de tributos e não são somados novamente às despesas.' if m.compact_statement else
                          'Pessoal e encargos agrega salários, benefícios e encargos adicionais.'), 'small'),
                  Donut(WIDTH, [(label, -value if finite(value) else None) for label, key in expenses

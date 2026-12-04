@@ -20,7 +20,6 @@ export function financialSourceWarnings(reports:readonly OperationMonthlyReport[
     const revenue=exactSignedCents(sales+fields.serviceRevenueCents);
     const purchases=exactCents(fields.purchasesOptantCents+fields.purchasesNonOptantCents);
     const notes:string[]=[];
-    if(row.salesSpecies?.missingLines)notes.push(`${row.salesSpecies.missingLines} venda(s) sem espécie registrada na coluna D. NFC-e não pode ser identificada nessas linhas; reimporte as saídas para conferir o ICMS.`);
     const returnNatures: NatureAudit[]=row.operationAudit?.natures||[];
     const purchaseReturns=exactCents(returnNatures
       .filter(nature=>nature.side==='SALES'&&nature.operation==='DEVOLUCAO_COMPRA')

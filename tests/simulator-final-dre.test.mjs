@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {drePdfFixture} from './fixtures/dre-pdf.mjs';
 import {calculateMonthlySimulation} from '../public/simulator-monthly.js';
 import {buildMonthlyDre} from '../public/simulator-calendar.js';
-import {buildDrePresentation} from '../public/simulator-dre.js';
+import {buildDrePresentation,dreReportMemory} from '../public/simulator-dre.js';
+import {buildDreCsv} from '../public/simulator-dre-export.js';
 import {renderAnnualDre,renderDrePrintDocument} from '../public/simulator-dre-view.js';
 import {reconcileIrpj} from '../public/irpj-reconciliation.js';
 import {parseAccountingData,accountingForYear} from '../src/analysis-contract.ts';
@@ -80,6 +81,35 @@ test('screen order is taxes with regime controls and detailed DRE; print stays o
     assert(!printed.includes('Resumo dos resultados'));
     assert(printed.indexOf('Impostos e indicadores')<printed.indexOf('DRE - Consolidado'));
     assert.match(printed,/Receitas de serviços/);assert.match(printed,/Receita de vendas/);
+  }
+});
+test('DRE, impressão e CSV exibem os novos nomes também ao abrir uma versão salva',()=>{
+  const saved=drePdfFixture();
+  const formula=saved.result.memory.find(row=>row.id==='dre.presumed.ebitda');
+  formula.formula='Lucro bruto menos despesas operacionais e encargos.';
+  saved.result.warnings.push({code:'costs-above-revenue',title:'Custos e despesas superiores à receita',
+    detail:'A soma de compras/CMV e despesas operacionais supera a receita.'});
+  const before=structuredClone(saved);
+  const presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
+  const options={presentation,calendar:saved.monthlyDre,year:saved.year,company:saved.company};
+  for(const document of [renderAnnualDre(options),renderDrePrintDocument(options),buildDreCsv(options)]){
+    assert.match(document,/Lucro bruto/);
+    assert.match(document,/Margem bruta \(%\)/);
+    assert.match(document,/Outras despesas/);
+    assert.doesNotMatch(document,/Margem de contribuição|despesas operacionais/i);
+  }
+  assert.match(dreReportMemory(presentation,{includeDre:true}).find(row=>row.id===formula.id).formula,/outras despesas/);
+  assert.deepEqual(saved,before);
+  for(const [basis,note] of [
+    ['REVENUE_LESS_CBS_IBS_DEBITS','menos os débitos de CBS e IBS'],
+    ['CBS_IBS_BY_ACTIVITY','sobre a base de CBS/IBS de cada atividade']
+  ]){
+    saved.result.incomeTaxAssessment.presumedRevenueBasis=basis;
+    const presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
+    const document={...options,presentation};
+    for(const content of [renderAnnualDre(document),renderDrePrintDocument(document),buildDreCsv(document)]){
+      assert(content.includes(note));
+    }
   }
 });
 test('DRE e impressão mantêm o aviso de setor ausente junto aos resultados',()=>{

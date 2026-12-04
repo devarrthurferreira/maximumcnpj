@@ -124,21 +124,24 @@ def render_final_pdf(model, letterhead):
         if any(entry.get('id') in ('regular.cbsIbsBase', 'hybrid.cbsIbsBase') for entry in model.result.get('memory', [])) and any(regime['id'] != 'pure' for regime in regimes):
             formula = 'Base gerencial de CBS/IBS = receita ÷ (1 + alíquota efetiva combinada) − ICMS sobre vendas − ISS sobre serviços.'
             if any(regime['id'] == 'presumed' for regime in regimes):
-                formula += ' No Presumido, as presunções incidem sobre essa receita por atividade.'
+                basis = (model.result.get('incomeTaxAssessment') or {}).get('presumedRevenueBasis')
+                if basis == 'REVENUE_LESS_CBS_IBS_DEBITS':
+                    formula += (' No Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a receita '
+                                'de cada atividade após devoluções, menos os débitos de CBS e IBS sobre as vendas e os serviços.')
+                elif basis == 'CBS_IBS_BY_ACTIVITY':
+                    formula += (' Nesta versão do Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL '
+                                'incidem sobre a base de CBS/IBS de cada atividade.')
             top -= paragraph(formula, LEFT, top, WIDTH, 7, color=MUTED) + 3
         top -= 4
-    species_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') == 'sales-species-missing'), None)
     fiscal_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') in ('icms-anticipation-partial', 'partial-fiscal-coverage', 'rbt12-partial-coverage')), None)
     # Preserve a full blank row between tax burden and operating indicators.
-    top = table(top, model.tax_rows(), taxes=True, body_height=top - BOTTOM - (115 if fiscal_warning else 90 if species_warning else 65))
+    top = table(top, model.tax_rows(), taxes=True, body_height=top - BOTTOM - (115 if fiscal_warning else 65))
     notes = ('D = Débito; C = Crédito. Tributos líquidos dos créditos utilizados. '
              'Percentuais sobre a receita bruta de serviços e vendas; sem receita positiva, '
              'não se aplica. — indica valor indisponível.')
     note_top = top - 7
     note_height = paragraph(notes, LEFT, note_top, WIDTH, 6.8, color=MUTED)
     after_notes = note_top - note_height - 4
-    if species_warning:
-        after_notes -= paragraph('ICMS a conferir: ' + str(species_warning.get('detail') or ''), LEFT, after_notes, WIDTH, 6.3, color=BURGUNDY) + 4
     if fiscal_warning:
         after_notes -= paragraph('Estimativa parcial: há pendências de UF, cobertura fiscal ou RBT12. Confira os documentos na análise.', LEFT, after_notes, WIDTH, 6.3, color=BURGUNDY) + 4
     pending = []

@@ -6,6 +6,11 @@ export const QUARTERLY_IRPJ_RECONCILIATION_KEYS=Object.freeze([
 ]);
 const TAX_KEYS=['irpjNormalCents','irpjAdditionalCents','irpjTotalCents','csllCents'];
 const RATE_KEYS=['irSales','irServices','csSales','csServices'];
+const LEGACY_ACTIVITY_BASIS='CBS_IBS_BY_ACTIVITY';
+const NET_ACTIVITY_BASIS='REVENUE_LESS_CBS_IBS_DEBITS';
+const GROSS_ACTIVITY_KEYS=['salesRevenue','serviceRevenue'];
+const LEGACY_ACTIVITY_KEYS=['cbsIbsSalesBase','cbsIbsServicesBase'];
+const NET_ACTIVITY_KEYS=['presumedSalesRevenue','presumedServiceRevenue'];
 const BASE_KEYS=['irpjBase','csllBase','irpjAdditionalLimit','irpjBaseWithinLimit','irpjExcessBase'];
 const EMPTY='A apuração trimestral do IRPJ está ausente ou incompleta nesta versão.';
 const INVALID='A apuração trimestral do IRPJ não concilia com as bases, provisões ou movimentos salvos.';
@@ -70,12 +75,33 @@ function csllUpliftBands(period,context){
     const expected=context.year===2027&&row.month<3?0.1:0.2;
     const captured=schedule.csllByMonth[index];
     if(captured?.month!==row.month||captured.rate!==expected)return null;
-    const sales=numberRational(context.adjustedRevenue?row.cbsIbsSalesBase:row.salesRevenue);
-    const services=numberRational(context.adjustedRevenue?row.cbsIbsServicesBase:row.serviceRevenue);
+    const sales=numberRational(row[context.activityKeys[0]]);
+    const services=numberRational(row[context.activityKeys[1]]);
     const activity=addRational(multiplyRational(sales,numberRational(context.rates.csSales)),multiplyRational(services,numberRational(context.rates.csServices)));
     bands.set(expected,bands.has(expected)?addRational(bands.get(expected),activity):activity);
   }
   return bands;
+}
+// Independently apportion each posted monthly debit in cents before checking the
+// captured presumption revenue. Purchase credits never enter either activity.
+function verifyNetRevenue(captured,values,dre,divisor){
+  const signedAmounts=[values.cbsIbsSalesBase,values.cbsIbsServicesBase,-dre.cbsDebit/divisor,-dre.ibsDebit/divisor];
+  if(!finite(dre.cbsDebit)||!finite(dre.ibsDebit)||dre.cbsDebit>0||dre.ibsDebit>0)return false;
+  const cents=signedAmounts.map(value=>Math.round(value*100));
+  if(cents.some((n,i)=>!Number.isSafeInteger(n)||!close(n/100,signedAmounts[i])))return false;
+  const [sales,services,cbs,ibs]=cents.map(n=>BigInt(Math.max(0,n)));
+  const total=sales+services;
+  if(total===0n&&(cbs!==0n||ibs!==0n))return false;
+  const salesShare=debit=>total===0n?0n:(2n*debit*sales+total)/(2n*total);
+  const salesDebit=salesShare(cbs)+salesShare(ibs);
+  const expected=[values.sales-Number(salesDebit)/100,values.services-Number(cbs+ibs-salesDebit)/100];
+  const memoryIds=['presumed.salesRevenueAfterDebits','presumed.serviceRevenueAfterDebits'];
+  for(const [i,key] of NET_ACTIVITY_KEYS.entries()){
+    const entry=unique(captured.memory,'id',memoryIds[i]);
+    if(entry?.unit!=='currency'||entry.availability==='UNAVAILABLE'||!finite(entry.value)||!close(expected[i],entry.value/divisor))return false;
+    values[key]=entry.value/divisor;
+  }
+  return true;
 }
 function closureMatches(closure,complete,provision){
   return !!closure&&typeof closure.available==='boolean'&&(!closure.available||complete)&&
@@ -127,10 +153,10 @@ function periodProof(period,id,context){
     if(!financial||!close(input.salesRevenue,financial.sales)||!close(input.serviceRevenue,financial.services)||
        !close(input.financialIncome??0,financial.financialIncome??0)||(id==='actual'&&!close(input.preTax,financial.preTax)))return INVALID;
     grossRevenue=addRational(grossRevenue,addRational(numberRational(input.salesRevenue),numberRational(input.serviceRevenue)));
-    const adjusted=id==='presumed'&&context.adjustedRevenue;
-    if(adjusted&&(input.presumedAvailable===false||!close(input.cbsIbsSalesBase,financial.cbsIbsSalesBase)||!close(input.cbsIbsServicesBase,financial.cbsIbsServicesBase)))return INVALID;
-    sales=addRational(sales,numberRational(adjusted?input.cbsIbsSalesBase:input.salesRevenue));
-    services=addRational(services,numberRational(adjusted?input.cbsIbsServicesBase:input.serviceRevenue));
+    const activityKeys=id==='presumed'?context.activityKeys:GROSS_ACTIVITY_KEYS;
+    if(activityKeys!==GROSS_ACTIVITY_KEYS&&(input.presumedAvailable===false||activityKeys.some(key=>!close(input[key],financial[key]))))return INVALID;
+    sales=addRational(sales,numberRational(input[activityKeys[0]]));
+    services=addRational(services,numberRational(input[activityKeys[1]]));
     if(id==='actual'){
       const exact=input.preTaxExact===undefined?numberRational(input.preTax):rational(input.preTaxExact);
       const exactValue=exact?Number(exact.numerator)/Number(exact.denominator):null;
@@ -275,9 +301,14 @@ export function reconcileQuarterlyIrpj(result,id,{sourceMonth:selected=null,expe
   const lc239=root.presumptionIncreasePolicy==='LC239_2026';
   const currentModel=String(result.version).includes('lc239');
   if((root.presumptionIncreasePolicy!==undefined&&!lc239)||(currentModel&&Object.hasOwn(root.regimes,'presumed')&&!lc239))return unavailable(INVALID);
-  const adjustedRevenue=root.presumedRevenueBasis==='CBS_IBS_BY_ACTIVITY';
-  if(root.presumedRevenueBasis!==undefined&&!adjustedRevenue)return unavailable(INVALID);
-  if((currentModel||String(result.version).includes('cbs-ibs-base'))&&id==='presumed'&&!adjustedRevenue)return unavailable(INVALID);
+  const revenueBasis=root.presumedRevenueBasis;
+  if(revenueBasis!==undefined&&revenueBasis!==LEGACY_ACTIVITY_BASIS&&revenueBasis!==NET_ACTIVITY_BASIS)return unavailable(INVALID);
+  const version=String(result.version);
+  if(id==='presumed'){
+    if(version.includes('net-revenue')&&revenueBasis!==NET_ACTIVITY_BASIS)return unavailable(INVALID);
+    if(!version.includes('net-revenue')&&(currentModel||version.includes('cbs-ibs-base'))&&revenueBasis!==LEGACY_ACTIVITY_BASIS)return unavailable(INVALID);
+  }
+  const activityKeys=revenueBasis===NET_ACTIVITY_BASIS?NET_ACTIVITY_KEYS:revenueBasis===LEGACY_ACTIVITY_BASIS?LEGACY_ACTIVITY_KEYS:GROSS_ACTIVITY_KEYS;
   const realAnnualLossZero=root.realAnnualLossZero==='JAN_SEP_MANAGERIAL_V1';
   if(root.realAnnualLossZero!==undefined&&!realAnnualLossZero)return unavailable(INVALID);
   if(realAnnualLossZero){
@@ -289,15 +320,18 @@ export function reconcileQuarterlyIrpj(result,id,{sourceMonth:selected=null,expe
     const monthly=entry.assessment??entry.result?.incomeTaxAssessment;
     if(monthly?.presumptionIncreasePolicy!==root.presumptionIncreasePolicy||monthly?.presumedRevenueBasis!==root.presumedRevenueBasis||(monthly?.realAnnualLossZero??null)!==(root.realAnnualLossZero??null))return unavailable(PERIOD);
   }
-  const context={year,basis,months,rates,realAnnualLossZero,adjustedRevenue,lc239,financial:(key,regimeId)=>{
+  const context={year,basis,months,rates,realAnnualLossZero,activityKeys,lc239,financial:(key,regimeId)=>{
     const monthly=basis==='ACTUAL_REPORT_MONTHS',captured=monthly?entryByMonth.get(key)?.result:result,divisor=monthly?1:12;
     const regime=unique(captured?.regimes,'id',regimeId);
     if(regime?.available!==true||!regime.dre)return null;
     const dre=regime.dre,values={sales:dre.sales/divisor,services:dre.services/divisor,preTax:dre.preTax/divisor,financialIncome:(dre.financialIncome??0)/divisor};
-    if(adjustedRevenue&&regimeId==='presumed')for(const key of ['cbsIbsSalesBase','cbsIbsServicesBase']){
-      const entry=unique(captured.memory,'id',`regular.${key}`);
-      if(entry?.unit!=='currency'||!finite(entry.value)||entry.availability==='UNAVAILABLE')return null;
-      values[key]=entry.value/divisor;
+    if(regimeId==='presumed'&&activityKeys!==GROSS_ACTIVITY_KEYS){
+      for(const key of LEGACY_ACTIVITY_KEYS){
+        const entry=unique(captured.memory,'id',`regular.${key}`);
+        if(entry?.unit!=='currency'||!finite(entry.value)||entry.availability==='UNAVAILABLE')return null;
+        values[key]=entry.value/divisor;
+      }
+      if(activityKeys===NET_ACTIVITY_KEYS&&!verifyNetRevenue(captured,values,dre,divisor))return null;
     }
     return values;
   }};

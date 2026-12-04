@@ -18,7 +18,7 @@ test('espécie da saída chega ao ICMS e sinaliza vendas antigas sem identificar
   const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:100000,values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
   const calculated=calculateMonthlySimulation(draft,[month],[baselineMonth(month)],'synthetic-sales');
   assert.equal(calculated.result.credits.icms.debit,45.60);
-  assert.match(calculated.result.warnings.find(item=>item.code==='sales-species-missing')!.detail,/reimporte o relatório de saídas/i);
+  assert.equal(calculated.result.warnings.some(item=>item.code==='sales-species-missing'),false);
   assert.equal(calculated.result.memory.find(item=>item.id==='icms.nfceSales')!.value,100);
   assert.equal(sales.rows[0].recipientUf,'SP');
 });

@@ -246,8 +246,8 @@ test('R$ 3,3 milhões com sazonalidade mantém Simples e soma mensal sem criar e
  close(result.regimes[0].dre.das,-384600);close(result.regimes[0].dre.netProfit,2915400);
  // In the hybrid scenario the DAS ICMS share is excluded. Regular regimes exclude the full sales debit.
  close(result.regimes[1].dre.das,-324987);close(result.regimes[1].dre.netProfit,3300000-324987-317645.31-2836.14);
- close(result.regimes[2].dre.irpj,-28486.67);close(result.regimes[2].dre.csll,-25606.37);
- close(result.regimes[2].dre.netProfit,3300000-265547.45-2370.98-594000-28486.67-25606.37);
+ close(result.regimes[2].dre.irpj,-38103.00);close(result.regimes[2].dre.csll,-32746.47);
+ close(result.regimes[2].dre.netProfit,3300000-265547.45-2370.98-594000-38103.00-32746.47);
  const d=result.simplesDiagnostic;assert.equal(d.statusCode,'READY');assert.equal(d.available,true);
  assert.equal(d.revenueReference,3300000);assert.equal(d.revenueBasis,'ACTUAL_REPORT_MONTHS');assert.equal(d.completeYear,true);
  assert.equal(d.coveredMonths,12);assert.equal(d.eligibilityVerified,false);assert.equal(d.months.length,12);
@@ -310,9 +310,9 @@ test('LC224 usa composição trimestral e reconcilia a redução anual em dezemb
   if(mixed){selected[0].fields.serviceRevenueCents=selected[0].fields.salesCpfCents;selected[0].fields.salesCpfCents=0;}
   const janSep=selected.slice(0,9),{result}=calculateMonthlySimulation({...draft,rbt12:3300000},janSep,janSep.map(row=>baselineMonth(row)),'sales');
   const value=id=>result.memory.find(item=>item.id===`presumed.${id}`).value;
-  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?33731.43230666667:13219.89584);close(value('csIncrease'),mixed?20446.10461:11567.40886);
-  close(result.regimes[2].dre.irpj,mixed?-112914.60:-54278.36);close(result.regimes[2].dre.csll,mixed?-55762.27:-38286.68);
-  close(result.regimes[2].dre.netProfit,mixed?4800000-400810.85-3578.67-684000-50000-112914.60-55762.27:4800000-386250.85-3448.67-864000-54278.36-38286.68);
+  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?37588.34830666667:16906.15184);close(value('csIncrease'),mixed?23372.92361:14792.88286);
+  close(result.regimes[2].dre.irpj,mixed?-133556.65:-74432.55);close(result.regimes[2].dre.csll,mixed?-65850.36:-48962.60);
+  close(result.regimes[2].dre.netProfit,mixed?4800000-400810.85-3578.67-684000-50000-133556.65-65850.36:4800000-386250.85-3448.67-864000-74432.55-48962.60);
   assert(result.warnings.some(item=>item.code==='presumption-increase'&&/trimestre/.test(item.detail)));
   const annual=calculateMonthlySimulation({...draft,rbt12:3300000},selected,selected.map(row=>baselineMonth(row)),'sales').result;
   const revised=annual.monthlyResults[11].result.incomeTaxAssessment.regimes.presumed;
@@ -334,10 +334,10 @@ test('devolução mensal reduz a base acumulada e reverte provisões dentro do t
  close(result.memory.find(item=>item.id==='presumed.excessRevenue').value,7250000);
  const negative=result.monthlyResults[1].result.regimes.find(row=>row.id==='presumed');
  assert.equal(negative.available,true);assert.equal(negative.dre.revenue,-500000);
- assert.equal(negative.dre.irpj,10699.85);assert.equal(negative.dre.csll,5314.84);assert.equal(negative.dre.netProfit,-483985.31);
- close(result.memory.find(item=>item.id==='presumed.irIncrease').value,82114.58589647058);
- close(result.memory.find(item=>item.id==='presumed.csIncrease').value,83647.27444941177);
- close(result.regimes[2].dre.irpj,-134868.99);close(result.regimes[2].dre.csll,-72512.04);
+ assert.equal(negative.dre.irpj,11963.10);assert.equal(negative.dre.csll,5930.03);assert.equal(negative.dre.netProfit,-482106.87);
+ close(result.memory.find(item=>item.id==='presumed.irIncrease').value,106028.27657882353);
+ close(result.memory.find(item=>item.id==='presumed.csIncrease').value,107734.1589317647);
+ close(result.regimes[2].dre.irpj,-175893.33);close(result.regimes[2].dre.csll,-93604.66);
 });
 
 test('mês inicial sem receita não atribui receita zero ao consolidado dos meses seguintes',()=>{
@@ -393,8 +393,8 @@ test('o coeficiente LC 224 usa receita bruta e exclui as financeiras na projeç�
  const uniform=calculateSimulation({...draft,values:{...draft.values,salesRevenue:1000000,serviceRevenue:500000,financialIncome:50000}},null,null,monthly.monthlyResults[0].engineInput.revenueContext);
  const monthlyFrame=monthly.monthlyResults[2].result;
  const get=(result,id)=>result.memory.find(item=>item.id===id);
- const salesBase=get(monthlyFrame,'regular.cbsIbsSalesBase').value;
- const servicesBase=get(monthlyFrame,'regular.cbsIbsServicesBase').value;
+ const salesBase=get(monthlyFrame,'presumed.salesRevenueAfterDebits').value;
+ const servicesBase=get(monthlyFrame,'presumed.serviceRevenueAfterDebits').value;
  for(const [tax,salesRate] of [['ir',.08],['cs',.12]]){
   const ratio=(salesBase*salesRate+servicesBase*.32)/1500000;
   for(const frame of [monthlyFrame,monthly,uniform]){

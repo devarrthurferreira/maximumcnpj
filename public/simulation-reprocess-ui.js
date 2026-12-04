@@ -1,8 +1,6 @@
 import {DRE_LEASE_MS,requestTimeoutMs} from './dre-request-timing.js';
-import {DEFAULT_RATES} from './simulator-engine.js';
 import {REPROCESS_VERSION} from './simulation-reprocess-contract.js';
 
-const referenceRate=((DEFAULT_RATES.cbs+DEFAULT_RATES.ibs)*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const endpoint = '/api/v4/simulations/reprocess';
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 const number = value => Number(value).toLocaleString('pt-BR');
@@ -15,6 +13,7 @@ function validate(data) {
   const validCount = value => Number.isSafeInteger(value) && value >= 0;
   if (!data || data.version !== REPROCESS_VERSION || !validCount(data.total) ||
       !['queued','processing','ok','pending','failed'].every(key => validCount(data.counts?.[key])) ||
+      (data.impact && !['updated','unchanged','outOfScope'].every(key => validCount(data.impact[key]))) ||
       !validCount(data.retryableFailed) || data.retryableFailed > data.counts.failed ||
       typeof data.hasMore !== 'boolean' || typeof data.inventoryComplete !== 'boolean' ||
       !Array.isArray(data.items) || !validCount(data.page) || data.page < 1 || !validCount(data.totalPages) ||
@@ -66,18 +65,18 @@ export function mountSimulationReprocess(root, user, onComplete) {
       writable ? 'Atualizando simulações' : 'Atualização das simulações';
     const message = state.error || (state.paused ? 'O processamento retoma quando esta aba estiver visível.' :
       state.finished && !state.running ? issues ? 'Há simulações que precisam de conferência. Veja os motivos nos detalhes.' :
-        data?.total ? 'As simulações verificadas estão atualizadas.' : 'Nenhuma simulação precisa de atualização neste lote.' :
+        data?.total ? 'A conferência das DREs deste lote foi concluída.' : 'Nenhuma simulação precisa de atualização neste lote.' :
       !data ? 'Verificando o andamento…' : !writable ? 'Seu acesso permite acompanhar a atualização. Um administrador ou operador pode continuar o processamento.' :
-      !data.inventoryComplete ? 'Identificando as simulações que precisam de atualização…' : 'IRPJ e CSLL por trimestre, competências, receitas, serviços e tributos estão sendo conferidos em cada simulação.');
+      !data.inventoryComplete ? 'Identificando as simulações que precisam de atualização…' : 'Conferindo as empresas elegíveis e os valores de IRPJ e CSLL por competência.');
     const detail = state.detail || data;
     const processed = counts ? counts.ok + counts.pending + counts.failed : 0;
     const showProgress = data?.inventoryComplete && data.total > 0 && processed <= data.total;
     root.innerHTML = `<section class="history-reprocess" aria-labelledby="history-reprocess-heading" aria-busy="${state.running}">
       <div class="history-reprocess-summary"><div><h2 id="history-reprocess-heading">${heading}</h2><p class="history-reprocess-status" role="status">${escapeHtml(message)}</p></div>
       <dl class="history-reprocess-counts">${[['ok','OK'],['pending','Pendente'],['failed','Falhou']].map(([key,label]) => `<div data-reprocess-count="${key}"><dt>${label}</dt><dd>${counts ? number(counts[key]) : '—'}</dd></div>`).join('')}</dl></div>
-      <p class="history-reprocess-progress">No Lucro Presumido, a LC 239/2026 eleva em 20% os percentuais de presunção sobre o excedente de R$ 5 milhões anuais. O lote compara o IRPJ e a CSLL de cada competência antes de substituir a DRE.</p>
-      ${data?.impact&&counts?.ok?`<p>Com alteração no IRPJ ou na CSLL do Presumido: ${number(data.impact.updated)}. Preservadas sem alteração de tributo: ${number(data.impact.unchanged)}.</p>`:''}
-      <p class="history-reprocess-progress">O lote automático atualiza somente DREs com Fiscal e Contábil completos na geração original e na conferência atual. Na DRE gerencial Jan–Set, se o Lucro Real tiver resultado acumulado antes de IRPJ/CSLL negativo ou nulo, os dois tributos projetados ficam em zero. Não cancela tributos trimestrais efetivamente devidos. As novas DREs usam a referência combinada de ${referenceRate}% (CBS + IBS), com a redução escolhida no Fiscal. A consulta a uma versão histórica exibe os valores e as alíquotas capturados na geração.</p>
+      <p class="history-reprocess-progress">No Lucro Presumido, a presunção de cada atividade usa a receita após devoluções menos os débitos de CBS e IBS das saídas.</p>
+      <p class="history-reprocess-progress">O lote exige receita bruta comprovada acima de R$ 5 milhões no mesmo ano-calendário, somando as competências documentadas, sem projeção. O Fiscal e o Contábil devem estar completos na emissão e na conferência atual. A DRE só é substituída se o IRPJ ou a CSLL do Lucro Presumido mudar em alguma competência.</p>
+      ${data?.impact&&counts?.ok?`<dl class="history-reprocess-counts">${[['updated','DREs substituídas'],['unchanged','Elegíveis sem diferença de IRPJ ou CSLL'],['outOfScope','Preservadas fora dos critérios do lote']].map(([key,label]) => `<div data-reprocess-impact="${key}"><dt>${label}</dt><dd>${number(data.impact[key])}</dd></div>`).join('')}</dl>`:''}
       ${showProgress ? `<progress class="history-reprocess-meter" max="${data.total}" value="${processed}" aria-label="Progresso da revisão do histórico" aria-valuetext="${processed} de ${data.total} processadas; ${counts.ok} OK, ${counts.pending} pendentes, ${counts.failed} com falha"></progress><p class="history-reprocess-completed">${number(processed)} de ${number(data.total)} processadas · confira os resultados OK, pendentes e com falha acima.</p>` : ''}
       ${data ? `<p class="history-reprocess-progress">${number(data.total)} simulações no lote · ${number(counts.queued)} aguardando · ${number(counts.processing)} em processamento</p>` : ''}
       ${state.fatal ? `<a class="history-reprocess-session" href="/">${state.fatal === 401 ? 'Entrar novamente' : 'Voltar ao painel'}</a>` : state.error ? '<button type="button" data-reprocess-retry>Tentar atualização novamente</button>' : ''}

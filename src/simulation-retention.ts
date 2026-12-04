@@ -1,9 +1,10 @@
 import {collection,scope} from './store.ts';
 import {digest,need} from './security.ts';
+import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
 import {write} from './lookup-db.ts';
 import type {LookupActor} from './lookup-db.ts';
 
-type RetentionInput={analysisId:string;clientId:string;currentId:string|null;leaseOwner:string;chooseLatest?:boolean};
+type RetentionInput={analysisId:string;clientId:string;currentId:string|null;leaseOwner:string;chooseLatest?:boolean;completeReplacementOf?:string};
 
 /** Called while the analysis lease is held. Sector data and source imports are never removed. */
 export async function retainLatestAnalysisSimulation(actor:LookupActor,input:RetentionInput){
@@ -40,19 +41,22 @@ export async function retainLatestAnalysisSimulation(actor:LookupActor,input:Ret
       'A DRE atual mudou durante a limpeza.',409,'ANALYSIS_CONFLICT');
   }
   const obsolete={$or:[{analysisPublication:{$ne:'PENDING'}},{analysisId,analysisRevision:{$lte:item.revision}}]};
-  const candidates=currentId?await c.find(scope({clientId,_id:{$ne:currentId},...obsolete}))
+  if(input.completeReplacementOf)need(currentId&&currentId!==input.completeReplacementOf,'A substituição precisa de uma nova DRE publicada.',409,'ANALYSIS_RESULT_CHANGED');
+  const candidates=currentId?await c.find(scope({clientId,_id:input.completeReplacementOf??{$ne:currentId},...obsolete}))
     .project({_id:1,analysisId:1,createdAt:1}).toArray():[];
   need(candidates.every(row=>!row.analysisId||row.analysisId===analysisId),
     'Há versões vinculadas a outra análise. A limpeza foi bloqueada.',409,'ANALYSIS_INCONSISTENT');
   const ids=candidates.map(row=>row._id);
+  // A selective replacement belongs to its own batch. Receipts from earlier tax models keep their original decisions.
+  const receiptScope=input.completeReplacementOf?{batchId:'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,REPROCESS_VERSION]))}:{};
   if(ids.length){
     need(!await analyses.findOne(scope({_id:{$ne:analysisId},$or:[{'currentSimulation.id':{$in:ids}},{'legacyReference.simulationId':{$in:ids}}]}),{projection:{_id:1}}),
       'Há uma versão compartilhada com outra análise. A limpeza foi bloqueada.',409,'ANALYSIS_INCONSISTENT');
     need(await analyses.findOne({...locked(),'currentSimulation.id':currentId}),
       'A análise mudou durante a limpeza.',409,'ANALYSIS_CONFLICT');
     // Normalize batch completions before deleting any obsolete child, independently of snapshot iteration order.
-    await(await collection('simulationReprocessItems')).updateMany(scope({originalId:{$in:ids}}),{$set:{childId:currentId,status:'OK',code:'UPDATED',
-      message:'Última DRE salva disponível; a versão anterior foi removida.',updatedAt:new Date()},$unset:{processingOwner:'',completeLedgerReview:''}});
+    await(await collection('simulationReprocessItems')).updateMany(scope({...receiptScope,originalId:{$in:ids}}),{$set:{childId:currentId,originalAvailable:false,status:'OK',code:'UPDATED',
+      message:'Última DRE salva disponível. A versão anterior foi substituída.',updatedAt:new Date()},$unset:{processingOwner:'',completeLedgerReview:''}});
   }
   let removed=0;
   for(const row of candidates){
@@ -64,7 +68,7 @@ export async function retainLatestAnalysisSimulation(actor:LookupActor,input:Ret
       target:row._id,analysisId,reason:'SUPERSEDED',replacementId:currentId,createdAt:new Date()}},{upsert:true});
     removed+=(await c.deleteOne(scope({_id:row._id,clientId,...obsolete}))).deletedCount;
     const reprocessing=await collection('simulationReprocessItems');
-    await reprocessing.deleteMany(scope({childId:row._id}));
+    await reprocessing.deleteMany(scope({...receiptScope,childId:row._id}));
     await(await collection('analysisGenerationRequests')).deleteMany(scope({analysisId,simulationId:row._id}));
   }
   return {analysisId,clientId,currentId,removed,removedRevisions:0};

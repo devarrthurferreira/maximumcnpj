@@ -104,7 +104,11 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   textLine(['Critério',fixed?`Janela de janeiro a setembro: consolidado de ${monthCount} competências confirmadas, sem zerar ou projetar os meses ausentes. A RBT12 do Simples mantém sua referência própria de 12 meses.`:presentation.method==='REPORT_MONTHS_V1'?'Valores por competência dos relatórios. Total anual é a soma dos meses importados; meses fora do período sem dados.':'Valores da simulação preservados. Projeção mensal, não lançamentos históricos.']);
   if(presentation.statement?.version==='DRE_STATEMENT_V1'){
     textLine(['Critério da DRE',presentation.statement.note]);
-    if(taxRows.length)textLine(['Critério do bloco Impostos',presentation.taxStatement.note]);
+    if(taxRows.length){
+      textLine(['Critério do bloco Impostos',presentation.taxStatement.note]);
+      if(presentation.regimes.some(regime=>regime.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)
+        textLine(['Base de IRPJ e CSLL no Lucro Presumido',presentation.taxStatement.presumedRevenueNote]);
+    }
     const rates=presentation.statement.taxRates;
     const percentage=value=>typeof value==='number'&&Number.isFinite(value)?(value*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%':'Não disponível';
     textLine(['CBS/IBS · alíquotas capturadas',`CBS ${percentage(rates.cbs)} + IBS ${percentage(rates.ibs)} = CBS/IBS ${percentage(rates.combined)}`,

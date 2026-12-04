@@ -76,7 +76,7 @@ class DrePdfTests(unittest.TestCase):
                     self.assertIn(f'DRE sem {name}', text)
                     self.assertIn('não representam dados confirmados', text)
 
-    def test_species_warning_is_visible_without_adding_a_third_page(self):
+    def test_saved_sales_species_warning_is_omitted_from_pdf(self):
         saved = fixture()
         saved['result']['warnings'].append({'code': 'sales-species-missing', 'severity': 'warning',
             'title': 'Espécie das vendas não identificada',
@@ -84,9 +84,9 @@ class DrePdfTests(unittest.TestCase):
         content = render(saved)
         self.verify_document(content)
         with pymupdf.open(stream=content, filetype='pdf') as document:
-            text = normalized(document[0].get_text())
-            self.assertIn('ICMS a conferir', text)
-            self.assertIn('Reimporte o relatório de saídas', text)
+            text = normalized(' '.join(page.get_text() for page in document))
+            self.assertNotIn('ICMS a conferir', text)
+            self.assertNotIn('Reimporte o relatório de saídas', text)
 
     def verify_document(self, content):
         self.assertTrue(content.startswith(b'%PDF-'))
@@ -128,8 +128,13 @@ class DrePdfTests(unittest.TestCase):
             self.assertIn('Benefícios e Encargos', document[1].get_text())
             self.assertIn('INSS', document[1].get_text())
             burden = document[0].search_for('% sobre a receita')[0]
-            contribution = document[0].search_for('Margem de contribuição')[0]
-            self.assertGreaterEqual(contribution.y0 - burden.y1, 15,
+            gross_profit = document[0].search_for('Lucro bruto')[0]
+            self.assertIn('Margem bruta (%)', document[0].get_text())
+            self.assertIn('Lucro bruto', document[1].get_text())
+            self.assertIn('Outras despesas', document[1].get_text())
+            for page in document:
+                self.assertNotRegex(normalized(page.get_text()).lower(), 'margem de contribuição|despesas operacionais')
+            self.assertGreaterEqual(gross_profit.y0 - burden.y1, 15,
                                     'A linha em branco deve separar a carga tributária dos indicadores.')
             self.assertNotIn('Memória de cálculo', normalized(' '.join(page.get_text() for page in document)))
 
@@ -220,6 +225,7 @@ process.stdout.write(JSON.stringify(s));
                     self.assertIn('CBS/IBS do cenário: ' + expected, text)
                     self.assertIn('Sem redução' if retained == 100 else f'Redução de {100 - retained}%', text)
                     self.assertIn('Base gerencial de CBS/IBS', text)
+                    self.assertIn('menos os débitos de CBS e IBS', text)
 
     def test_missing_optional_tax_captures_are_unavailable_not_zero(self):
         from dre_irpj_quarter_test import quarter_fixture

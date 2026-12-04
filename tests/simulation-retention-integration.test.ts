@@ -51,6 +51,16 @@ test('MongoDB retenção: publicação interrompida, revisão canônica, isolame
       const saved=await analyses.findOne(scope({_id:analysisId}));
       assert.deepEqual(saved!.config,config);assert.deepEqual(saved!.fiscal,fiscal);assert.deepEqual(saved!.accounting,accounting);
     });
+    await t.test('a retenção seletiva remove somente o ID aprovado se surgir outra DRE',async()=>{
+      const approved=randomUUID(),concurrent=randomUUID();
+      await simulations.insertMany([base(approved),base(concurrent)]);
+      const result=await retainLatestAnalysisSimulation(actor,{...input(),completeReplacementOf:approved});
+      assert.equal(result.removed,1);
+      assert.equal(await simulations.findOne(scope({_id:approved})),null);
+      assert.ok(await simulations.findOne(scope({_id:concurrent})));
+      assert.ok(await simulations.findOne(scope({_id:currentId})));
+      await simulations.deleteOne(scope({_id:concurrent}));
+    });
     await t.test('limpeza exige posse da análise e preserva fontes, outra empresa e outro workspace',async()=>{
       const otherId=randomUUID(),foreignId=randomUUID(),oldId=randomUUID(),generationId=fiscal.data.generationId;
       await simulations.insertMany([base(otherId,{clientId:randomUUID(),analysisId:randomUUID()}),
