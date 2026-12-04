@@ -114,6 +114,8 @@ test('PDF Python de duas páginas mantém snapshot, timbrado e regimes seleciona
       expect(pdfPage.vectors).toBeGreaterThan(10);
       expect(pdfPage.text).not.toContain('Base gerencial de CBS/IBS');
       expect(pdfPage.text).not.toContain('Margem bruta (%)');
+      expect(pdfPage.text).not.toContain('Valor do produto antes de CBS e IBS =');
+      expect(pdfPage.text).not.toContain('Exemplo com alíquotas cheias');
       expect(pdfPage.text).not.toContain('A base do DAS do Simples Híbrido no período');
       expect(pdfPage.text).not.toContain('os percentuais de presunção');
     }
@@ -122,12 +124,9 @@ test('PDF Python de duas páginas mantém snapshot, timbrado e regimes seleciona
     expect(taxes.text).toContain('Impostos e indicadores');
     expect(taxes.text.split(title)).toHaveLength(2);
     expect(taxes.text).toContain('a simulação mantém o preço final cobrado do cliente');
-    expect(taxes.text).toContain('preço final ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS)');
-    expect(taxes.text).toContain('R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00');
     expect(taxes.text).toContain('Lucro bruto');
     expect(statement.text).toContain('DRE - Consolidado');
     expect(statement.text).not.toContain(title);
-    expect(statement.text).not.toContain('Exemplo com alíquotas cheias');
     expect(statement.text).toContain('Lucro bruto');
     for(const regime of snapshot.result.regimes){
       if(regimeIds.includes(regime.id)){

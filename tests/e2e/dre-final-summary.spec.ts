@@ -129,8 +129,9 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   const revenueNote=pages.first().locator('.dre-revenue-formation');
   await expect(revenueNote.locator('h3')).toHaveText('Observações sobre a formação da receita');
   await expect(revenueNote).toContainText('alíquotas efetivas de venda, já consideradas as reduções do cenário');
-  await expect(revenueNote).toContainText('preço final ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS)');
-  await expect(revenueNote).toContainText('R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00');
+  await expect(revenueNote.locator('p')).toHaveCount(1);
+  await expect(printed).not.toContainText('Valor do produto antes de CBS e IBS = preço final');
+  await expect(printed).not.toContainText('Exemplo com alíquotas cheias');
   await expect(pages.last().locator('.dre-revenue-formation')).toHaveCount(0);
   await expect(printed).not.toContainText('os percentuais de presunção');
   await expect(printed).not.toContainText('A base do DAS do Simples Híbrido no período');

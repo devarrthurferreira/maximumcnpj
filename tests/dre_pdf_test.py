@@ -123,20 +123,19 @@ class DrePdfTests(unittest.TestCase):
             self.assertEqual(first_page.count(note_title), 1)
             self.assertIn('a simulação mantém o preço final cobrado do cliente', first_page)
             self.assertIn('utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário', first_page)
-            self.assertIn('Valor do produto antes de CBS e IBS = preço final ÷ '
-                          '(1 + alíquota efetiva de CBS + alíquota efetiva de IBS).', first_page)
-            self.assertIn('Exemplo com alíquotas cheias: R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00.', first_page)
+            for page in document:
+                text = normalized(page.get_text())
+                self.assertNotIn('Valor do produto antes de CBS e IBS =', text)
+                self.assertNotIn('Exemplo com alíquotas cheias', text)
             self.assertNotIn(note_title, document[1].get_text())
             heading = document[0].search_for(note_title)[0]
             last_indicator = document[0].search_for('Resultado líquido (%)')[-1]
             self.assertLess(last_indicator.y1, heading.y0)
             body = document[0].search_for('Nos cenários em que')[0]
-            formula = document[0].search_for('Valor do produto antes de CBS e IBS =')[0]
-            example = document[0].search_for('Exemplo com alíquotas cheias')[0]
-            self.assertEqual(len({round(rect.x0, 1) for rect in (heading, body, formula, example)}), 1)
+            body_end = document[0].search_for('o resultado da DRE.')[-1]
+            self.assertAlmostEqual(heading.x0, body.x0, places=1)
             self.assertLess(heading.y1, body.y0)
-            self.assertLess(formula.y1, example.y0)
-            self.assertLess(example.y1, document[0].search_for('1 / 2')[0].y0)
+            self.assertLess(body_end.y1, document[0].search_for('1 / 2')[0].y0)
             self.assertIn('DRE - Consolidado', document[1].get_text())
             self.assertIn('Receitas de serviços', document[1].get_text())
             self.assertIn('Receita de vendas', document[1].get_text())

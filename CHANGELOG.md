@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.66.3] - 2026-12-04
+
+- Retira do quadro de formação da receita a fórmula e o exemplo de preço no PDF e na impressão da DRE.
+
 ## [0.66.2] - 2026-12-04
 
 - Retira a linha de margem bruta percentual e a nota sobre a base do DAS Híbrido da apresentação da DRE. O lucro bruto continua disponível em reais.

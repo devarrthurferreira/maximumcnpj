@@ -22,9 +22,6 @@ FORMATION_BODY = ('Nos cenários em que a CBS e o IBS são apurados por fora, a 
                   'cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas '
                   'efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens '
                   'e o resultado da DRE.')
-FORMATION_FORMULA = ('Valor do produto antes de CBS e IBS = preço final ÷ '
-                     '(1 + alíquota efetiva de CBS + alíquota efetiva de IBS).')
-FORMATION_EXAMPLE = 'Exemplo com alíquotas cheias: R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00.'
 
 
 def render_final_pdf(model, letterhead):
@@ -165,8 +162,6 @@ def render_final_pdf(model, letterhead):
     formation_note = Table([
         [styled_text(FORMATION_TITLE, 9, True, BURGUNDY)],
         [styled_text(FORMATION_BODY, 8)],
-        [styled_text(FORMATION_FORMULA, 8, True)],
-        [styled_text(FORMATION_EXAMPLE, 8)],
     ], colWidths=[WIDTH], style=TableStyle([
         ('BOX', (0, 0), (-1, -1), .55, colors.HexColor('#E2D9DA')),
         ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FCF9F9')),

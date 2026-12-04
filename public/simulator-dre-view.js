@@ -314,8 +314,6 @@ function finalPrintDocument(presentation,company,year){
       <aside class="dre-revenue-formation">
         <h3>Observações sobre a formação da receita</h3>
         <p>Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens e o resultado da DRE.</p>
-        <p>Valor do produto antes de CBS e IBS = preço final ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS).</p>
-        <p>Exemplo com alíquotas cheias: R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00.</p>
       </aside>
       <footer>1 / 2</footer>
     </section>
