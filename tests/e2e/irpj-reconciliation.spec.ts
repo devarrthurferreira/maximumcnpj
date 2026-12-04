@@ -18,9 +18,6 @@ async function open(page:Page,saved:any){
   await expect(page.locator('#dre-demonstrativo')).toHaveAttribute('data-dre-period','annual');
   await expect(page.locator('#tax-demonstrativo')).toHaveAttribute('data-tax-period','annual');
 }
-async function onlyRegime(dre:Locator,id:string){
-  for(const candidate of ['pure','hybrid','presumed','actual'])if(candidate!==id)await dre.locator(`[data-dre-visible-regime="${candidate}"]`).uncheck();
-}
 async function downloadText(page:Page,selector:string){
   const pending=page.waitForEvent('download');await page.locator(selector).click();
   const stream=await (await pending).createReadStream();let content='';
@@ -87,8 +84,8 @@ test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e o
 
 test('CSV e impressão distinguem acumulados e movimentos e preservam o regime visível',async({page})=>{
   const saved:any=irpjQuarterlyFixture();await open(page,saved);
-  const dre=page.locator('#dre-demonstrativo');await onlyRegime(dre,'actual');
-  await dre.locator('#dre-report-period').selectOption('complete');
+  await showDreRegimes(page,['actual']);
+  await expect(page.locator('#dre-report-period')).toHaveCount(0);
   const csv=await downloadText(page,'#export-dre-csv'),lines=csv.split('\r\n');
   const header=lines.find(line=>line.startsWith('"Escopo";'))!;
   expect(header).toContain('"Lucro Real"');expect(header).not.toContain('Lucro Presumido');expect(header).not.toContain('Simples');
@@ -106,14 +103,12 @@ test('CSV e impressão distinguem acumulados e movimentos e preservam o regime v
   expect(parts).toHaveLength(2);expect(parts[0]).toContain(';-3000,00;');expect(parts[1]).toContain(';0,00;');
   expect(csv).toContain('"Movimento de IRPJ no mês";"detail";"BRL";19000,00;-16000,00;0,00;3000,00;');
   expect(csv).toContain('"Provisão mensal do IRPJ";"Lucro Real";"2025-02";');
-  await dre.locator('#dre-report-period').selectOption('annual');
   await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
-  const printed=page.locator('#dre-print-document'),panel=printed.locator('[data-irpj-reconciliation="dre"]');
-  await expect(panel).toHaveCount(1);await expect(panel.locator('.dre-irpj-table thead th')).toHaveText(['Conferência do IRPJ','Lucro Real']);
-  await expect(panel.locator('[data-dre-row="irpjTotalAssessed"] td')).toHaveText('R$ 3.000,00');
-  await expect(printed.locator('[data-tax-statement] > .dre-tax-table [data-dre-row="irpj"] td')).toHaveText('R$ 3.000,00');
-  await expect(printed.locator('.dre-print-annual-table [data-dre-row="irpj"]')).toHaveCount(0);
-  for(const key of memoryKeys)await expect(printed.locator(`[data-dre-row="${key}"]`)).toHaveCount(1);
+  const printed=page.locator('#dre-print-document'),pages=printed.locator('.dre-final-page');
+  await expect(pages).toHaveCount(2);
+  await expect(pages.first().locator('thead th')).toHaveText(['Impostos','Lucro Real']);
+  await expect(pages.first().locator('[data-dre-row="irpj"] td')).toHaveText('R$ 3.000,00');
+  await expect(pages.last().locator('[data-dre-row="irpj"] td')).toHaveText('-R$ 3.000,00');
   await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
   await expect(printed).toHaveCount(0);
 });
@@ -126,7 +121,7 @@ test('captura trimestral ausente e Simples pendente preservam indisponibilidade 
   const dre=page.locator('#dre-demonstrativo'),taxes=page.locator('#tax-demonstrativo'),table=taxes.locator(':scope > .dre-tax-table'),panel=taxes.locator('[data-irpj-reconciliation="dre"]');
   await expect(table.locator('[data-dre-row="irpj"] td').nth(0)).toHaveText('—');
   await expect(table.locator('[data-dre-row="irpj"] td').nth(2)).toHaveText(money(-total));
-  await expect(panel.locator('[data-dre-row="irpjBasic"] td').nth(2)).toHaveText('—');
+  await expect(panel.locator('[data-dre-row="irpjNormalAssessed"] td').nth(2)).toHaveText('—');
   await expect(panel.locator('[data-dre-row="irpjTaxBase"] td').nth(2)).toHaveText('—');
   await expect(panel.locator('[data-irpj-unavailable]')).toContainText('Lucro Presumido:');
   await expect(panel.locator('.dre-irpj-in-das')).toHaveCount(0);
@@ -135,11 +130,14 @@ test('captura trimestral ausente e Simples pendente preservam indisponibilidade 
 
 for(const width of [390,320,321])test(`DRE e Impostos cabem no documento a ${width}px e compartilham a seleção`,async({page},info)=>{
   await page.setViewportSize({width,height:1000});await open(page,irpjQuarterlyFixture());
-  const dre=page.locator('#dre-demonstrativo'),taxes=page.locator('#tax-demonstrativo'),table=taxes.locator(':scope > .dre-tax-table'),panel=taxes.locator('[data-irpj-reconciliation="dre"]');
+  const taxes=page.locator('#tax-demonstrativo'),table=taxes.locator(':scope > .dre-tax-table'),panel=taxes.locator('[data-irpj-reconciliation="dre"]');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-  await onlyRegime(dre,'actual');
+  await showDreRegimes(page,['actual']);
+  await taxes.locator('.dre-tax-details > summary').click();
+  await expect(panel).toBeVisible();
   await expect(panel.locator('.dre-irpj-table tbody tr')).toHaveCount(9);
-  await expect(panel.locator('[data-irpj-components] tbody tr')).toHaveCount(2);
+  await expect(panel.locator('[data-dre-row="irpjNormalAssessed"] td')).toHaveText('R$ 3.000,00');
+  await expect(panel.locator('[data-dre-row="irpjAdditionalAssessed"] td')).toHaveText('R$ 0,00');
   await expect(panel.locator('[data-dre-row="irpjCurrentMovement"] td')).toHaveText('R$ 3.000,00');
   await expect(table.locator('[data-dre-row="irpj"] td')).toHaveText('R$ 3.000,00');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
@@ -148,4 +146,19 @@ for(const width of [390,320,321])test(`DRE e Impostos cabem no documento a ${wid
   if(width===390)await captureIrpj(page,table,panel,info,'mobile-390-impostos');
   await expect(panel.locator('[data-dre-row="irpjTotalAssessed"] td')).toHaveText('R$ 3.000,00');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+});
+
+
+test('Lucro Presumido exibe os tributos do excesso com a transição da CSLL em março',async({page})=>{
+  const saved = irpjQuarterlyFixture({sales:[556500,556500,556500],rents:[]});
+  await open(page,saved);
+  const taxes = page.locator('#tax-demonstrativo');
+  const table = taxes.locator(':scope > .dre-tax-table');
+  await expect(table.locator('[data-dre-row="irpj"] td').nth(2)).toHaveText('R$ 19.195,40');
+  await expect(table.locator('[data-dre-row="csll"] td').nth(2)).toHaveText('R$ 13.388,51');
+  await showDreRegimes(page,['presumed']);
+  const csv = await downloadText(page,'#export-dre-csv');
+  const taxLine = (tax:string) => csv.split('\r\n').find(line=>line.startsWith('"Impostos";"Impostos";"'+tax+'";'));
+  expect(taxLine('IRPJ')).toContain(';19195,40;');
+  expect(taxLine('CSLL')).toContain(';13388,51;');
 });

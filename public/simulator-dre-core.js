@@ -377,6 +377,11 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       ]:[])
     ]};
   if(quarterlyIrpj){
+    const assessment=result.incomeTaxAssessment;
+    if(assessment?.presumptionIncreasePolicy==='LC239_2026'&&assessment.regimes?.presumed){
+      irpjReconciliation.presumptionNote='No Lucro Presumido, os coeficientes aumentam 20% sobre a parcela da receita acima de R$ 5 milhões anuais. O limite de referência é R$ 1,25 milhão por trimestre.'+
+        (assessment.scenarioYear===2027?' Em 2027, o IRPJ usa o acréscimo de 20% desde janeiro. A CSLL usa 10% em janeiro e fevereiro e 20% a partir de março.':'');
+    }
     for(const item of irpjReconciliation.rows)item.sourceRefs=[...new Set([...item.sourceRefs,
       'result.incomeTaxAssessment.regimes[].periods','result.monthlyResults[].result.incomeTaxAssessment',
       'result.incomeTaxAssessment.monthlyAssessments'])];

@@ -1,6 +1,20 @@
 # IRPJ e CSLL: apuração trimestral e movimentos mensais
 
-## Escopo do modelo 1.20
+## Acréscimo de presunção na v0.64.0
+
+O acréscimo da LC 239/2026 passa a 20% **dos percentuais de presunção**, somente sobre a parcela da receita bruta anual que excede R$ 5 milhões. O motor compara a receita bruta das atividades com o limite proporcional de R$ 1,25 milhão por trimestre e incorpora o saldo conhecido dos trimestres anteriores. Na simulação da Maximum, a fração excedente alcança a base ajustada de cada atividade. As receitas financeiras entram separadamente, pelo valor integral.
+
+| Cenário | Acréscimo para IRPJ | Acréscimo para CSLL |
+| --- | ---: | ---: |
+| Janeiro e fevereiro de 2027 | 20% | 10% |
+| Março a dezembro de 2027 | 20% | 20% |
+| 2028 | 20% | 20% |
+
+Na faixa com acréscimo de 20%, os coeficientes do comércio passam de 8% para 9,6% no IRPJ e de 12% para 14,4% na CSLL. Os serviços com presunção de 32% passam a 38,4%. Na transição da CSLL no primeiro trimestre de 2027, a DRE estima o acréscimo de cada mês aplicando a fração excedente do período à base de presunção mensal das atividades e ponderando-a pelo percentual vigente naquele mês. A revisão anual depende das competências disponíveis para a conciliação. O adicional de IRPJ continua incidindo a 10% sobre a base de lucro que excede R$ 60 mil no trimestre. [LC 224/2025, art. 4º, § 5º](https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp224.htm) e [LC 239/2026, arts. 4º e 15](https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp239.htm).
+
+No fechamento com os 12 meses disponíveis, se o excedente anual positivo ficar abaixo da soma dos excedentes dos três primeiros trimestres, o modelo distribui o excedente anual na proporção de cada excedente anterior. A DRE registra o ajuste em dezembro, sem acrescer os coeficientes sobre a receita do quarto trimestre nessa situação. [Manual da ECF, bloco P, item XII](https://www.gov.br/sped/pt-br/assuntos/escrituracoes-digitais/ecf/manuais-e-documentos-tecnicos/manual_ecf_leiaute_12_20_05_2026_ac_2025_sit_esp_2026.pdf).
+
+## Histórico do modelo 1.20
 
 O modelo `1.20.0-quarterly-income-tax` calcula IRPJ e CSLL por trimestre civil. O Lucro Presumido utiliza as bases presumidas de cada atividade; o Lucro Real permanece uma estimativa gerencial do resultado capturado, sem afirmar que substitui uma apuração fiscal completa. Receitas, compras e despesas continuam por competência. Cada mês reconhece somente a diferença entre a provisão acumulada do trimestre e a provisão anteriormente reconhecida.
 
@@ -8,7 +22,7 @@ A legislação define o trimestre civil como período de apuração e admite, pa
 
 Os arquivos de origem e o ano do cenário são campos distintos. Uma receita originada em 2025 pode alimentar o cenário de 2027, mas o resultado então usa as premissas de 2027; não é o imposto efetivamente devido em 2025. O modelo mantém a premissa configurada de CBS + IBS e as demais premissas do cenário. Uma apuração efetiva de 2025 exigiria, entre outros elementos, os tributos e regras daquele ano, documentos fiscais, regime comprovado e ajustes próprios. [Referências 5–7.]
 
-## Fórmulas e unidade de apuração
+## Fórmulas e unidade de apuração do modelo 1.20
 
 | Elemento | Regra aplicada pelo modelo |
 | --- | --- |
@@ -76,7 +90,7 @@ Nos cenários de 2027 e 2028, o limite de referência é R$ 1.250.000 por trimes
 
 O encerramento anual é distinto do adicional de IRPJ sobre a base tributável: trata-se do ajuste do acréscimo dos coeficientes de presunção. Quando a receita anual conhecida não ultrapassa R$ 5 milhões, o motor remove os acréscimos e reconhece a reversão correspondente. Quando o excesso anual é igual ou superior ao excesso já considerado nos trimestres anteriores, o quarto trimestre recebe o residual. O quadro de dezembro conserva os quatro períodos e a ponte com os valores reconhecidos até novembro.
 
-O ramo em que `0 < excesso anual < soma dos excessos dos trimestres anteriores` permanece indisponível para fechamento automático. A redação reproduzida no Manual da ECF descreve uma proporção por excesso anterior, mas a etapa seguinte não é suficiente para certificar aqui a fórmula numérica completa de redistribuição. O produto informa a pendência e preserva os períodos originais para conferência; não estima esse rateio nem escolhe arbitrariamente um adicional. Essa restrição não altera os três trimestres de janeiro a setembro.
+Nas versões anteriores à v0.64.0, o ramo em que `0 < excesso anual < soma dos excessos dos trimestres anteriores` ficava indisponível para fechamento automático. A redação reproduzida no Manual da ECF descreve uma proporção por excesso anterior, mas a etapa seguinte não é suficiente para certificar aqui a fórmula numérica completa de redistribuição. Essas versões registraram a pendência e preservaram os períodos originais para conferência. Essa restrição não altera os três trimestres de janeiro a setembro.
 
 A entrada em vigor do acréscimo foi diferente para IRPJ e CSLL em 2026, inclusive com limite anual específico da CSLL naquele ano. O motor atual só admite cenários de 2027/2028; a origem de 2025 não desativa as regras do ano simulado. [Referência 6, perguntas 11 a 14.]
 

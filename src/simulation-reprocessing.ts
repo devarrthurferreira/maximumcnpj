@@ -22,6 +22,7 @@ import {requiresSimplesReference} from '../public/regime-selection.js';
 import {promoteReprocessedAnalysis,prepareAnalysisDre,generateAnalysis,ANALYSIS_CONFLICT_MESSAGE} from './analysis-store.ts';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 import {incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
+import {lc239SnapshotEligibility,priorPendingSnapshotIds,priorPendingSnapshotReasons} from './simulation-model-upgrade.ts';
 import {DIFAL_VERSION} from './difal.ts';
 import {OPERATION_CATALOG_VERSION} from './operation-catalog.ts';
 
@@ -245,8 +246,10 @@ async function status(page:number, retryAfterMs:number, batchId:string) {
   const c = await collection('simulationReprocessItems');
   const filter = scope({batchId});
   const groups = await c.aggregate([{$match:filter}, {$group:{_id:'$status',count:{$sum:1},nextAttempt:{$min:{$ifNull:['$retryAt',new Date(0)]}},
+    updated:{$sum:{$cond:[{$eq:['$code','UPDATED']},1,0]}},unchanged:{$sum:{$cond:[{$eq:['$code','LC239_UNCHANGED']},1,0]}},
     unreviewed:{$sum:{$cond:[{$ne:[{$ifNull:['$completeLedgerReview',0]},COMPLETE_LEDGER_REVIEW]},1,0]}}}}]).toArray();
   const ledgerReviewsRemaining=batchId===batchKey('complete')?(groups.find(group=>group._id==='OK')?.unreviewed??0):0;
+  const verified=groups.find(group=>group._id==='OK');
   const counts = {queued:0,processing:0,ok:0,pending:0,failed:0};
   for (const group of groups) if (Object.hasOwn(counts, String(group._id).toLowerCase())) counts[String(group._id).toLowerCase() as keyof typeof counts] = group.count;
   const total = Object.values(counts).reduce((sum,value)=>sum+value,0);
@@ -258,17 +261,22 @@ async function status(page:number, retryAfterMs:number, batchId:string) {
   const deferredUntil=batch?.inventoryComplete&&!ledgerReviewsRemaining&&remainingMs>0?nextAttempt:null;
   const pollAfterMs=deferredUntil?Math.min(10000,remainingMs+100):1200;
   return {version:REPROCESS_VERSION,modelVersion:MODEL_VERSION,startedAt:batch?.startedAt || null,updatedAt:batch?.updatedAt || null,leaseExpiresAt:batch?.leaseUntil || null,retryableFailed,
-    total,counts,ledgerReviewsRemaining,deferredUntil,inventoryComplete:batch?.inventoryComplete === true,hasMore,retryAfterMs:hasMore ? retryAfterMs || pollAfterMs : 0,
+    total,counts,impact:{updated:verified?.updated??0,unchanged:verified?.unchanged??0},ledgerReviewsRemaining,deferredUntil,inventoryComplete:batch?.inventoryComplete === true,hasMore,retryAfterMs:hasMore ? retryAfterMs || pollAfterMs : 0,
     items,page,pageSize:PAGE_SIZE,totalPages:Math.ceil(total/PAGE_SIZE)};
 }
 export async function simulationReprocessingStatus(page=1,mode:BatchMode='complete') { return status(page,0,batchKey(mode)); }
 
 const partialSnapshotMessage='DRE incompleta preservada. A atualização automática exige Fiscal e Contábil completos.';
+const previousPendingMessage='DRE preservada. O lote anterior registrou uma pendência que requer conferência.';
+const noChangeMessage='DRE preservada. A regra da LC 239/2026 não altera os valores de IRPJ e CSLL do Lucro Presumido deste histórico.';
+const noChange=()=>({childId:null,status:'OK',code:'LC239_UNCHANGED',message:noChangeMessage});
+const confirmedSectors=(record:Doc)=>!!(record.analysisId&&record.analysisEvidence?.fiscal?.confirmedAt&&record.analysisEvidence?.accounting?.confirmedAt);
 
 async function inventory(batch: Doc,mode:BatchMode) {
   const batchId=batch._id;
   const simulations=await collection('simulations');
-  const projection={_id:1,title:1,company:1,clientId:1,generationId:1,createdAt:1,parentSimulationId:1,reprocessing:1,...partialSnapshotFields};
+  const projection={_id:1,title:1,company:1,clientId:1,generationId:1,createdAt:1,parentSimulationId:1,reprocessing:1,analysisId:1,
+    'analysisEvidence.fiscal.confirmedAt':1,'analysisEvidence.accounting.confirmedAt':1,...partialSnapshotFields};
   const live={deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'},'source.sourceKind':{$ne:'ACCOUNTING_ONLY'},createdAt:{$lte:batch.startedAt}};
   const automatic=(record:Doc)=>typeof record.reprocessing?.version==='string'&&UUID.test(record.parentSimulationId||'')&&
     record.parentSimulationId===record.reprocessing.originalId&&record.parentSimulationId!==record._id;
@@ -332,9 +340,12 @@ async function inventory(batch: Doc,mode:BatchMode) {
     .filter(record=>record.reprocessing?.version!==REPROCESS_VERSION)
     .sort((a,b)=>Number(currentIds.has(b._id))-Number(currentIds.has(a._id))||new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()||b._id.localeCompare(a._id))[0]}))
     .filter((entry):entry is {familyId:string;record:Doc}=>!!entry.record);
+  const protectedIds=mode==='complete'?await priorPendingSnapshotReasons(selected.map(({record})=>record._id)):new Map<string,string>();
   if(selected.length)await(await collection('simulationReprocessItems')).bulkWrite(selected.map(({familyId,record})=>({updateOne:{
     filter:scope({_id:batchId+':family:'+familyId}),update:{$setOnInsert:{...scope(),_id:batchId+':family:'+familyId,familyId,batchId,originalId:record._id,
-      childId:null,...(mode==='complete'&&incompleteSnapshot(record)?{status:'PENDING',code:'REPROCESS_INCOMPLETE',message:partialSnapshotMessage}:
+      childId:null,...(mode==='complete'?{completeOnly:true}:{}),...(protectedIds.has(record._id)?{status:'PENDING',code:'REPROCESS_PREVIOUS_PENDING',
+        message:protectedIds.get(record._id)||previousPendingMessage}:
+        mode==='complete'&&(incompleteSnapshot(record)||!confirmedSectors(record))?{status:'PENDING',code:'REPROCESS_INCOMPLETE',message:partialSnapshotMessage}:
         {status:'QUEUED',code:'QUEUED',message:'Aguardando recálculo.'}),title:record.title,company:record.company,updatedAt:new Date()}},upsert:true}})),{ordered:false});
   if(selected.length) {
     const ids=selected.map(({record})=>record._id);
@@ -402,12 +413,46 @@ async function reprocessItem(actor: LookupActor, originalId: string, loadedOrigi
     (migration && migration.priorMonthlyServiceCents > 0 ? ' ' + migration.warning : '')};
 }
 
-/** Explicitly refresh one active result. GET and the original frozen archive remain unchanged. */
+// Opening a saved DRE can publish only the same monetary correction as the complete-only batch.
+// In particular, opening must never complete a sector or use newer sector edits to replace its snapshot.
+async function openCurrentSimulation(actor:LookupActor,original:Doc) {
+  const linked=await(await collection('analyses')).findOne(scope({clientId:original.clientId,activated:true,deletionStartedAt:{$exists:false},
+    ...(original.analysisId?{_id:original.analysisId}:{'currentSimulation.id':original._id})}),
+    {projection:{currentSimulation:1,revision:1,'fiscal.status':1,'accounting.status':1}});
+  const current=linked?.currentSimulation;
+  const saved=current?.id&&current.id!==original._id?await getSimulation(current.id):original;
+  const captured={simulation:saved,updated:false,originalId:original._id,openStatus:'SAVED' as const};
+  if(saved._id!==original._id){
+    pending(saved.clientId===original.clientId&&saved.analysisId === linked?._id,
+      'ANALYSIS_RESULT_CHANGED','A última DRE salva não corresponde à análise desta empresa.');
+    return captured;
+  }
+  if(!linked||current?.id!==saved._id||linked._id!==saved.analysisId||current.analysisRevision!==linked.revision||
+     saved.analysisRevision!==linked.revision||linked.fiscal?.status!=='COMPLETE'||linked.accounting?.status!=='COMPLETE')return captured;
+  const currentModel=saved.source?.analysisPeriod?.version===JAN_SEP_POLICY?JAN_SEP_MODEL_VERSION:MODEL_VERSION;
+  if(saved.modelVersion===currentModel||incompleteSnapshot(saved)||!confirmedSectors(saved)||lc239SnapshotEligibility(saved)!=='affected')return captured;
+  let reviewed;
+  try{reviewed=await reprocessCompleteAnalysis(actor,saved._id);}
+  catch(error){
+    if(error instanceof AppError&&['REPROCESS_PREVIOUS_PENDING','REPROCESS_INCOMPLETE','LC239_EVIDENCE_MISSING','LC239_OTHER_HISTORY'].includes(error.code))return captured;
+    throw error;
+  }
+  if(!reviewed.childId)return captured;
+  const simulation=await getSimulation(reviewed.childId);
+  pending(simulation.analysisId===linked._id&&simulation.clientId===original.clientId&&simulation.analysisRevision===linked.revision,
+    'ANALYSIS_RESULT_CHANGED','A DRE atualizada não corresponde aos setores conferidos desta empresa.');
+  return {simulation,updated:true,originalId:original._id,analysisId:linked._id,analysisRevision:linked.revision};
+}
+
+/** An ordinary open checks only the LC 239 upgrade; sector or legacy recalculation requires explicit intent. */
 export async function refreshSimulation(actor: LookupActor, simulationId: string, input: unknown) {
   write(actor);
-  need(input == null || (typeof input==='object' && !Array.isArray(input) && Object.keys(input).length===0),
+  const explicit=input!=null&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===1&&
+    Object.hasOwn(input,'mode')&&(input as {mode:unknown}).mode==='recalculate';
+  need(explicit||input==null||(typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===0),
     'A atualização usa somente o histórico armazenado; não envie valores ou identificadores.');
   const original=await getSimulation(simulationId);
+  if(!explicit)return openCurrentSimulation(actor,original);
   const linked=await (await collection('analyses')).findOne(scope({clientId:original.clientId,activated:true,deletionStartedAt:{$exists:false},
     ...(original.analysisId?{_id:original.analysisId}:{'currentSimulation.id':original._id})}),
     {projection:{revision:1,legacy:1,'accounting.status':1,'fiscal.status':1,'accounting.revision':1,'fiscal.revision':1}});
@@ -466,16 +511,17 @@ class ReprocessLeaseBusy extends AppError{
 /** Only the company workflow checks both sectors and publishes under the analysis and source leases. */
 async function reprocessCompleteAnalysis(actor:LookupActor,originalId:string){
   const original=await getSimulation(originalId);
-  pending(!incompleteSnapshot(original),'REPROCESS_INCOMPLETE',partialSnapshotMessage);
+  pending(!(await priorPendingSnapshotIds([originalId])).has(originalId),'REPROCESS_PREVIOUS_PENDING',previousPendingMessage);
+  pending(!incompleteSnapshot(original)&&confirmedSectors(original),'REPROCESS_INCOMPLETE',partialSnapshotMessage);
   const analysis=await(await collection('analyses')).findOne(scope({clientId:original.clientId,activated:true,
     ...(original.analysisId?{_id:original.analysisId}:{}),'currentSimulation.id':originalId,deletionStartedAt:{$exists:false}}),
     {projection:{revision:1,leaseUntil:1,'fiscal.status':1,'fiscal.data.generationId':1,'fiscal.confirmation':1,'accounting.status':1}});
   pending(analysis&&analysis.fiscal?.status==='COMPLETE'&&analysis.accounting?.status==='COMPLETE',
     'REPROCESS_INCOMPLETE','DRE preservada. A conclusão dos setores Fiscal e Contábil desta empresa precisa estar confirmada.');
-  const evidence=original.analysisEvidence;
-  const sameSectorRevision=original.analysisId===analysis._id&&original.analysisRevision===analysis.revision;
-  pending((evidence?.fiscal?.confirmedAt&&evidence?.accounting?.confirmedAt)||sameSectorRevision,
-    'REPROCESS_INCOMPLETE','DRE preservada. O histórico não comprova a conclusão original dos dois setores.');
+  const eligibility=lc239SnapshotEligibility(original);
+  pending(eligibility!=='unknown','LC239_EVIDENCE_MISSING','DRE preservada. O histórico não comprova a base e o excedente do Lucro Presumido para a LC 239/2026.');
+  if(eligibility==='unaffected')return noChange();
+  pending(original.analysisRevision===analysis.revision,'LC239_EVIDENCE_MISSING','DRE preservada. Os setores mudaram desde a emissão e exigem conferência para isolar o efeito da LC 239/2026.');
   if(analysis.leaseUntil>Date.now())throw new ReprocessLeaseBusy(analysis.leaseUntil);
   let generated;
   try{
@@ -496,7 +542,7 @@ async function reprocessCompleteAnalysis(actor:LookupActor,originalId:string){
     throw error;
   }
   const childId=generated.simulation._id;
-  return childId===originalId?{childId:null,status:'OK',code:'ALREADY_CURRENT',message:'A última DRE já corresponde aos dados completos e à regra atual.'}:
+  return childId===originalId?noChange():
     {childId,status:'OK',code:'UPDATED',message:'DRE atualizada com os dados completos dos setores Fiscal e Contábil.'};
 }
 

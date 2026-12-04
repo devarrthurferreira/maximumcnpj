@@ -1,4 +1,15 @@
-# Maximum CNPJ · v0.63.2
+# Maximum CNPJ · v0.64.0
+
+No **Lucro Presumido**, o acréscimo de 20% incide sobre os percentuais de presunção da parcela da receita bruta que excede R$ 5 milhões no ano do cenário. Para o IRPJ, o acréscimo vale desde janeiro de 2027. Para a CSLL, o acréscimo é de 10% em janeiro e fevereiro de 2027 e passa a 20% em março. Em 2028, ambos usam 20% no excedente.
+
+| Atividade do simulador | IRPJ na faixa normal | IRPJ no excedente com acréscimo de 20% | CSLL na faixa normal | CSLL no excedente com acréscimo de 20% |
+| --- | ---: | ---: | ---: | ---: |
+| Comércio | 8% | 9,6% | 12% | 14,4% |
+| Serviços sujeitos à presunção de 32% | 32% | 38,4% | 32% | 38,4% |
+
+A DRE apura as provisões trimestrais com limite de R$ 1,25 milhão por trimestre e considera o saldo de limite disponível dos trimestres anteriores. No primeiro trimestre de 2027, a estimativa da CSLL aplica a fração excedente do trimestre às bases das atividades de cada competência com o acréscimo vigente no mês. O fechamento anual depende da cobertura dos 12 meses. A DRE Jan–Set mostra os trimestres apurados com os meses disponíveis. [LC 224/2025, art. 4º, § 5º](https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp224.htm) e [LC 239/2026, arts. 4º e 15](https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp239.htm).
+
+## v0.63.2
 
 Em **Conferir pendências e versões**, o lote corrige para **Pendente** o status de uma atualização anterior quando identifica que a DRE recalculada estava incompleta. O link da DRE já gerada continua disponível para consultar os valores salvos.
 

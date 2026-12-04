@@ -1,4 +1,7 @@
-import {calculateMonthlySimulation,MONTHLY_MODEL_VERSION} from '../public/simulator-monthly.js';
+import {baselineMonth,calculateMonthlySimulation,MONTHLY_MODEL_VERSION} from '../public/simulator-monthly.js';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+import {lc239SnapshotEligibility,lc239TaxChange} from '../src/simulation-model-upgrade.ts';
 import {buildRbt12Schedule} from '../public/simulator-rbt12.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,15 +34,28 @@ const currentPolicy = (value:any) => {
 const difalPolicy=(enabled:Record<string,boolean>={})=>({version:'DIFAL_SCENARIOS_V1',enabled:{pure:true,hybrid:true,presumed:true,actual:true,...enabled}});
 const anticipation={version:'ICMS_ANTICIPATION_V3',ratePercent:7.32,issuerUf:'MG',eligibleLines:0,baseCents:0,amountCents:0,pendingLines:1};
 
-test('DRE Jan–Set não reutiliza identificadores anteriores à nova base de CBS/IBS',()=>{
+test('excesso trimestral de R$ 0,01 só atualiza a DRE quando o tributo muda em centavos',()=>{
+  // Frozen quarterly and monthly assessments from release 0.63.2, for R$ 1,250,000.01 in March.
+  const {draft,rows,result}=JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/lc239-cent-boundary-v20.json.gz',import.meta.url))).toString());
+  const original={_id:'published',year:2027,draft,reportMonths:1,source:{monthlyReports:rows},modelVersion:result.version,result};
+  const current=calculateMonthlySimulation(draft,rows,rows.map((row:any)=>baselineMonth(row)),'sales').result;
+  const candidate={...original,modelVersion:current.version,result:current};
+  assert.equal(lc239SnapshotEligibility(original),'affected');
+  assert.equal(result.incomeTaxAssessment.regimes.presumed.periods[0].lc224.excessRevenue,.01);
+  assert.equal(lc239TaxChange(original,candidate),'unchanged');
+  assert.equal(lc239TaxChange(original,{...candidate,reportMonths:2}),'unknown');
+});
+
+test('DRE Jan–Set identifica a mudança de presunção da LC 239/2026 e preserva as chaves anteriores',()=>{
   const workspace='ws',originalId='10000000-0000-4000-8000-000000000005';
-  assert.equal(REPROCESS_VERSION,'CBS_IBS_BASE_2026_12_V20');
-  assert.equal(JAN_SEP_MODEL_VERSION,'1.24.0-quarterly-income-tax-available-months-cbs-ibs-base');
+  assert.equal(REPROCESS_VERSION,'LC239_PRESUMED_INCOME_2026_12_V21');
+  assert.equal(JAN_SEP_MODEL_VERSION,'1.25.0-quarterly-income-tax-available-months-lc239-v1');
   for(const [revision,model] of [
     ['QUARTERLY_INCOME_TAX_2026_11_V15','1.20.0-quarterly-income-tax-available-months'],
     ['QUARTERLY_INCOME_TAX_2026_11_V16','1.20.1-quarterly-income-tax-available-months-loss-zero'],
     ['QUARTERLY_INCOME_TAX_2026_11_V17','1.21.0-quarterly-income-tax-available-months-financial'],
-    ['ICMS_NFCE_INTERNA_2026_11_V19','1.23.0-quarterly-income-tax-available-months-nfce-interna']
+    ['ICMS_NFCE_INTERNA_2026_11_V19','1.23.0-quarterly-income-tax-available-months-nfce-interna'],
+    ['CBS_IBS_BASE_2026_12_V20','1.24.0-quarterly-income-tax-available-months-cbs-ibs-base']
   ]){
     const old=digest(JSON.stringify([workspace,originalId,revision,model]));
     const priorId=`${old.slice(0,8)}-${old.slice(8,12)}-5${old.slice(13,16)}-a${old.slice(17,20)}-${old.slice(20,32)}`;

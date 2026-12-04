@@ -61,6 +61,22 @@ const equalRational=(a,b)=>!!a&&!!b&&a.numerator*b.denominator===b.numerator*a.d
 const addRational=(a,b)=>({numerator:a.numerator*b.denominator+b.numerator*a.denominator,denominator:a.denominator*b.denominator});
 const multiplyRational=(a,b)=>({numerator:a.numerator*b.numerator,denominator:a.denominator*b.denominator});
 const positiveRational=value=>value.numerator>0n?value:{numerator:0n,denominator:1n};
+// Independently check the saved transition schedule before reproducing either increase.
+function csllUpliftBands(period,context){
+  const schedule=period.lc224?.upliftRates;
+  if(schedule?.irpj!==0.2||!Array.isArray(schedule.csllByMonth)||schedule.csllByMonth.length!==period.inputs.length)return null;
+  const bands=new Map();
+  for(const [index,row] of period.inputs.entries()){
+    const expected=context.year===2027&&row.month<3?0.1:0.2;
+    const captured=schedule.csllByMonth[index];
+    if(captured?.month!==row.month||captured.rate!==expected)return null;
+    const sales=numberRational(context.adjustedRevenue?row.cbsIbsSalesBase:row.salesRevenue);
+    const services=numberRational(context.adjustedRevenue?row.cbsIbsServicesBase:row.serviceRevenue);
+    const activity=addRational(multiplyRational(sales,numberRational(context.rates.csSales)),multiplyRational(services,numberRational(context.rates.csServices)));
+    bands.set(expected,bands.has(expected)?addRational(bands.get(expected),activity):activity);
+  }
+  return bands;
+}
 function closureMatches(closure,complete,provision){
   return !!closure&&typeof closure.available==='boolean'&&(!closure.available||complete)&&
     closure.status===(closure.available?'CONFIRMED':'UNAVAILABLE')&&
@@ -132,14 +148,32 @@ function periodProof(period,id,context){
        !equalRational(positiveBase,rational(period.exactBases.csllBase))||
        !exactMatches(period.exactBases.preTax,bases.preTax))return INVALID;
   }else{
-    const excess=numberRational(period.lc224?.excessRevenue),revenue=grossRevenue;
+    const lc=period.lc224,revenue=grossRevenue;
+    const hasExact=context.lc239&&lc?.exactExcessRevenue!==undefined;
+    if(hasExact&&!exactMatches(lc.exactExcessRevenue,lc.excessRevenue))return INVALID;
+    const excess=hasExact?rational(lc.exactExcessRevenue):numberRational(lc?.excessRevenue);
     if(!excess||excess.numerator<0n||(excess.numerator>0n&&revenue.numerator<=0n))return INVALID;
+    const bands=context.lc239?csllUpliftBands(period,context):null;
+    if(context.lc239?!bands:period.lc224?.upliftRates!==undefined)return INVALID;
+    if(excess.numerator>0n&&bands?.size>1&&[...bands.values()].some(base=>base.numerator<0n))return INVALID;
     for(const [baseKey,salesRate,serviceRate,plainKey,increaseKey] of [
       ['irpjBase','irSales','irServices','irpjBaseWithoutIncrease','irpjIncrease'],
       ['csllBase','csSales','csServices','csllBaseWithoutIncrease','csllIncrease']]){
       let plain=positiveRational(addRational(multiplyRational(sales,numberRational(context.rates[salesRate])),multiplyRational(services,numberRational(context.rates[serviceRate]))));
+      let uplift=multiplyRational(plain,numberRational(context.lc239?0.2:0.1));
+      if(context.lc239&&baseKey==='csllBase'){
+        uplift={numerator:0n,denominator:1n};
+        for(const [rate,base] of bands)uplift=addRational(uplift,multiplyRational(positiveRational(base),numberRational(rate)));
+      }
+      if(context.lc239&&baseKey==='csllBase'){
+        const mixedNegative=bands.size>1&&[...bands.values()].some(base=>base.numerator<0n);
+        const recorded=period.lc224.upliftRates.csllEffective;
+        if(plain.numerator<=0n||mixedNegative){
+          if(recorded!==null)return INVALID;
+        }else if(!close(recorded,Number(uplift.numerator*plain.denominator)/Number(uplift.denominator*plain.numerator)))return INVALID;
+      }
       const increase=excess.numerator===0n?{numerator:0n,denominator:1n}:
-        multiplyRational(multiplyRational(excess,plain),{numerator:revenue.denominator,denominator:revenue.numerator*10n});
+        multiplyRational(multiplyRational(excess,uplift),{numerator:revenue.denominator,denominator:revenue.numerator});
       for(const item of period.inputs){
         const financial=numberRational(item.financialIncome??0);
         if(!financial||financial.numerator<0n)return INVALID;
@@ -151,6 +185,32 @@ function periodProof(period,id,context){
     }
   }
   return null;
+}
+
+// The final annual excess can be smaller than the amounts provisionally recognised.
+function annualExcessMatches(periods){
+  const zero=numberRational(0),subtract=(a,b)=>addRational(a,{numerator:-b.numerator,denominator:b.denominator});
+  const quarterLimit=numberRational(1250000);
+  let gross=zero,carry=zero;
+  const original=[];
+  for(const period of periods){
+    const revenue=period.inputs.reduce((sum,row)=>addRational(sum,addRational(numberRational(row.salesRevenue),numberRational(row.serviceRevenue))),zero);
+    gross=addRational(gross,revenue);
+    const allowance=addRational(quarterLimit,carry),excess=positiveRational(subtract(revenue,allowance));
+    if(period.lc224.annualAdjustmentApplied!==true||!close(Number(excess.numerator)/Number(excess.denominator),period.lc224.originalExcessRevenue))return false;
+    original.push(excess);
+    carry=positiveRational(subtract(allowance,positiveRational(revenue)));
+  }
+  const annual=positiveRational(subtract(gross,numberRational(5000000))),prior=original.slice(0,3).reduce(addRational,zero);
+  const residual=subtract(annual,prior);
+  return periods.every((period,index)=>{
+    let expected=index===3?positiveRational(residual):original[index];
+    if(index<3&&residual.numerator<0n){
+      expected=multiplyRational(multiplyRational(annual,original[index]),{numerator:prior.denominator,denominator:prior.numerator});
+    }
+    const saved=period.lc224.exactExcessRevenue===undefined?numberRational(period.lc224.excessRevenue):rational(period.lc224.exactExcessRevenue);
+    return equalRational(saved,expected);
+  });
 }
 
 function assessmentProof(assessment,id,context,{month=null}={}){
@@ -170,6 +230,7 @@ function assessmentProof(assessment,id,context,{month=null}={}){
   }
   for(const period of periods){const error=periodProof(period,id,context);if(error)return {error};}
   const complete=periods.every(period=>period.complete);
+  if(context.lc239&&id==='presumed'&&complete&&periods.length===4&&!annualExcessMatches(periods))return {error:INVALID};
   if(assessment.complete!==complete||assessment.status!==(assessment.closure?.available?'CONFIRMED':'PROVISIONAL')||
      !amounts(assessment.provision)||!amounts(assessment.previousProvision)||!amounts(assessment.movement,true)||
      !equalAmounts(sumAmounts(periods.map(period=>period.provision)),assessment.provision)||
@@ -211,9 +272,12 @@ export function reconcileQuarterlyIrpj(result,id,{sourceMonth:selected=null,expe
   if(['pure','hybrid'].includes(id))return regime.dre?.irpj===0?
     unavailable('IRPJ incluído no DAS; sem parcela externa neste regime.','INCLUDED_IN_DAS'):unavailable(INVALID);
   if(!['presumed','actual'].includes(id))return unavailable();
+  const lc239=root.presumptionIncreasePolicy==='LC239_2026';
+  const currentModel=String(result.version).includes('lc239');
+  if((root.presumptionIncreasePolicy!==undefined&&!lc239)||(currentModel&&Object.hasOwn(root.regimes,'presumed')&&!lc239))return unavailable(INVALID);
   const adjustedRevenue=root.presumedRevenueBasis==='CBS_IBS_BY_ACTIVITY';
   if(root.presumedRevenueBasis!==undefined&&!adjustedRevenue)return unavailable(INVALID);
-  if(String(result.version).includes('cbs-ibs-base')&&id==='presumed'&&!adjustedRevenue)return unavailable(INVALID);
+  if((currentModel||String(result.version).includes('cbs-ibs-base'))&&id==='presumed'&&!adjustedRevenue)return unavailable(INVALID);
   const realAnnualLossZero=root.realAnnualLossZero==='JAN_SEP_MANAGERIAL_V1';
   if(root.realAnnualLossZero!==undefined&&!realAnnualLossZero)return unavailable(INVALID);
   if(realAnnualLossZero){
@@ -223,9 +287,9 @@ export function reconcileQuarterlyIrpj(result,id,{sourceMonth:selected=null,expe
   }
   for(const entry of entries){
     const monthly=entry.assessment??entry.result?.incomeTaxAssessment;
-    if(monthly?.presumedRevenueBasis!==root.presumedRevenueBasis||(monthly?.realAnnualLossZero??null)!==(root.realAnnualLossZero??null))return unavailable(PERIOD);
+    if(monthly?.presumptionIncreasePolicy!==root.presumptionIncreasePolicy||monthly?.presumedRevenueBasis!==root.presumedRevenueBasis||(monthly?.realAnnualLossZero??null)!==(root.realAnnualLossZero??null))return unavailable(PERIOD);
   }
-  const context={year,basis,months,rates,realAnnualLossZero,adjustedRevenue,financial:(key,regimeId)=>{
+  const context={year,basis,months,rates,realAnnualLossZero,adjustedRevenue,lc239,financial:(key,regimeId)=>{
     const monthly=basis==='ACTUAL_REPORT_MONTHS',captured=monthly?entryByMonth.get(key)?.result:result,divisor=monthly?1:12;
     const regime=unique(captured?.regimes,'id',regimeId);
     if(regime?.available!==true||!regime.dre)return null;

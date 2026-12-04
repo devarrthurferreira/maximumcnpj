@@ -1,4 +1,4 @@
-import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
+import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
 import {REPORT_GROUPS} from './simulator-projection.js';
 import {calculateSimulation, draftToInput, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION} from './simulator-engine.js';
 import {parseIcmsOperations} from './simulator-icms.js';
@@ -11,7 +11,7 @@ export const MONTHLY_FIELDS=Object.freeze([...REPORT_GROUPS,'serviceRevenueCents
 const sum=values=>values.reduce((a,b)=>a+b,0);
 const fixedMemory=id=>['rate.cbsIbsReduction','rbt12','sublimit','simplesLimit','simples.revenueReference','revenue.reference'].includes(id)||/^simples\..+\.deduction$/.test(id);
 const IRPJ_MONTHLY_FORMULAS={
-  'presumed.irIncrease':'Excedente trimestral da LC 224/2025 × coeficiente ponderado das atividades × 10%.',
+  'presumed.irIncrease':'Excedente trimestral da receita bruta × coeficiente de presunção do IRPJ ponderado pelas atividades × 20%.',
   'presumed.irTotalBase':'Base acumulada do trimestre sem acréscimo + acréscimo da base.',
   'presumed.irBasic':'Movimento da provisão normal: base acumulada do trimestre × 15%, em centavos, menos a provisão anterior.',
   'presumed.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
@@ -79,7 +79,7 @@ function applyIncomeTaxAssessment(result,container,monthly){
     }
     if(id==='presumed'){
       for(const [suffix,key,label]of [['irBase','irpjBaseWithoutIncrease','Base IRPJ sem acréscimo'],['irIncrease','irpjIncrease','Acréscimo da base IRPJ'],['irTotalBase','irpjBase','Base presumida total IRPJ'],['csBase','csllBaseWithoutIncrease','Base CSLL sem acréscimo'],['csIncrease','csllIncrease','Acréscimo da base CSLL'],['csTotalBase','csllBase','Base presumida total CSLL']])setMemory(`${id}.${suffix}`,b?.[key],`${label} ${baseLabel}`,suffix.endsWith('Increase')?PRESUMED_INCREASE_FORMULA:baseFormula+' Presunções por atividade sobre a mesma receita ajustada de CBS e IBS. Receitas financeiras entram integralmente.',reason);
-      setMemory('presumed.excessRevenue',assessment.available?sum(assessment.periods.map(period=>period.lc224?.excessRevenue??0)):null,`Receita excedente LC 224/2025 ${baseLabel}`,'Excedente após o limite de R$ 1.250.000 por trimestre e saldo anterior conhecido; ajuste anual quando disponível. O ano usado é o do cenário.',reason);
+      setMemory('presumed.excessRevenue',assessment.available?sum(assessment.periods.map(period=>period.lc224?.excessRevenue??0)):null,`Receita excedente LC 224/2025 ${baseLabel}`,PRESUMED_EXCESS_FORMULA,reason);
       for(const [suffix,key]of [['irCoefficient','irpjActivityBase'],['csCoefficient','csllActivityBase']]){
         const item=result.memory.find(entry=>entry.id===`presumed.${suffix}`);if(!item)continue;
         if(reason)Object.assign(item,{value:'Conferência necessária',unit:'text',availability:'UNAVAILABLE',formula:reason});
@@ -271,7 +271,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   }
   warnings.push({code:'actual-months',severity:'info',title:'Valores por competência',detail:`Compras, vendas e serviços seguem cada mês da coluna H.${hasSimples?` O DIFAL de saída permanece desativado. A antecipação das compras respeita as opções de cada regime. ${rbt12Schedule?'RBT12 móvel composta pelas 12 receitas anteriores de cada competência, exclusivamente do quadro 2.2; meses sem histórico completo ficam pendentes somente no Simples.':first.rbt12Source==='NOT_PROVIDED'?'RBT12 não informada; os cenários do Simples permanecem sem cálculo confirmado.':'RBT12 fixa informada para o cenário.'}`:''} ${analysisPeriod?'O consolidado é a soma efetiva de janeiro a setembro. Outubro a dezembro permanecem fora do cálculo; quando informada, a referência de RBT12 conserva doze meses.':'Total anual é a soma dos meses importados. Meses fora do período não têm dados.'} Não há compensação automática de créditos entre competências.`});
   warnings.push({code:'monthly-model-scope',severity:'info',title:'Escopo do cálculo por competência',detail:'IRPJ e CSLL acumulam as bases do trimestre; a DRE mensal reconhece a diferença da provisão, inclusive reversões. O limite do adicional é R$ 60.000 por trimestre, sem redução por meses ausentes. Compras/CMV simplificam o custo; o Lucro Real é gerencial, sem estoques, ajustes fiscais ou compensação de prejuízos. Fechamentos incompletos permanecem pendentes.'});
-  if(incomeTaxes.incomeTaxAssessment.regimes.presumed?.periods.some(period=>(period.lc224?.excessRevenue??0)>0))warnings.push({code:'presumption-increase',severity:'warning',title:'Acréscimo trimestral dos coeficientes de presunção',detail:`LC 224/2025 aplicada no cenário ${draft.year}: limite de R$ 1.250.000 por trimestre com saldo anterior conhecido, proporção das atividades do trimestre e ajuste anual de encerramento. A origem dos arquivos não altera o ano das regras do cenário.`});
+  if(incomeTaxes.incomeTaxAssessment.regimes.presumed?.periods.some(period=>(period.lc224?.excessRevenue??0)>0))warnings.push({code:'presumption-increase',severity:'warning',title:'Acréscimo trimestral dos coeficientes de presunção',detail:`No cenário ${draft.year}, o limite da receita bruta é de R$ 5 milhões por ano. A provisão usa R$ 1.250.000 de limite por trimestre, mais o saldo anterior conhecido. ${PRESUMED_INCREASE_FORMULA}`});
   let simplesDiagnostic;
   if(hasSimples){
   const diagnoses=monthlyResults.map(row=>({sourceMonth:row.sourceMonth,...row.result.simplesDiagnostic}));

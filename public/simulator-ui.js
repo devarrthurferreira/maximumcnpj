@@ -1,6 +1,5 @@
 import {requestTimeoutMs} from './dre-request-timing.js';
 import {analysisRequest} from './analyses-api.js';
-import {analysisGuidance} from './analyses-guidance.js';
 import {addCompanyDreButton} from './company-dre.js';
 import {loadingMarkup} from './ui-loading.js';
 import {monthlyProjection, monthlyDifal, baselineMonth, calculateMonthlySimulation, MONTHLY_MODEL_VERSION} from './simulator-monthly.js';
@@ -1177,7 +1176,7 @@ function refreshFailure(snapshot,error) {
 async function openSavedSnapshot(snapshot,{current=false,historical=false}={}) {
   // Explicit history keeps its captured values. Opening the company's current DRE
   // verifies/revises only this saved calculation, not the workspace-wide batch.
-  const verify=!historical&&(current||documentUuid(snapshot.analysisId));
+  const verify=!historical&&current;
   if(!verify){showSnapshot(snapshot);snapshotNotice(snapshot,{historical});return;}
   if(!canSave()){
     try{
@@ -1194,25 +1193,21 @@ async function openSavedSnapshot(snapshot,{current=false,historical=false}={}) {
       showSnapshot(snapshot);snapshotNotice(snapshot,{historical:true});return;
     }catch(error){refreshFailure(snapshot,error);return;}
   }
-  $('#simulator-app').innerHTML='<div data-simulation-refresh="loading">'+loadingMarkup({title:'Conferindo a DRE atual',detail:'Conferindo os relatórios e recalculando os totais. O histórico será preservado.'})+'</div>';
+  $('#simulator-app').innerHTML='<div data-simulation-refresh="loading">'+loadingMarkup({title:'Conferindo a DRE atual',detail:'Conferindo a versão salva desta empresa.'})+'</div>';
   try{
     const response=await api('/api/v4/simulations/'+snapshot._id+'/refresh',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    if(response.confirmAnalysis||response.analysisId){
-      const analysis=response.confirmAnalysis,id=analysis?.id||response.analysisId;
-      const revision=analysis?.revision??response.analysisRevision;
-      let next=response.simulation;
+    if(response.openStatus==='SAVED'){
+      const next=response.simulation;
+      if(response.originalId!==snapshot._id||response.updated!==false||!documentUuid(next?._id)||next.clientId!==snapshot.clientId||
+          (next._id!==snapshot._id&&(!documentUuid(next.analysisId)||(snapshot.analysisId&&snapshot.analysisId!==next.analysisId)))){
+        throw new Error('A última DRE salva não corresponde à empresa selecionada.');
+      }
+      history.replaceState(null,'',snapshotUrl(next._id,false,next.analysisId));showSnapshot(next);return;
+    }
+    if(response.analysisId){
+      const id=response.analysisId,revision=response.analysisRevision,next=response.simulation;
       if(response.originalId!==snapshot._id||!documentUuid(id)||(snapshot.analysisId&&snapshot.analysisId!==id)||!Number.isSafeInteger(revision))
         throw new Error('Não foi possível confirmar a análise da empresa.');
-      if(analysis){
-        const guidance=analysisGuidance(analysis);
-        if(analysis.clientId!==snapshot.clientId||!guidance.partialGeneration)throw new Error('Confira os setores antes de gerar a DRE.');
-        if(!confirm(guidance.generationConfirmation)){refreshFailure(snapshot,new Error('A atualização da DRE parcial foi cancelada.'));return;}
-        const saved=await analysisRequest('/api/v4/analyses/'+id+'/generate?summary=1',{method:'POST',
-          body:{requestId:crypto.randomUUID(),expectedRevision:revision,confirmedMissingSectors:guidance.missingSectors}});
-        if(saved.analysis?.id!==id||saved.analysis.clientId!==snapshot.clientId||saved.analysis.revision!==revision||
-            !documentUuid(saved.simulation?._id)||saved.analysis.currentSimulation?.id!==saved.simulation._id)throw new Error('O salvamento da DRE ainda não foi confirmado.');
-        next=await api('/api/v4/simulations/'+saved.simulation._id);
-      }
       if(!documentUuid(next?._id)||next.clientId!==snapshot.clientId||next.analysisId!==id||next.analysisRevision!==revision||!currentSnapshotModel(next))
         throw new Error('A DRE recebida não corresponde aos setores atuais da empresa.');
       history.replaceState(null,'',snapshotUrl(next._id,false,id));showSnapshot(next);return;

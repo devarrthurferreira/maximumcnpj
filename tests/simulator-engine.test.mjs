@@ -96,7 +96,7 @@ test('uma nova simulação respeita a CBS personalizada e a partilha do Simples 
 
 test('CBS de 11,20% usa o ICMS das vendas no débito e o das compras na base regular do crédito', () => {
   assert.equal(DEFAULT_RATES.cbs, .112);
-  assert.equal(MODEL_VERSION, '1.24.0-quarterly-income-tax-cbs-ibs-base');
+  assert.equal(MODEL_VERSION, '1.25.0-quarterly-income-tax-lc239-v1');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;
@@ -566,13 +566,16 @@ test('presumed profit bases use separate service and sales coefficients plus the
   const result = calculateTax(input);
   const normalIr = (143694.52 * .08 + 254541.78 * .32) * 12;
   const normalCs = (143694.52 * .12 + 254541.78 * .32) * 12;
-  const totalIr = normalIr + 1000000 * (normalIr / 6000000) * .1;
-  const totalCs = normalCs + 1000000 * (normalCs / 6000000) * .1;
+  const totalIr = normalIr + 1000000 * (normalIr / 6000000) * .2;
+  const csExcessShare = 250000 * (normalCs / 6000000);
+  const csFirstQuarter = normalCs / 4 + csExcessShare * (.1 + .1 + .2) / 3;
+  const csLaterQuarter = normalCs / 4 + csExcessShare * .2;
+  const totalCs = csFirstQuarter + 3 * csLaterQuarter;
   close(memory(result, 'presumed.irTotalBase'), totalIr);
   close(memory(result, 'presumed.csTotalBase'), totalCs);
   const rounded = value => Math.round(value * 100) / 100;
   close(-result.regimes[2].dre.irpj, 4 * (rounded(totalIr / 4 * .15) + rounded((totalIr / 4 - 60000) * .1)));
-  close(-result.regimes[2].dre.csll, 4 * rounded(totalCs / 4 * .09));
+  close(-result.regimes[2].dre.csll, rounded(csFirstQuarter * .09) + 3 * rounded(csLaterQuarter * .09));
   assert.ok(result.warnings.some(w => w.code === 'presumption-increase'));
 });
 

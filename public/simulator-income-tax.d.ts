@@ -1,6 +1,7 @@
 export const INCOME_TAX_ASSESSMENT_VERSION: 'INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD: 'QUARTERLY_CUMULATIVE_PROVISION';
-export const INCOME_TAX_MODEL_VERSION: '1.24.0-quarterly-income-tax-cbs-ibs-base';
+export const PRESUMPTION_INCREASE: 0.20;
+export const INCOME_TAX_MODEL_VERSION: '1.25.0-quarterly-income-tax-lc239-v1';
 export type ExactAmount = {numerator:string;denominator:string};
 export type IncomeTaxAmounts = {irpjNormalCents:number;irpjAdditionalCents:number;irpjTotalCents:number;csllCents:number};
 export type IncomeTaxMonthInput = {sourceMonth:string;month:number;salesRevenue:number;serviceRevenue:number;cbsIbsSalesBase?:number;cbsIbsServicesBase?:number;presumedAvailable?:boolean;financialIncome?:number;preTax:number|null;preTaxExact?:ExactAmount;actualAvailable?:boolean;actualReason?:string};
@@ -11,8 +12,9 @@ export type IncomeTaxBases = {
 };
 export type IncomeTaxClosure = {available:boolean;status:'CONFIRMED'|'UNAVAILABLE';reason:string;taxes:IncomeTaxAmounts|null};
 export type IncomeTaxLc224 = {
+  upliftRates?:{irpj:number;csllByMonth:Array<{month:number;rate:number}>;csllEffective:number|null};
   irpjActivityBase?:number;csllActivityBase?:number;applicable:boolean;scenarioYear:number;quarterLimit:number;annualLimit:number;priorHistoryComplete:boolean;
-  carryIn:number|null;allowance:number|null;excessRevenue:number|null;carryOut:number|null;
+  carryIn:number|null;allowance:number|null;excessRevenue:number|null;exactExcessRevenue?:ExactAmount|null;carryOut:number|null;
   annualAdjustmentApplied:boolean;originalExcessRevenue?:number|null;
 };
 export type IncomeTaxPeriod = {
@@ -33,6 +35,7 @@ export type IncomeTaxAssessmentContainer = {
   scenarioYear:2027|2028;sourceMonths:string[];rounding:'HALF_UP_COMPONENT_CENTS';
   presumptionRates:{irSales:number;irServices:number;csSales:number;csServices:number};
   presumedRevenueBasis?:'CBS_IBS_BY_ACTIVITY';
+  presumptionIncreasePolicy?:'LC239_2026';
   basis:'ACTUAL_REPORT_MONTHS'|'UNIFORM_PROJECTION';realAnnualLossZero?:'JAN_SEP_MANAGERIAL_V1';regimes:Partial<Record<'presumed'|'actual',IncomeTaxAssessment>>;
   /** Only uniform projections capture their monthly movements here. */
   monthlyAssessments?:Record<string,IncomeTaxAssessmentContainer>;
@@ -47,4 +50,5 @@ export function assessQuarterlyIncomeTaxes(input:{year:2027|2028;months:IncomeTa
 };
 export function presumedActivityCoefficient(assessment:IncomeTaxAssessment|undefined,activityBase:'irpjActivityBase'|'csllActivityBase'):number;
 export const PRESUMED_COEFFICIENT_FORMULA:string;
+export const PRESUMED_EXCESS_FORMULA:string;
 export const PRESUMED_INCREASE_FORMULA:string;

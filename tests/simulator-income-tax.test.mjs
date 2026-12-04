@@ -95,7 +95,7 @@ test('LC224 carries unused prior capacity using the scenario year and quarter ac
   const out=assess(values.map((value,index)=>month(index+1,value))),periods=taxes(out).periods;
   assert.equal(periods[0].lc224.carryOut,950000);assert.equal(periods[1].lc224.allowance,2200000);
   assert.equal(periods[1].lc224.excessRevenue,0);assert.equal(periods[2].lc224.allowance,1450000);
-  assert.equal(periods[2].lc224.excessRevenue,550000);assert.equal(periods[2].bases.irpjIncrease,4400);
+  assert.equal(periods[2].lc224.excessRevenue,550000);assert.equal(periods[2].bases.irpjIncrease,8800);
   assert.equal(periods[2].lc224.scenarioYear,2027);assert.equal(periods[2].sourceQuarter,'2025-Q3');
 });
 
@@ -111,8 +111,8 @@ test('unknown prior history is null and blocks a materially uncertain LC224 incr
 test('LC224 weighted activity coefficients use each quarter rather than the annual mix',()=>{
   const out=assess([month(1,500000),month(2,500000),month(3,0,500000)]),q=taxes(out).periods[0];
   assert.equal(q.lc224.excessRevenue,250000);assert.equal(q.bases.irpjBaseWithoutIncrease,240000);
-  assert.equal(q.bases.irpjIncrease,4000);assert.equal(q.bases.csllIncrease,14000/3);
-  assert.equal(q.provision.irpjNormalCents,3660000);assert.equal(q.provision.irpjAdditionalCents,1840000);
+  assert.equal(q.bases.irpjIncrease,8000);assert.equal(q.bases.csllIncrease,22000/3);
+  assert.equal(q.provision.irpjNormalCents,3720000);assert.equal(q.provision.irpjAdditionalCents,1880000);
 });
 
 test('captured presumption rates preserve explicit coefficients for an independent LP proof',()=>{
@@ -134,18 +134,21 @@ test('year end below five million reverses earlier LC224 increases without rewri
   assert.equal(sumMovements(out,'presumed','irpjTotalCents'),taxes(out).provision.irpjTotalCents);
 });
 
-test('positive annual excess below earlier excesses stays explicitly pending instead of inventing a reduction ratio',()=>{
+test('December reconciles a positive annual excess below the amounts already provisioned',()=>{
   const out=assess([1000000,1000000,1000000,...Array(9).fill(250000)].map((value,index)=>month(index+1,value)));
   const dec=out.monthlyAssessments['2025-12'].regimes.presumed;
-  assert.equal(dec.scope,'ANNUAL_ADJUSTMENT');assert.equal(dec.available,false);assert.equal(dec.provision,null);
-  assert.match(dec.reason,/rateio da redução precisa de validação/);assert.equal(taxes(out).available,false);
+  assert.equal(dec.scope,'ANNUAL_ADJUSTMENT');assert.equal(dec.closure.available,true);
+  assert.deepEqual(dec.periods.map(period=>period.lc224.excessRevenue),[250000,0,0,0]);
+  assert.equal(taxes(out).provision.irpjTotalCents,8200000);
+  assert.equal(taxes(out).provision.csllCents,5706000);
+  assert.equal(out.monthlyAssessments['2025-03'].regimes.presumed.periods[0].lc224.excessRevenue,1750000);
 });
 
 test('year end above earlier excesses uses only the residual excess in Q4',()=>{
   const out=assess(Array.from({length:12},(_,i)=>month(i+1,500000)));
   const periods=taxes(out).periods;
   assert.deepEqual(periods.map(period=>period.lc224.excessRevenue),[250000,250000,250000,250000]);
-  assert.equal(taxes(out).bases.irpjIncrease,8000);assert.equal(taxes(out).provision.irpjTotalCents,9800000);
+  assert.equal(taxes(out).bases.irpjIncrease,16000);assert.equal(taxes(out).provision.irpjTotalCents,10000000);
 });
 
 test('duplicate, inconsistent and multi-year source months are rejected; ordering is immaterial',()=>{
@@ -184,10 +187,77 @@ test('presunções usam a receita de CBS/IBS por atividade, com o limite LC 224 
   assert.equal(period.lc224.excessRevenue,250000);
   assert.equal(period.bases.irpjBaseWithoutIncrease,196000);
   assert.equal(period.bases.csllBaseWithoutIncrease,224800);
-  assert.equal(period.bases.irpjIncrease,195200/60);
+  assert.equal(period.bases.irpjIncrease,195200/30);
   assert.equal(period.bases.csllIncrease,224000/60);
   assert.throws(()=>assess([...inputs,month(2)]),/Base CBS/);
   const pending=assess([{...inputs[0],presumedAvailable:false}]);
   assert.equal(taxes(pending).provision,null);
   assert.equal(taxes(pending,'actual').available,true);
+});
+
+
+test('LC 239 applies the scenario-month rate only to the quarter excess, including 2028 projections',()=>{
+  for (const [year, csRates] of [[2027, [.1,.1,.2]], [2028, [.2,.2,.2]]]) {
+    for (const [index, csRate] of csRates.entries()) {
+      const months = [1,2,3].map((number,i) => month(number, i===index ? 1500000 : 0, 0, 30000));
+      const out = assessQuarterlyIncomeTaxes({year, months});
+      const quarter = taxes(out).periods[0];
+      assert.equal(out.incomeTaxAssessment.presumptionIncreasePolicy, 'LC239_2026');
+      assert.deepEqual(quarter.lc224.upliftRates, {
+        irpj: .2, csllEffective: csRate, csllByMonth: csRates.map((rate,i) => ({month:i+1,rate}))
+      });
+      assert.equal(quarter.bases.irpjIncrease, 4000);
+      assert.equal(quarter.bases.csllIncrease, 250000 * .12 * csRate);
+      assert.equal(quarter.lc224.excessRevenue, 250000);
+      for (const key of ['csllCents','irpjTotalCents']) {
+        assert.equal(sumMovements(out,'presumed',key), quarter.provision[key]);
+      }
+      assert.equal(taxes(out,'actual').bases.irpjBase, 90000);
+      assert.equal(taxes(out,'actual').bases.csllBase, 90000);
+    }
+  }
+});
+
+test('the annual R$5 million boundary reverses the quarterly increases in full',()=>{
+  const months = [2000000,0,0,...Array(8).fill(300000),600000].map((sales,index) => month(index+1,sales));
+  const out = assess(months);
+  assert.equal(out.monthlyAssessments['2025-03'].regimes.presumed.bases.irpjIncrease, 12000);
+  const annual = taxes(out);
+  assert.equal(annual.bases.revenue, 5000000);
+  assert.equal(annual.bases.irpjIncrease, 0);
+  assert.equal(annual.bases.csllIncrease, 0);
+  assert.equal(annual.closure.available, true);
+  assert.equal(annual.provision.csllCents, sumMovements(out,'presumed','csllCents'));
+});
+
+test('an unresolved return between CSLL effective dates is pending only when it affects the excess',()=>{
+  const months = [month(1,-500000), month(2), month(3,2000000)];
+  const mixed = assess(months);
+  assert.equal(taxes(mixed).available, false);
+  assert.equal(taxes(mixed).provision, null);
+  assert.equal(taxes(mixed,'actual').available, true);
+  assert.equal(taxes(assess([month(1,-500000),month(2),month(3,1000000)])).available, true);
+  const sameRate = taxes(assessQuarterlyIncomeTaxes({year:2028, months}));
+  assert.equal(sameRate.available, true);
+  assert.equal(sameRate.bases.csllIncrease, 6000);
+});
+
+
+test('a positive year-end excess is split by the earlier excesses at full precision across rates',()=>{
+  const revenue = [1550000,0,0,1850000,0,0,1000000,0,0,700000,0,0];
+  const out = assess(revenue.map((value,index)=>month(index+1,value)));
+  const annual = taxes(out);
+  assert.equal(annual.closure.available, true);
+  assert.deepEqual(annual.periods.slice(0,2).map(p=>p.lc224.exactExcessRevenue), [
+    {numerator:'100000',denominator:'3'}, {numerator:'200000',denominator:'3'}
+  ]);
+  assert.equal(annual.bases.irpjIncrease, 1600);
+  assert.equal(annual.bases.csllIncrease, 2000);
+  assert.equal(annual.provision.irpjTotalCents, 7880000);
+  assert.equal(annual.provision.csllCents, 5526000);
+  assert.equal(out.monthlyAssessments['2025-03'].regimes.presumed.periods[0].lc224.excessRevenue, 300000);
+  assert.equal(out.monthlyAssessments['2025-06'].regimes.presumed.periods[0].lc224.excessRevenue, 600000);
+  for (const key of ['csllCents','irpjTotalCents']) {
+    assert.equal(annual.provision[key], sumMovements(out,'presumed',key));
+  }
 });

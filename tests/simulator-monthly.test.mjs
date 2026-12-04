@@ -303,21 +303,23 @@ test('sexta faixa usa escolha local explícita e conserva motivo de cada compet�
  assert(outside.result.monthlyResults.every(month=>month.result.simplesDiagnostic.icmsOutside===true));
 });
 
-test('LC224 usa composição trimestral e deixa redução anual ambígua explicitamente pendente',()=>{
+test('LC224 usa composição trimestral e reconcilia a redução anual em dezembro',()=>{
  const rows=[1000000,1000000,...Array(10).fill(400000)].map((revenue,index)=>make(index+1,revenue*100,0,0,0));
  for(const mixed of [false,true]){
   const selected=structuredClone(rows);
   if(mixed){selected[0].fields.serviceRevenueCents=selected[0].fields.salesCpfCents;selected[0].fields.salesCpfCents=0;}
   const janSep=selected.slice(0,9),{result}=calculateMonthlySimulation({...draft,rbt12:3300000},janSep,janSep.map(row=>baselineMonth(row)),'sales');
   const value=id=>result.memory.find(item=>item.id===`presumed.${id}`).value;
-  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?16865.716153333335:6609.94792);close(value('csIncrease'),mixed?18793.61763:9914.92188);
-  close(result.regimes[2].dre.irpj,mixed?-108698.17:-52625.87);close(result.regimes[2].dre.csll,mixed?-55613.54:-38137.95);
-  close(result.regimes[2].dre.netProfit,mixed?4800000-400810.85-3578.67-684000-50000-108698.17-55613.54:4800000-386250.85-3448.67-864000-52625.87-38137.95);
+  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?33731.43230666667:13219.89584);close(value('csIncrease'),mixed?20446.10461:11567.40886);
+  close(result.regimes[2].dre.irpj,mixed?-112914.60:-54278.36);close(result.regimes[2].dre.csll,mixed?-55762.27:-38286.68);
+  close(result.regimes[2].dre.netProfit,mixed?4800000-400810.85-3578.67-684000-50000-112914.60-55762.27:4800000-386250.85-3448.67-864000-54278.36-38286.68);
   assert(result.warnings.some(item=>item.code==='presumption-increase'&&/trimestre/.test(item.detail)));
   const annual=calculateMonthlySimulation({...draft,rbt12:3300000},selected,selected.map(row=>baselineMonth(row)),'sales').result;
-  assert.equal(annual.regimes[2].available,false);assert.equal(annual.incomeTaxAssessment.regimes.presumed.movement,null);
-  assert.match(annual.monthlyResults[11].result.incomeTaxAssessment.regimes.presumed.reason,/rateio da redução precisa de validação/);
-  assert.equal(annual.memory.find(item=>item.id==='presumed.irTotal').availability,'UNAVAILABLE');
+  const revised=annual.monthlyResults[11].result.incomeTaxAssessment.regimes.presumed;
+  assert.equal(annual.regimes[2].available,true);
+  assert.equal(revised.scope,'ANNUAL_ADJUSTMENT');
+  assert.deepEqual(revised.periods.map(period=>period.lc224.excessRevenue),[1000000,0,0,0]);
+  close(annual.memory.find(item=>item.id==='presumed.excessRevenue').value,1000000);
  }
 });
 
@@ -332,10 +334,10 @@ test('devolução mensal reduz a base acumulada e reverte provisões dentro do t
  close(result.memory.find(item=>item.id==='presumed.excessRevenue').value,7250000);
  const negative=result.monthlyResults[1].result.regimes.find(row=>row.id==='presumed');
  assert.equal(negative.available,true);assert.equal(negative.dre.revenue,-500000);
- assert.equal(negative.dre.irpj,9842.29);assert.equal(negative.dre.csll,5314.84);assert.equal(negative.dre.netProfit,-484842.87);
- close(result.memory.find(item=>item.id==='presumed.irIncrease').value,41057.29294823529);
- close(result.memory.find(item=>item.id==='presumed.csIncrease').value,61585.93942235294);
- close(result.regimes[2].dre.irpj,-124604.67);close(result.regimes[2].dre.csll,-70526.52);
+ assert.equal(negative.dre.irpj,10699.85);assert.equal(negative.dre.csll,5314.84);assert.equal(negative.dre.netProfit,-483985.31);
+ close(result.memory.find(item=>item.id==='presumed.irIncrease').value,82114.58589647058);
+ close(result.memory.find(item=>item.id==='presumed.csIncrease').value,83647.27444941177);
+ close(result.regimes[2].dre.irpj,-134868.99);close(result.regimes[2].dre.csll,-72512.04);
 });
 
 test('mês inicial sem receita não atribui receita zero ao consolidado dos meses seguintes',()=>{
@@ -400,7 +402,9 @@ test('o coeficiente LC 224 usa receita bruta e exclui as financeiras na projeç�
    close(coefficient.value,ratio);
    assert.match(coefficient.formula,/receita bruta de vendas e serviços/i);
    assert.match(coefficient.formula,/sem receitas financeiras/i);
-   close(get(frame,`presumed.${tax}Increase`).value,get(frame,'presumed.excessRevenue').value*ratio*.10);
+   const months = frame===uniform ? 12 : 3;
+   const uplift = tax==='ir' ? .2 : (.1*2 + .2*(months-2))/months;
+   close(get(frame,`presumed.${tax}Increase`).value,get(frame,'presumed.excessRevenue').value*ratio*uplift);
   }
  }
  for(const id of ['regular','hybrid'])for(const key of ['Base','SalesBase','ServicesBase','Icms','Iss']){

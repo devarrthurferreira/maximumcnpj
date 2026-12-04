@@ -24,7 +24,7 @@ export type DrePresentation = {
   details:Array<{key:string;label:string;parentKey:string;rows:DrePresentationRow[]}>;indicators:DrePresentationRow[];
   revenueReconciliation?:{key:'revenueReconciliation';label:string;note:string;rows:DrePresentationRow[]};
   icmsReconciliation?:{key:'icmsReconciliation';label:string;note:string;rows:DrePresentationRow[]};
-  irpjReconciliation?:{key:'irpjReconciliation';version:'IRPJ_RECONCILIATION_V1'|'IRPJ_RECONCILIATION_V2';label:string;note:string;rows:DrePresentationRow[];
+  irpjReconciliation?:{key:'irpjReconciliation';version:'IRPJ_RECONCILIATION_V1'|'IRPJ_RECONCILIATION_V2';label:string;note:string;presumptionNote?:string;rows:DrePresentationRow[];
     frames?:Record<string,{period:IrpjPresentationFrame;months:IrpjPresentationFrame[]}>};
   months:Array<{number:number;label:string;period:string|null;sourceMonth?:string|null;rbt12Cents?:number|null}>;
   rbt12Schedule?:import('./simulator-rbt12.js').Rbt12Schedule;

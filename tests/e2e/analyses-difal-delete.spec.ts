@@ -158,7 +158,7 @@ async function prepareSources(request:APIRequestContext,baseURL:string,analysis:
   expect(analysis.readiness.ready).toBe(completeFiscal);return analysis;
 }
 
-test('Abrir DRE atual zera saída mesmo para CPF interestadual e mantém a versão histórica positiva',async({page,baseURL,analysisWorkspace},info)=>{
+test('Abrir a DRE de Simples com DIFAL histórico conserva a versão salva e os documentos fiscais',async({page,baseURL,analysisWorkspace})=>{
   test.setTimeout(120_000);page.setDefaultTimeout(15_000);
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await signIn(page.request,baseURL!,analysisWorkspace.admin);
@@ -168,7 +168,7 @@ test('Abrir DRE atual zera saída mesmo para CPF interestadual e mantém a vers�
   analysis=await prepareSources(page.request,baseURL!,analysis,company,'SP');
   const generated=await generateByApi(page.request,baseURL!,analysis),legacy=legacyOutgoingSnapshot(generated.simulation);
   // Bind a real historical calculation to the synthetic reports of the same
-  // amounts. Opening current must replace the old tax, not the old revenue.
+  // amounts. The Lucro Presumido upgrade cannot replace this Simples-only DRE.
   const {db,workspaceId}=analysisWorkspace;
   await db.collection<any>('simulations').replaceOne({_id:legacy._id,workspaceId},{...legacy,workspaceId});
   await db.collection<any>('analyses').updateOne({_id:analysis.id,workspaceId},{$set:{'currentSimulation.modelVersion':legacy.modelVersion}});
@@ -176,40 +176,23 @@ test('Abrir DRE atual zera saída mesmo para CPF interestadual e mantém a vers�
   const requests:string[]=[];page.on('request',request=>{if(request.url().endsWith('/refresh'))requests.push(request.method());});
   await page.goto('/analyses.html?id='+analysis.id);
   const opening=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v4/simulations/'+legacy._id+'/refresh');
-  await page.locator('a[href="/simulator.html?simulation='+legacy._id+'&current=1"]').click();
+  await page.locator('#analysis-generation a[href*="current=1"]').click();
   const response=await opening;expect(response.ok(),await response.text()).toBe(true);
-  await expect(page.locator('[data-simulation-revision="updated"]')).toContainText('DRE atualizada');
-  const currentId=new URL(page.url()).searchParams.get('simulation');expect(currentId).not.toBe(legacy._id);
-  const corrected=await api(page.request,baseURL!,'GET','/api/v4/simulations/'+currentId);
-  expect(corrected.parentSimulationId).toBe(legacy._id);
-  await fullDre(page);const zero=page.locator('#tax-demonstrativo [data-dre-row="difal"] td');
-  await expect(zero).toHaveCount(2);for(const cell of await zero.all())await expect(cell).toHaveText('R$ 0,00');
-  await expect(page.locator('#tax-demonstrativo [data-dre-row="icmsAnticipation"] td').first()).toHaveText('R$ 0,00');
-  await expect(page.locator('#simulator-difal')).toContainText('Não possui DIFAL de saída');
-  expect(corrected.result.outgoingDifalDisabled).toBe(true);
-  expect(corrected.source.monthlyReports.every((row:any)=>row.difal.version==='DIFAL_ESTIMATE_V6'&&row.difal.amountCents===0)).toBe(true);
-  for(const regime of corrected.result.regimes){
-    const prior=original.result.regimes.find((row:any)=>row.id===regime.id);
-    expect(regime.dre.difal).toBe(0);expect(regime.dre.icmsAnticipation).toBe(0);
-    expect(regime.dre.revenue).toBe(prior.dre.revenue);
-    expect(regime.totalTaxes).toBeCloseTo(prior.totalTaxes-387.84,8);
-    expect(regime.dre.netProfit).toBeCloseTo(prior.dre.netProfit+387.84,8);
-  }
-  expect(corrected.result.monthlyResults).toHaveLength(9);
-  for(const month of corrected.result.monthlyResults)for(const regime of month.result.regimes)expect(regime.dre.difal).toBe(0);
+  const reviewed=await response.json();
+  expect(reviewed.openStatus).toBe('SAVED');expect(reviewed.updated).toBe(false);
+  expect(reviewed.simulation).toEqual(original);
+  await expect(page.locator('#simulation-snapshot')).toBeVisible();
+  const taxAmounts=page.locator('#tax-demonstrativo > .dre-tax-table [data-dre-row="difal"] td .dre-amount');
+  const captured=original.result.regimes.map((regime:any)=>(-regime.dre.difal).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' '));
+  await expect(taxAmounts).toHaveText(captured);
+  expect(await db.collection('simulations').countDocuments({workspaceId,analysisId:analysis.id})).toBe(1);
   const latest=(await api(page.request,baseURL!,'GET','/api/v4/analyses/'+analysis.id+'?summary=1')).analysis;
-  expect(latest.currentSimulation.id).toBe(currentId);expect(latest.currentSimulation.stale).toBe(false);
+  expect(latest.currentSimulation.id).toBe(legacy._id);
   expect(latest.fiscal).toEqual(generated.analysis.fiscal);expect(latest.accounting).toEqual(generated.analysis.accounting);
-  const downloading=page.waitForEvent('download');await page.locator('#export-dre-csv').click();
-  const download=await downloading,stream=await download.createReadStream();let csv='';for await(const chunk of stream!)csv+=chunk;
-  const annual=csvParse(csv,';').find(row=>row[2]==='DIFAL');expect(annual?.slice(5,7)).toEqual(['0,00','0,00']);
-  await page.screenshot({path:info.outputPath('dre-current-no-exit-difal.png'),fullPage:true});
-  await page.reload();await expect(page.locator('#simulation-snapshot')).toBeVisible();
-  expect(await db.collection('simulations').countDocuments({workspaceId,analysisId:analysis.id})).toBe(2);
   await page.goto('/simulator.html?simulation='+legacy._id+'&historical=1');
   await expect(page.locator('[data-simulation-revision="historical"]')).toContainText('Versão histórica');
-  await expect(page.locator('#tax-demonstrativo [data-dre-row="difal"] td').first()).toHaveText('R$ 300,00');
-  expect(requests).toEqual(['POST','POST']);
+  await expect(taxAmounts).toHaveText(captured);
+  expect(requests).toEqual(['POST']);
   expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+legacy._id)).toEqual(original);
   expect(await freezeSources(analysisWorkspace,analysis,legacy)).toEqual(sources);
   expect(errors).toEqual([]);

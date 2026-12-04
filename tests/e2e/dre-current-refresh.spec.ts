@@ -164,17 +164,34 @@ for(const stale of ['flag','revision'] as const)test(`viewer recebe aviso quando
   expect(api.errors).toEqual([]);
 });
 
-test('abrir a DRE parcial passa a mostrar a DRE dos dois setores e da nova geração fiscal',async({page})=>{
+test('abrir a DRE previamente parcial mantém o resultado mesmo após a conclusão dos setores',async({page})=>{
   const pair=snapshots();
   pair.original.partialData={status:'INCOMPLETE',missingSectors:['accounting']};
-  pair.corrected.analysisRevision=5;
-  pair.corrected.generationId='96969696-9696-4696-8696-969696969620';
-  pair.corrected.source.generationId=pair.corrected.generationId;
-  const api=await mockApi(page,pair,{refresh:()=>({json:{originalId:pair.original._id,updated:true,
-    analysisId,analysisRevision:5,simulation:pair.corrected}})});
+  const analysis={...currentAnalysis(pair),revision:5,fiscal:{status:'COMPLETE'},accounting:{status:'COMPLETE'}};
+  const api=await mockApi(page,pair,{analysis,refresh:()=>({json:{originalId:pair.original._id,updated:false,
+    openStatus:'SAVED',simulation:pair.original}})});
+  await page.goto(savedUrl(pair.original._id,'current'));
+  await expectStatement(page,pair.original);
+  await expect(page).toHaveURL(new RegExp(pair.original._id+'&current=1&analysis='+analysisId));
+  await expect(page.locator('[data-simulation-refresh="fallback"],[data-simulation-revision="updated"]')).toHaveCount(0);
+  expect(writes(api.requests)).toEqual([{method:'POST',path:'/api/v4/simulations/'+pair.original._id+'/refresh',body:'{}'}]);
+  expect(api.errors).toEqual([]);
+});
+
+test('o endereço direto de uma versão salva vinculada à análise só lê os valores capturados',async({page})=>{
+  const pair=snapshots(),api=await mockApi(page,pair);
+  await page.goto('/simulator.html?simulation='+pair.original._id+'&analysis='+analysisId);
+  await expectStatement(page,pair.original);
+  expect(writes(api.requests)).toEqual([]);
+  expect(api.requests.filter(request=>request.path.startsWith('/api/v4/')).map(request=>request.path)).toEqual(['/api/v4/simulations/'+pair.original._id]);
+  expect(api.errors).toEqual([]);
+});
+
+test('abrir a última DRE pode seguir outra versão já publicada sem solicitar uma geração',async({page})=>{
+  const pair=snapshots(),api=await mockApi(page,pair,{refresh:()=>({json:{originalId:pair.original._id,
+    updated:false,openStatus:'SAVED',simulation:pair.corrected}})});
   await page.goto(savedUrl(pair.original._id,'current'));
   await expectStatement(page,pair.corrected);
   await expect(page).toHaveURL(new RegExp(pair.corrected._id+'&current=1&analysis='+analysisId));
-  await expect(page.locator('[data-partial-data],[data-simulation-refresh="fallback"]')).toHaveCount(0);
   expect(writes(api.requests)).toHaveLength(1);expect(api.errors).toEqual([]);
 });

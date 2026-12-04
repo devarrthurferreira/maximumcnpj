@@ -2,6 +2,9 @@ import {routeGenerations} from '../src/generation-http.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+import {digest} from '../src/security.ts';
 import {Collection} from 'mongodb';
 import {collection,scope,database,closeDatabase} from '../src/store.ts';
 import {resetLookupIndexes} from '../src/lookup-db.ts';
@@ -25,15 +28,31 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
     item=(await updateAnalysisSector(actor,item.id,kind,{expectedSectorRevision:item[kind].revision,expectedConfigRevision:item.config.revision,complete,data})).analysis;
   };
   const generate=(missing?:string[])=>generateAnalysis(actor,item.id,{requestId:randomUUID(),expectedRevision:item.revision,...(missing?{confirmedMissingSectors:missing}:{})});
-  async function fiscalReports(){
+  async function fiscalReports(salesCents=100000){
     const imported=await importAnalysisGeneration(actor,item.id,{expectedSectorRevision:item.fiscal.revision,expectedConfigRevision:item.config.revision});item=imported.analysis;
-    for(const [attach,nature,amount] of [[attachGenerationPurchase,'1102',20000],[attachGenerationSale,'5102',100000]] as const){
+    for(const [attach,nature,amount] of [[attachGenerationPurchase,'1102',20000],[attachGenerationSale,'5102',salesCents]] as const){
       const {job}=await attach(actor,imported.generationId,{clientId:item.clientId,importId:randomUUID(),fileName:`${nature}.csv`,expectedRows:2});
       await uploadLookup(actor,job._id,{offset:0,rows:['2026-01','2026-03'].map(sourceMonth=>({document:'12345678900',name:'Pessoa sintética',recipientUf:'MG',
         serviceDate:sourceMonth+'-15',natureCode:nature,quantity:'1',totalCents:amount,grossCents:amount,discountCents:0,accessoryCents:0,freightCents:0,abatementCents:0}))});
       await finalizeLookup(actor,job._id);await processLookup(actor,job._id,(async()=>{throw new Error('CPF sintético não consulta provedor.');}) as typeof fetch);
     }
     await patch('fiscal',item.fiscal.data);
+  }
+  // The frozen outputs were calculated by release 0.63.2 (2dc94f8): R$1m of sales
+  // in January and March, R$200 purchases in each, and R$123 salary / R$50 benefits per month.
+  async function publishedV20(){
+    await fiscalReports(100000000);
+    await patch('accounting',{months:['2026-01','2026-02','2026-03'].map(month=>row(month,12300))});
+    const current=(await generate()).simulation;
+    const archived=JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/lc239-batch-v20.json.gz',import.meta.url))).toString());
+    assert.equal(archived.result.annualRevenue,current.result.annualRevenue);
+    const originalId=randomUUID(),simulations=await collection('simulations'),analyses=await collection('analyses');
+    const stored=await simulations.findOne(scope({_id:current._id}));
+    assert.ok(stored);
+    await simulations.insertOne({...stored,...archived,_id:originalId});
+    await analyses.updateOne(scope({_id:item.id}),{$set:{'currentSimulation.id':originalId,'currentSimulation.modelVersion':archived.modelVersion,'lastGeneration.simulationId':originalId}});
+    await simulations.deleteOne(scope({_id:current._id}));
+    return getSimulation(originalId);
   }
   try{
     const imported=await importCatalog(admin,[{code:'99801',name:'Empresa Contábil primeiro',uf:'MG'},{code:'99802',name:'Empresa Fiscal primeiro',uf:'MG'}]);
@@ -64,7 +83,9 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
     await t.test('preencher Fiscal depois preserva Contábil e substitui a DRE parcial',async()=>{
       const accounting=structuredClone(item.accounting.data);await fiscalReports();
       assert.equal(item.readiness.ready,true);assert.deepEqual(item.accounting.data,accounting);
-      const updated=await refreshSimulation(actor,accountingOnly._id,{});
+      const opened=await refreshSimulation(actor,accountingOnly._id,{});
+      assert.equal(opened.simulation._id,accountingOnly._id);assert.equal(opened.updated,false);
+      const updated=await refreshSimulation(actor,accountingOnly._id,{mode:'recalculate'});
       fullSnapshot=updated.simulation;
       const full=await generate();item=full.analysis;
       assert.equal(full.simulation._id,fullSnapshot._id);assert.equal(full.reused,true);
@@ -129,7 +150,9 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       assert.deepEqual((await getAnalysis(item.id)).analysis.accounting.data,accounting);
       const changed={months:[row('2026-01',12345),row('2026-03',67890)]};
       await patch('accounting',changed,false);
-      const refreshed=await refreshSimulation(actor,generated.simulation._id,{});
+      const opened=await refreshSimulation(actor,generated.simulation._id,{});
+      assert.equal(opened.simulation._id,generated.simulation._id);assert.equal(opened.updated,false);
+      const refreshed=await refreshSimulation(actor,generated.simulation._id,{mode:'recalculate'});
       assert.equal(refreshed.updated,true);assert.equal(refreshed.simulation.analysisId,item.id);
       assert.deepEqual(refreshed.simulation.monthlyInputs.map((r:any)=>r.values.salaries),[123.45,0,678.90]);
       assert.equal(refreshed.simulation.result.annualRevenue,2000);
@@ -137,7 +160,8 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       assert.deepEqual(item.accounting.data,changed);
       assert.equal((await refreshSimulation(actor,refreshed.simulation._id,{})).updated,false);
       await patch('accounting',{months:[{...row('2026-01',90000),rentCents:null}]},false);
-      await assert.rejects(refreshSimulation(actor,refreshed.simulation._id,{}),code('ANALYSIS_NOT_READY'));
+      assert.equal((await refreshSimulation(actor,refreshed.simulation._id,{})).updated,false);
+      await assert.rejects(refreshSimulation(actor,refreshed.simulation._id,{mode:'recalculate'}),code('ANALYSIS_NOT_READY'));
       assert.equal((await getAnalysis(item.id)).analysis.accounting.data.months[0].rentCents,null);
       assert.equal(await(await collection('simulations')).countDocuments(scope({clientId})),1);
     });
@@ -177,10 +201,7 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       process.env.WORKSPACE_ID='partial_execution';
       const catalog=await importCatalog(admin,[{code:'99804',name:'Setor pendente após inventário',uf:'MG'}]);
       item=(await openAnalysis(actor,{clientId:catalog.items[0].id,year:2027,regimeSelection:selection})).analysis;
-      await fiscalReports();
-      await patch('accounting',{months:['2026-01','2026-02','2026-03'].map(month=>row(month))});
-      assert.equal(item.readiness.ready,true);
-      const full=(await generate()).simulation;
+      const full=await publishedV20();
       assert.equal(full.partialData,undefined);
       const analyses=await collection('analyses'),simulations=await collection('simulations');
       const snapshot=await simulations.findOne(scope({_id:full._id}));
@@ -214,14 +235,12 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       process.env.WORKSPACE_ID='partial_competence';
       const catalog=await importCatalog(admin,[{code:'99806',name:'Competência contábil ausente',uf:'MG'}]);
       item=(await openAnalysis(actor,{clientId:catalog.items[0].id,year:2027,regimeSelection:selection})).analysis;
-      await fiscalReports();
-      await patch('accounting',{months:['2026-01','2026-02','2026-03'].map(month=>row(month))});
-      const original=(await generate()).simulation;
+      const original=await publishedV20();
       await patch('accounting',{months:[row('2026-01')]});
       assert.equal(item.fiscal.status,'COMPLETE');
       assert.equal(item.accounting.status,'COMPLETE');
       const batch=await reprocessSimulations(actor,{});
-      assert.equal(batch.items[0].code,'REPROCESS_INCOMPLETE');
+      assert.equal(batch.items[0].code,'LC239_EVIDENCE_MISSING');
       assert.equal(batch.items[0].childId,null);
       assert.equal((await getAnalysis(item.id)).analysis.currentSimulation!.id,original._id);
       assert.deepEqual((await getSimulation(original._id)).result,original.result);
@@ -237,12 +256,8 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       const protectedDre=await simulations.findOne(scope({_id:partial._id}));
       const protectedAnalysis=await analyses.findOne(scope({_id:partial.analysisId}));
       item=(await openAnalysis(actor,{clientId:catalog.items[0].id,year:2027,regimeSelection:selection})).analysis;
-      await fiscalReports();
-      const months=['2026-01','2026-02','2026-03'];
-      await patch('accounting',{months:months.map(month=>row(month,12300))});
-      const original=(await generate()).simulation;
+      const original=await publishedV20();
       assert.equal(original.partialData,undefined);
-      await patch('accounting',{months:months.map(month=>row(month,24900))});
       assert.equal(item.readiness.ready,true);
       const leaseOwner='outro-processamento',leaseUntil=new Date(Date.now()+60000);
       await analyses.updateOne(scope({_id:item.id}),{$set:{leaseOwner,leaseUntil}});
@@ -275,9 +290,68 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       assert.equal(fresh.analysisRevision,item.revision);
       assert.equal((await getAnalysis(item.id)).analysis.currentSimulation!.id,fresh._id);
       assert.ok(fresh.monthlyInputs.length>0);
-      for(const month of fresh.monthlyInputs)assert.equal(month.values.salaries,249);
+      for(const month of fresh.monthlyInputs)assert.equal(month.values.salaries,123);
+      const tax=(saved:any)=>saved.result.regimes.find((regime:any)=>regime.id==='presumed').dre.irpj;
+      assert.ok(tax(fresh)<tax(original),'Somente a nova presunção altera o IRPJ da mesma fonte.');
       assert.equal(await(await collection('simulations')).countDocuments(scope({clientId:item.clientId})),1);
       assert.deepEqual((await reprocessSimulations(actor,{})).counts,batch.counts);
+    });
+    await t.test('pendências do lote V20 preservam tanto a original quanto a filha disponível',async()=>{
+      process.env.WORKSPACE_ID='lc239_previous_pending';
+      const clients=await importCatalog(admin,['original','filha'].map((kind,index)=>({code:String(99911+index),name:'Pendência da '+kind,uf:'MG'})));
+      const previousBatch='simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,'CBS_IBS_BASE_2026_12_V20']));
+      const simulations=await collection('simulations'),receipts=await collection('simulationReprocessItems'),analyses=await collection('analyses');
+      const reasons=new Map<string,string>();
+      for(const [index,client] of clients.items.entries()){
+        item=(await openAnalysis(actor,{clientId:client.id,year:2027,regimeSelection:selection})).analysis;
+        const saved=await publishedV20();
+        const message=index===0?'Fiscal aguardando conferência da empresa original.':'A versão recalculada tem competências incompletas.';
+        reasons.set(saved._id,message);
+        const originalId=index===0?saved._id:randomUUID(),childId=index===0?null:saved._id;
+        await receipts.insertOne(scope({_id:randomUUID(),batchId:previousBatch,originalId,childId,status:'PENDING',code:'REPROCESS_INCOMPLETE',message}));
+      }
+      const originals=await simulations.find(scope()).sort({_id:1}).toArray();
+      const priorItems=await receipts.find(scope({batchId:previousBatch})).sort({_id:1}).toArray();
+      const before=await analyses.find(scope()).sort({_id:1}).toArray();
+      const batch=await reprocessSimulations(actor,{});
+      assert.equal(batch.hasMore,false);
+      assert.deepEqual(batch.counts,{queued:0,processing:0,ok:0,pending:2,failed:0});
+      assert.deepEqual(batch.items.map(row=>row.originalId).sort(),[...reasons.keys()].sort());
+      for(const entry of batch.items){
+        assert.equal(entry.code,'REPROCESS_PREVIOUS_PENDING');
+        assert.equal(entry.message,reasons.get(entry.originalId));
+        assert.equal((await getSimulation(entry.originalId))._id,entry.originalId);
+        assert.equal(entry.childId,null);
+      }
+      assert.deepEqual(await receipts.find(scope({batchId:previousBatch})).sort({_id:1}).toArray(),priorItems);
+      assert.deepEqual(await simulations.find(scope()).sort({_id:1}).toArray(),originals);
+      assert.deepEqual(await analyses.find(scope()).sort({_id:1}).toArray(),before);
+    });
+    await t.test('abrir a DRE protege a pendência anterior e só publica uma mudança de imposto confirmada',async()=>{
+      process.env.WORKSPACE_ID='open_lc239';
+      const catalog=await importCatalog(admin,[{code:'99910',name:'Abrir DRE do Lucro Presumido',uf:'MG'}]);
+      item=(await openAnalysis(actor,{clientId:catalog.items[0].id,year:2027,regimeSelection:selection})).analysis;
+      const original=await publishedV20();
+      const receipts=await collection('simulationReprocessItems'),analyses=await collection('analyses'),simulations=await collection('simulations');
+      const before=await analyses.findOne(scope({_id:item.id})),frozen=await simulations.findOne(scope({_id:original._id}));
+      const batchId='simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,'CBS_IBS_BASE_2026_12_V20']));
+      for(const receipt of [{originalId:original._id},{originalId:randomUUID(),childId:original._id}]){
+        const id=randomUUID();
+        await receipts.insertOne(scope({_id:id,batchId,status:'PENDING',...receipt}));
+        const opened=await refreshSimulation(actor,original._id,{});
+        assert.equal(opened.updated,false);assert.equal(opened.simulation._id,original._id);
+        assert.deepEqual(await analyses.findOne(scope({_id:item.id})),before);
+        assert.deepEqual(await simulations.findOne(scope({_id:original._id})),frozen);
+        assert.equal(await simulations.countDocuments(scope({clientId:item.clientId})),1);
+        await receipts.deleteOne(scope({_id:id}));
+      }
+      const corrected=await refreshSimulation(actor,original._id,{});
+      assert.equal(corrected.updated,true);assert.notEqual(corrected.simulation._id,original._id);
+      const tax=(saved:any)=>saved.result.regimes.find((regime:any)=>regime.id==='presumed').dre.irpj;
+      assert.ok(tax(corrected.simulation)<tax(original));
+      assert.equal((await analyses.findOne(scope({_id:item.id})))?.currentSimulation?.id,corrected.simulation._id);
+      const reopened=await refreshSimulation(actor,corrected.simulation._id,{});
+      assert.equal(reopened.updated,false);assert.equal(reopened.simulation._id,corrected.simulation._id);
     });
     await t.test('concilia os OK antigos pela filha publicada e conserva os valores e vínculos de cada DRE',async()=>{
       process.env.WORKSPACE_ID='reconcile_published';
@@ -285,7 +359,7 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       const catalog=await importCatalog(admin,['parcial','cobertura','completa'].map((kind,index)=>({
         code:String(99900+index),name:'Conciliação '+kind,uf:'MG'
       })));
-      const originalIds:string[]=[];
+      const originalIds:string[]=[],children:string[]=[];
       for(const client of catalog.items){
         item=(await openAnalysis(actor,{clientId:client.id,year:2027,regimeSelection:selection})).analysis;
         await fiscalReports();
@@ -293,10 +367,13 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
         await patch('accounting',{months:months.map(month=>row(month))});
         originalIds.push((await generate()).simulation._id);
         await patch('accounting',{months:months.map(month=>row(month,24900))});
+        children.push((await generate()).simulation._id);
       }
       const initial=await reprocessSimulations(actor,{});
       assert.equal(initial.counts.ok,3);
-      const children=originalIds.map(id=>initial.items.find(entry=>entry.originalId===id)!.childId as string);
+      for(const [index,childId] of children.entries()){
+        await receipts.updateOne(scope({originalId:childId}),{$set:{originalId:originalIds[index],childId,code:'UPDATED'}});
+      }
       assert.equal(await simulations.countDocuments(scope({_id:{$in:originalIds}})),0,'As originais já deram lugar às filhas.');
       // Reproduce the records from the previous release, which stored an OK
       // receipt even when the published DRE identified provisional values.

@@ -1,5 +1,6 @@
 """Quarterly saved evidence: exact components, signed movements and V1 isolation."""
 import copy
+import gzip
 import json
 import subprocess
 import unittest
@@ -238,16 +239,43 @@ process.stdout.write(JSON.stringify(saved));
         self.assert_unavailable(checked)
         self.assertEqual(checked['reason'], IRPJ_V2_EMPTY_REASON)
 
-    def test_december_annual_reversal_and_pending_rate_allocation_remain_distinct(self):
+    def test_december_reconciles_both_full_reversal_and_proportional_reduction(self):
         result = assessment_result([month(index, sales=2000000 if index == 1 else 0) for index in range(1, 13)])
         checked = reconcile_irpj(result, 'presumed', source_month='2025-12')
         self.assertTrue(checked['available'], checked['reason'])
         self.assertEqual(checked['scope'], 'ANNUAL_ADJUSTMENT')
-        self.assertEqual([checked['values'][key] for key in ('irpjTotalAssessed', 'irpjPreviousProvision', 'irpjCurrentMovement')], [34000, 35500, -1500])
-        pending = assessment_result([month(index, sales={1: 2000000, 4: 2000000, 7: 1500000}.get(index, 0)) for index in range(1, 13)])
-        checked = reconcile_irpj(pending, 'presumed', source_month='2025-12')
-        self.assert_unavailable(checked)
-        self.assertIn('rateio', checked['reason'])
+        self.assertEqual([checked['values'][key] for key in ('irpjTotalAssessed', 'irpjPreviousProvision', 'irpjCurrentMovement')], [34000, 37000, -3000])
+        revised = assessment_result([month(index, sales={1: 2000000, 4: 2000000, 7: 1500000}.get(index, 0)) for index in range(1, 13)])
+        checked = reconcile_irpj(revised, 'presumed', source_month='2025-12')
+        self.assertTrue(checked['available'], checked['reason'])
+        self.assertEqual(checked['values']['irpjTotalAssessed'], 94000.02)
+        self.assertEqual(checked['values']['irpjCurrentMovement'], -4999.98)
+        q1 = revised['monthlyResults'][-1]['result']['incomeTaxAssessment']['regimes']['presumed']['periods'][0]
+        q1['lc224']['exactExcessRevenue']['numerator'] = '1'
+        self.assert_unavailable(reconcile_irpj(revised, 'presumed', source_month='2025-12'))
+
+    def test_lc239_schedule_has_independent_evidence_and_preserves_old_snapshot(self):
+        result = quarter_fixture(sales=[556500, 556500, 556500], rents=[])['result']
+        checked = reconcile_irpj(result, 'presumed')
+        self.assertTrue(checked['available'], checked['reason'])
+        self.assertEqual(checked['values']['irpjTotalAssessed'], 19195.40)
+        self.assertEqual(result['incomeTaxAssessment']['regimes']['presumed']['provision']['csllCents'], 1338851)
+        altered = copy.deepcopy(result)
+        altered['incomeTaxAssessment']['regimes']['presumed']['periods'][0]['lc224']['upliftRates']['csllByMonth'][1]['rate'] = .2
+        self.assert_unavailable(reconcile_irpj(altered, 'presumed'))
+        del result['incomeTaxAssessment']['presumptionIncreasePolicy']
+        self.assert_unavailable(reconcile_irpj(result, 'presumed'))
+        with gzip.open(ROOT / 'tests/fixtures/irpj-lc224-v2.json.gz', 'rt', encoding='utf-8') as saved:
+            snapshots = json.load(saved)
+        previous = snapshots['quarter']
+        historical = reconcile_irpj(previous, 'presumed')
+        self.assertTrue(historical['available'], historical['reason'])
+        self.assertEqual(historical['values']['irpjTaxBase'], 244000)
+        self.assertEqual(historical['values']['irpjTotalAssessed'], 55000)
+        self.assertEqual(previous['incomeTaxAssessment']['regimes']['presumed']['provision']['csllCents'], 2562000)
+        closed = reconcile_irpj(snapshots['annual'], 'presumed', source_month='2025-12')
+        self.assert_unavailable(closed)
+        self.assertIn('rateio', closed['reason'])
 
     def test_python_and_javascript_prove_the_same_periods_components_and_reversals(self):
         requests = []

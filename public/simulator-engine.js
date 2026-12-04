@@ -1,4 +1,4 @@
-import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
+import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
 import {consumptionPurchase,consumptionRevenue,localTaxAmount} from './simulator-cbs-ibs.js';
 import {parseIcmsOperations,projectIcmsOperations} from './simulator-icms.js';
 import {REGIME_IDS,REGIME_LABELS,parseRegimeSelection,resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
@@ -49,7 +49,7 @@ export const SUBLIMIT = 3_600_000;
 export const SIMPLES_LIMIT = 4_800_000;
 export const PRESUMPTION_LIMIT = 5_000_000;
 export const PRESUMED_ELIGIBILITY_REFERENCE = 78_000_000;
-export const PRESUMPTION_INCREASE = 0.1;
+export {PRESUMPTION_INCREASE} from './simulator-income-tax.js';
 export const IRPJ_RATE = 0.15;
 export const IRPJ_ADDITIONAL_RATE = 0.1;
 export const IRPJ_ADDITIONAL_BASE = 240_000;
@@ -308,8 +308,12 @@ export const TAX_SOURCES = [
         url: 'https://www.planalto.gov.br/ccivil_03/leis/l9249.htm'
     },
     {
-        label: 'Acréscimo de presunção — LC 224/2025',
+        label: 'Limite do acréscimo de presunção — LC 224/2025',
         url: 'https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp224.htm'
+    },
+    {
+        label: 'Acréscimo de 20% e vigência por tributo — LC 239/2026, arts. 4º e 15',
+        url: 'https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp239.htm'
     },
     {
         label: 'Enquadramento no Lucro Presumido e obrigatoriedade do Lucro Real — Lei 9.718/1998, arts. 13 e 14',
@@ -972,7 +976,7 @@ export function calculateTax(rawInput) {
         [
             'excessRevenue',
             'Receita excedente aos limites da LC 224/2025',
-            'Soma dos excedentes trimestrais após o limite de R$ 1.250.000, saldo anterior conhecido e ajuste anual da LC 224/2025; ano do cenário.',
+            PRESUMED_EXCESS_FORMULA,
             excessRevenue
         ],
         [
@@ -1227,7 +1231,7 @@ export function calculateTax(rawInput) {
     if (input.salesAnnex === 2 && input.salesRevenue > 0) warn('industry-ipi', 'warning', 'Indústria: revise o IPI antes de comparar', 'O IPI do Anexo II permanece no DAS do Puro e do Híbrido. Este modelo não inclui IPI fora do DAS nos regimes de Lucro Presumido e Real. A comparação industrial está incompleta sem essa avaliação.');
     if (input.serviceRevenue > 0) warn('service-annex', 'info', 'Anexo de serviços informado', 'A classificação III/IV/V depende da atividade e, quando aplicável, do fator R. O sistema usa a seleção informada e não determina CNAE ou enquadramento automaticamente.');
     if (input.serviceAnnex === 4 && input.serviceRevenue > 0 && input.extraPayroll === 0) warn('annex-iv-payroll', 'warning', 'Anexo IV com encargos fora do DAS zerados', 'O Anexo IV exige revisar a CPP fora do DAS. Informe os encargos efetivos, considerando eventual atividade mista; o modelo mantém o zero que foi explicitamente informado.');
-    if (excessRevenue > 0) warn('presumption-increase', 'warning', 'Acréscimo dos coeficientes de presunção', 'A LC 224/2025 é aplicada por trimestre no ano do cenário: limite de R$ 1.250.000 com saldo anterior conhecido e ajuste anual de encerramento. O acréscimo relativo de 10% usa a composição das atividades do trimestre.');
+    if (excessRevenue > 0) warn('presumption-increase', 'warning', 'Acréscimo dos coeficientes de presunção', 'O limite da receita bruta é de R$ 5 milhões por ano. A provisão usa R$ 1.250.000 de limite por trimestre, mais o saldo anterior conhecido. '+PRESUMED_INCREASE_FORMULA);
     if (revenue === 0) warn('zero-revenue', 'info', 'Receita zero aceita', 'A DRE continua calculando custos e despesas. Margem, carga sobre receita e ranking não são apresentados, pois não há receita para comparação.');
     if (annual.sales < 0) warn('negative-sales', 'warning', 'Devoluções ou ajustes superiores às vendas', 'O saldo de vendas de mercadorias após devoluções e ajustes está negativo e foi preservado na DRE. Tributos sobre faturamento usam suas bases não negativas. IRPJ/CSLL acumulam os valores com sinal dentro do trimestre e podem reverter provisões; isso não confirma restituição fiscal ou compensação entre trimestres.');
     if (revenue < 0) warn('negative-revenue', 'warning', 'Receita negativa aceita', 'A receita após devoluções e ajustes ficou negativa e foi preservada integralmente. A DRE continua calculando compras, custos e despesas. Margem, carga sobre receita e ranking ficam sem percentual ou classificação quando a receita não é positiva.');

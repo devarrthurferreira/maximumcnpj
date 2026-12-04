@@ -206,7 +206,23 @@ def _income_closure(closure, provision, *, complete):
         _income_require(closure.get('status') == 'UNAVAILABLE' and closure.get('taxes') is None)
 
 
-def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, basis, real_annual_loss_zero=False):
+def _csll_uplift_bands(lc224, inputs, rates, year, sales_key, services_key):
+    schedule = lc224.get('upliftRates')
+    _income_require(isinstance(schedule, dict) and schedule.get('irpj') == 0.2)
+    monthly = schedule.get('csllByMonth')
+    _income_require(isinstance(monthly, list) and len(monthly) == len(inputs))
+    bands = {}
+    for row, captured in zip(inputs, monthly):
+        rate = Fraction(1, 10) if year == 2027 and row['month'] < 3 else Fraction(1, 5)
+        _income_require(isinstance(captured, dict) and type(captured.get('month')) is int
+                        and captured['month'] == row['month'] and captured.get('rate') == float(rate))
+        activity = (Fraction(str(row[sales_key])) * Fraction(str(rates['csSales']))
+                    + Fraction(str(row[services_key])) * Fraction(str(rates['csServices'])))
+        bands[rate] = bands.get(rate, Fraction(0)) + activity
+    return bands
+
+
+def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, basis, real_annual_loss_zero=False, lc239=False):
     _income_require(isinstance(period, dict) and period.get('regimeId') == regime_id)
     quarter = period.get('quarter')
     _income_require(type(quarter) is int and 1 <= quarter <= 4 and period.get('periodId') == f'{scenario_year}-Q{quarter}')
@@ -287,12 +303,24 @@ def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, bas
         _income_require(isinstance(lc224, dict) and finite(lc224.get('excessRevenue'))
                         and lc224['excessRevenue'] >= 0)
         revenue, increased_revenue = gross_revenue, Fraction(str(lc224['excessRevenue']))
+        if lc239 and 'exactExcessRevenue' in lc224:
+            increased_revenue = _income_fraction(lc224['exactExcessRevenue'])
+            _income_require(increased_revenue >= 0 and irpj_close(float(increased_revenue), lc224['excessRevenue']))
         _income_require(increased_revenue == 0 or revenue > 0)
+        bands = _csll_uplift_bands(lc224, inputs, rates, scenario_year, sales_key, services_key) if lc239 else {}
+        _income_require(lc239 or 'upliftRates' not in lc224)
+        _income_require(not increased_revenue or len(bands) <= 1 or all(base >= 0 for base in bands.values()))
         for exact_base, sales_key, services_key, plain_key, increase_key in (
                 (tax_base, 'irSales', 'irServices', 'irpjBaseWithoutIncrease', 'irpjIncrease'),
                 (csll_base, 'csSales', 'csServices', 'csllBaseWithoutIncrease', 'csllIncrease')):
             plain = max(Fraction(0), sales * Fraction(str(rates[sales_key])) + services * Fraction(str(rates[services_key])))
-            increase = increased_revenue * plain / revenue / 10 if increased_revenue else Fraction(0)
+            uplift = plain * (Fraction(1, 5) if lc239 else Fraction(1, 10))
+            if lc239 and increase_key == 'csllIncrease':
+                uplift = sum((max(Fraction(0), base) * rate for rate, base in bands.items()), Fraction(0))
+                recorded = lc224['upliftRates']['csllEffective']
+                mixed_negative = len(bands) > 1 and any(base < 0 for base in bands.values())
+                _income_require(irpj_close(recorded, float(uplift / plain)) if plain > 0 and not mixed_negative else recorded is None)
+            increase = increased_revenue * uplift / revenue if increased_revenue else Fraction(0)
             financial = sum((Fraction(str(item.get('financialIncome', 0))) for item in inputs), Fraction(0))
             _income_require(all(finite(item.get('financialIncome', 0)) and item.get('financialIncome', 0) >= 0 for item in inputs))
             plain += financial
@@ -308,7 +336,30 @@ def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, bas
     return bases, amounts
 
 
-def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, rates, basis, real_annual_loss_zero=False):
+def _verify_annual_excess(periods):
+    gross, carry, original = Fraction(0), Fraction(0), []
+    for period in periods:
+        revenue = sum((Fraction(str(row['salesRevenue'])) + Fraction(str(row['serviceRevenue'])) for row in period['inputs']), Fraction(0))
+        gross += revenue
+        allowance = 1250000 + carry
+        excess = max(Fraction(0), revenue - allowance)
+        lc224 = period['lc224']
+        _income_require(lc224.get('annualAdjustmentApplied') is True and finite(lc224.get('originalExcessRevenue'))
+                        and irpj_close(float(excess), lc224['originalExcessRevenue']))
+        original.append(excess)
+        carry = max(Fraction(0), allowance - max(Fraction(0), revenue))
+    annual, prior = max(Fraction(0), gross - 5000000), sum(original[:3], Fraction(0))
+    for index, period in enumerate(periods):
+        if index == 3:
+            expected = max(Fraction(0), annual - prior)
+        else:
+            expected = annual * original[index] / prior if annual < prior else original[index]
+        lc224 = period['lc224']
+        saved = _income_fraction(lc224['exactExcessRevenue']) if 'exactExcessRevenue' in lc224 else Fraction(str(lc224['excessRevenue']))
+        _income_require(saved == expected)
+
+
+def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, rates, basis, real_annual_loss_zero=False, lc239=False):
     _income_require(isinstance(assessment, dict))
     if assessment.get('available') is not True:
         _income_require(assessment.get('status') == 'UNAVAILABLE')
@@ -320,9 +371,11 @@ def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, ra
                     and assessment.get('scope') in ('QUARTER', 'PERIOD', 'ANNUAL_ADJUSTMENT')
                     and type(assessment.get('complete')) is bool)
     verified = [_income_period(period, regime_id, scenario_year, inputs_by_month, rates, basis,
-                               real_annual_loss_zero and regime_id == 'actual') for period in periods]
+                               real_annual_loss_zero and regime_id == 'actual', lc239) for period in periods]
     complete = all(period['complete'] for period in periods)
     _income_require(assessment['complete'] == complete)
+    if lc239 and regime_id == 'presumed' and complete and len(periods) == 4:
+        _verify_annual_excess(periods)
     bases = assessment.get('bases')
     _income_require(isinstance(bases, dict))
     for key in INCOME_TAX_BASE_KEYS:
@@ -413,11 +466,16 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
             _income_container(month_container, 'MONTH', [source], rates)
             _income_require(month_container['scenarioYear'] == container['scenarioYear']
                             and month_container['basis'] == container['basis'])
+        policy = container.get('presumptionIncreasePolicy')
+        lc239 = policy == 'LC239_2026'
+        current_model = 'lc239' in str(result.get('version'))
+        _income_require((policy is None or lc239) and (not current_model or 'presumed' not in container['regimes'] or lc239)
+                        and all(month.get('presumptionIncreasePolicy') == policy for month in containers.values()))
         revenue_basis = container.get('presumedRevenueBasis')
         _income_require(revenue_basis in (None, 'CBS_IBS_BY_ACTIVITY')
                         and all(month.get('presumedRevenueBasis') == revenue_basis for month in containers.values()))
         if regime_id == 'presumed':
-            _income_require('cbs-ibs-base' not in str(result.get('version')) or revenue_basis is not None)
+            _income_require((not current_model and 'cbs-ibs-base' not in str(result.get('version'))) or revenue_basis is not None)
             if revenue_basis == 'CBS_IBS_BY_ACTIVITY':
                 for source, values in inputs_by_month.items():
                     if values is None:
@@ -465,7 +523,7 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
             month_container = containers[source]
             assessed = _income_assessment(month_container['regimes'].get(regime_id), regime_id,
                                            container['scenarioYear'], inputs_by_month, rates, container['basis'],
-                                            real_annual_loss_zero=loss_zero)
+                                            real_annual_loss_zero=loss_zero, lc239=lc239)
             assessment = assessed['assessment']
             month_number, quarter = int(source[5:]), (int(source[5:]) - 1) // 3 + 1
             if assessment['scope'] == 'ANNUAL_ADJUSTMENT':
@@ -495,7 +553,7 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
         if source_month is None:
             assessed = _income_assessment(container['regimes'].get(regime_id), regime_id,
                                            container['scenarioYear'], inputs_by_month, rates, container['basis'],
-                                            real_annual_loss_zero=loss_zero)
+                                            real_annual_loss_zero=loss_zero, lc239=lc239)
             assessment = assessed['assessment']
             _income_require(assessment['scope'] == 'PERIOD'
                             and assessed['previous'] == dict.fromkeys(INCOME_TAX_AMOUNT_KEYS, 0)

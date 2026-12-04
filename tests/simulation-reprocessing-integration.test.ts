@@ -145,7 +145,9 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.equal((await currentSalesDocumentDifal(original.source.sales.jobId)).difal.amountCents,0,'O cartão aplica saída desativada.');
    assert.equal((await getSimulation(original._id)).result.regimes.find((r:any)=>r.id==='pure').dre.difal,-oldAmount,'O resultado congelado conserva a cobrança histórica.');
    const callsBefore=providerCalls;
-   const [first,concurrent]=await Promise.all([refreshSimulation(actor,original._id,{}),refreshSimulation(operator,original._id,{})]);
+   const openedSaved=await refreshSimulation(actor,original._id,{});
+   assert.equal(openedSaved.updated,false);assert.equal(openedSaved.simulation._id,original._id);
+   const [first,concurrent]=await Promise.all([refreshSimulation(actor,original._id,{mode:'recalculate'}),refreshSimulation(operator,original._id,{mode:'recalculate'})]);
    const child=first.simulation;
    assert.equal(first.updated,true);assert.equal(first.originalId,original._id);assert.equal(concurrent.simulation._id,child._id);
    assert.equal(child.parentSimulationId,original._id);assert.equal(child.reprocessing.originalId,original._id);
@@ -193,7 +195,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    await analyses.updateOne(scope({_id:opened.analysis.id}),{$set:{activated:true,currentSimulation:{id:original._id,analysisRevision:opened.analysis.revision,
     createdAt:original.createdAt,modelVersion:original.modelVersion,legacy:false}},$inc:{revision:1}});
    const edited=await analyses.findOne(scope({_id:opened.analysis.id}));
-   await assert.rejects(refreshSimulation(actor,original._id,{}),code('ANALYSIS_RESULT_CHANGED'));
+   await assert.rejects(refreshSimulation(actor,original._id,{mode:'recalculate'}),code('ANALYSIS_RESULT_CHANGED'));
    assert.equal(await simulations.countDocuments(scope({parentSimulationId:original._id})),0,'Edição anterior bloqueia antes de criar uma versão desnecessária.');
    assert.deepEqual(await analyses.findOne(scope({_id:opened.analysis.id})),edited,'A revisão não sobrescreve alterações feitas depois do resultado salvo.');
    switchWorkspace('refresh-edit-race');const raceInput=await fixture(),raceOriginal=await save(raceInput,822,false,record=>{
@@ -210,7 +212,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
      await analyses.updateOne(scope({_id:raceAnalysis.analysis.id}),{$inc:{revision:1}});
     return inserted;
    });
-   try{await assert.rejects(refreshSimulation(actor,raceOriginal._id,{}),code('ANALYSIS_RESULT_CHANGED'));}
+   try{await assert.rejects(refreshSimulation(actor,raceOriginal._id,{mode:'recalculate'}),code('ANALYSIS_RESULT_CHANGED'));}
    finally{raced.mock.restore();}
    assert.equal((await analyses.findOne(scope({_id:raceAnalysis.analysis.id})))!.currentSimulation.id,raceOriginal._id);
    assert.equal((await getSimulation(childId)).result.regimes.find((r:any)=>r.id==='pure').dre.difal,0,
@@ -218,7 +220,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    switchWorkspace('refresh-pending');const pendingInput=await fixture(''),pending=await save(pendingInput,821,false,record=>{
     record.modelVersion='LEGACY_REFRESH';record.result.version=record.modelVersion;
    });
-   const refreshed=await refreshSimulation(actor,pending._id,{});
+   const refreshed=await refreshSimulation(actor,pending._id,{mode:'recalculate'});
     assert.equal(refreshed.simulation.clientId,pending.clientId);
     assert(refreshed.simulation.source.monthlyReports.some((row:any)=>row.anticipation.pendingLines>0));
    assert(refreshed.simulation.result.warnings.some((row:any)=>row.code==='icms-anticipation-partial'));
@@ -234,14 +236,14 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
     record.monthlyDre=buildMonthlyDre(record.result,record.draft.year,record.rbt12Manual,record.source.period);
    });
    assert.equal(original.modelVersion,MONTHLY_MODEL_VERSION);
-   const refreshed=await refreshSimulation(actor,original._id,{});
+   const refreshed=await refreshSimulation(actor,original._id,{mode:'recalculate'});
    assert.equal(refreshed.updated,true);assert.equal(refreshed.simulation.source.sales.difal.amountCents,0);
    const staleLabel=await save(input,831,false,record=>{record.modelVersion='LEGACY_MODEL_LABEL';});
-   const repairedLabel=await refreshSimulation(actor,staleLabel._id,{});
+   const repairedLabel=await refreshSimulation(actor,staleLabel._id,{mode:'recalculate'});
    assert.equal(repairedLabel.updated,true);assert.equal(repairedLabel.simulation.modelVersion,MONTHLY_MODEL_VERSION);
    assert.deepEqual(await(await collection('simulations')).findOne(scope({_id:staleLabel._id})),staleLabel);
    await deleteSimulation(actor,refreshed.simulation._id);
-   await assert.rejects(refreshSimulation(operator,original._id,{}),code('SIMULATION_DELETED'));
+   await assert.rejects(refreshSimulation(operator,original._id,{mode:'recalculate'}),code('SIMULATION_DELETED'));
    assert.equal(await (await collection('simulations')).countDocuments(scope({parentSimulationId:original._id})),0);
    assert.deepEqual(await (await collection('simulations')).findOne(scope({_id:original._id})),original);
   });
@@ -588,13 +590,15 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.equal((await fetch(refreshUrl,{method:'POST',headers:viewerHeaders,body:'{}'})).status,403);
    assert.equal((await fetch(refreshUrl,{method:'POST',headers:{...operatorHeaders,Origin:'https://evil.example'},body:'{}'})).status,403);
    assert.equal((await fetch(refreshUrl,{method:'POST',headers:operatorHeaders,body:'{"source":{}}'})).status,400);
-   const refreshed=await fetch(refreshUrl,{method:'POST',headers:operatorHeaders,body:'{}'});
+   const opened=await(await fetch(refreshUrl,{method:'POST',headers:operatorHeaders,body:'{}'})).json();
+   assert.equal(opened.updated,false);assert.equal(opened.openStatus,'SAVED');assert.deepEqual(opened.simulation,archived);
+   const refreshed=await fetch(refreshUrl,{method:'POST',headers:operatorHeaders,body:JSON.stringify({mode:'recalculate'})});
    assert.equal(refreshed.status,200);assert.equal(refreshed.headers.get('cache-control'),'no-store');
    const response=await refreshed.json();assert.equal(response.updated,true);assert.equal(response.originalId,original._id);
    assert.equal(response.simulation.parentSimulationId,original._id);assert.equal(response.simulation.clientId,input.clientId);
    assert.equal(response.simulation.generationId,input.generationId);
    assert.deepEqual(await(await fetch(snapshotUrl,{headers:viewerHeaders})).json(),archived,'GET do original mantém o arquivo histórico imutável.');
-   const again=await(await fetch(refreshUrl,{method:'POST',headers:operatorHeaders,body:'{}'})).json();
+   const again=await(await fetch(refreshUrl,{method:'POST',headers:operatorHeaders,body:JSON.stringify({mode:'recalculate'})})).json();
    assert.equal(again.simulation._id,response.simulation._id);
    assert.equal((await fetch(url)).status,401);
    assert.equal((await fetch(url,{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},body:'{}'})).status,401);

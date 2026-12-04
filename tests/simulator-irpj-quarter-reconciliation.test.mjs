@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
 import assert from 'node:assert/strict';
 import {irpjQuarterlyFixture} from './fixtures/irpj-quarterly.mjs';
 import {calculateSimulation,calculateTax,EXAMPLE_INPUT} from '../public/simulator-engine.js';
@@ -138,16 +140,22 @@ test('December explains the captured annual LC224 reversal with the nine-row bri
   const inputs=Array.from({length:12},(_,index)=>month(index+1,index===0?2000000:0));
   const result=capturedAssessment(inputs),dec=reconcileIrpj(result,'presumed',{sourceMonth:'2025-12'}),annual=reconcileIrpj(result,'presumed');
   assert.equal(dec.available,true);assert.equal(dec.scope,'ANNUAL_ADJUSTMENT');assert.equal(dec.closure.available,true);
-  assert.equal(dec.values.irpjPreviousProvision,35500);assert.equal(dec.values.irpjTotalAssessed,34000);assert.equal(dec.values.irpjCurrentMovement,-1500);
-  assert.deepEqual(dec.componentMovements,{normal:-900,additional:-600,total:-1500});
+  assert.equal(dec.values.irpjPreviousProvision,37000);assert.equal(dec.values.irpjTotalAssessed,34000);assert.equal(dec.values.irpjCurrentMovement,-3000);
+  assert.deepEqual(dec.componentMovements,{normal:-1800,additional:-1200,total:-3000});
   assert.equal(annual.values.irpjTotalAssessed,34000);assert.equal(annual.values.irpjPreviousProvision,0);assert.equal(annual.values.irpjCurrentMovement,34000);
 });
 
-test('ambiguous annual rate reduction keeps the saved reason and never invents a numeric adjustment',()=>{
+test('December proves the proportional annual reduction against the saved monthly movements',()=>{
   const result=capturedAssessment(Array.from({length:12},(_,index)=>month(index+1,index===0?2000000:index===3?2000000:index===6?1500000:0)));
   const dec=reconcileIrpj(result,'presumed',{sourceMonth:'2025-12'});
-  assert.equal(dec.available,false);assert.match(dec.reason,/rateio da redução precisa de validação fiscal/);
-  assert.equal(dec.componentMovements,null);assert(Object.values(dec.values).every(value=>value===null));
+  assert.equal(dec.available,true,dec.reason);
+  assert.equal(dec.scope,'ANNUAL_ADJUSTMENT');
+  assert.equal(dec.values.irpjTotalAssessed,94000.02);
+  assert.equal(dec.values.irpjCurrentMovement,-4999.98);
+  assert.equal(dec.componentMovements.total,-4999.98);
+  const q1=frame(result,'2025-12','presumed').periods[0];
+  q1.lc224.exactExcessRevenue.numerator='1';
+  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2025-12'}).available,false);
 });
 
 test('uniform projection reads each quarterly movement instead of dividing annual tax by twelve',()=>{
@@ -244,4 +252,33 @@ test('CSV, display and print label provision and movement, preserving signs, sel
   const monthlyIrpj=monthly.match(/data-tax-row="irpj"[^>]*>([\s\S]*?)<\/tr>/)?.[1];
   assert.match(monthlyIrpj,/-R\$ 16\.000,00/,'O quadro de impostos mantém o estorno negativo no relatório mensal.');
   assert.deepEqual(p,before);
+});
+
+
+test('the saved LC 224 quarterly provision keeps its original 10% increase',()=>{
+  const file = new URL('./fixtures/irpj-lc224-v2.json.gz',import.meta.url);
+  const {quarter:result,annual} = JSON.parse(gunzipSync(readFileSync(file)));
+  const checked = reconcileIrpj(result,'presumed');
+  assert.equal(checked.available,true,checked.reason);
+  assert.equal(checked.values.irpjTaxBase,244000);
+  assert.equal(checked.values.irpjTotalAssessed,55000);
+  assert.equal(result.incomeTaxAssessment.regimes.presumed.provision.csllCents,2562000);
+  const previousDecember = reconcileIrpj(annual,'presumed',{sourceMonth:'2025-12'});
+  assert.equal(previousDecember.available,false);
+  assert.match(previousDecember.reason,/rateio/);
+});
+
+test('the independent IRPJ proof rejects an altered CSLL schedule or an omitted current policy',()=>{
+  const {result} = irpjQuarterlyFixture({sales:[556500,556500,556500],rents:[]});
+  const checked = reconcileIrpj(result,'presumed');
+  assert.equal(checked.available,true,checked.reason);
+  assert.equal(checked.values.irpjTotalAssessed,19195.40);
+  for (const corrupt of [
+    r=>{r.incomeTaxAssessment.regimes.presumed.periods[0].lc224.upliftRates.csllByMonth[1].rate=.2;},
+    r=>{delete r.incomeTaxAssessment.presumptionIncreasePolicy;}
+  ]) {
+    const altered = structuredClone(result);
+    corrupt(altered);
+    assert.equal(reconcileIrpj(altered,'presumed').available,false);
+  }
 });

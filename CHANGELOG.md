@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.64.0] - 2026-12-04
+
+- No Lucro Presumido, aplica o acréscimo de 20% aos coeficientes sobre a parcela de receita acima do limite de R$ 5 milhões anuais, proporcional por trimestre e atividade.
+- A memória da DRE identifica o início do acréscimo para IRPJ em janeiro de 2027 e para CSLL em março de 2027. A estimativa da CSLL do primeiro trimestre pondera as bases mensais conforme a vigência.
+
 ## [0.63.2] - 2026-12-04
 
 - Corrige para Pendente o status de itens de lote anteriormente concluídos com uma DRE incompleta. Preserva os valores e o acesso à DRE recalculada.

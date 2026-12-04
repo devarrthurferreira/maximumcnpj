@@ -2,11 +2,13 @@ import {rational,decimal,add,sub,mul,div,compare,zero,positive,total,amount,exac
 /** Quarterly income-tax provisions. No historical snapshot is recalculated here. */
 export const INCOME_TAX_ASSESSMENT_VERSION='INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD='QUARTERLY_CUMULATIVE_PROVISION';
-export const INCOME_TAX_MODEL_VERSION='1.24.0-quarterly-income-tax-cbs-ibs-base';
+export const INCOME_TAX_MODEL_VERSION='1.25.0-quarterly-income-tax-lc239-v1';
 const LIMIT=60000,LC_QUARTER=1250000,LC_ANNUAL=5000000;
 const AMOUNT_KEYS=['irpjNormalCents','irpjAdditionalCents','irpjTotalCents','csllCents'];
 const BASE_KEYS=['salesRevenue','serviceRevenue','revenue','preTax','irpjBaseWithoutIncrease','csllBaseWithoutIncrease','irpjIncrease','csllIncrease','irpjBase','csllBase','irpjAdditionalLimit','irpjBaseWithinLimit','irpjExcessBase'];
 const DEFAULT_PRESUMPTIONS={irSales:.08,irServices:.32,csSales:.12,csServices:.32};
+export const PRESUMPTION_INCREASE = 0.20;
+const previousIncrease = 0.10;
 const check=(condition,message)=>{if(!condition)throw new TypeError(message);};
 export function incomeTaxRoundCents(value){return roundedCents(decimal(value));}
 /** Exact monthly pre-tax arithmetic from captured input operands, not annual / 12. */
@@ -32,6 +34,21 @@ function sums(inputs){
     preTax:inputs.every(row=>row.actualAvailable!==false&&row.preTax!==null)?total(inputs.map(row=>decimal(row.preTaxExact??row.preTax))):null
   };
 }
+// Art. 15 of LC 239/2026 places the CSLL change inside Q1 of scenario year 2027.
+// Allocate the quarter's excess proportionally to the monthly activity bases at each rate.
+function csllUplift(inputs,year,rates){
+  const csllByMonth=[],basesByRate=new Map();
+  for(const row of inputs){
+    const rate=year===2027&&row.month<3?previousIncrease:PRESUMPTION_INCREASE;
+    csllByMonth.push({month:row.month,rate});
+    const sales=decimal(row.cbsIbsSalesBase??row.salesRevenue);
+    const services=decimal(row.cbsIbsServicesBase??row.serviceRevenue);
+    const activityBase=add(mul(sales,decimal(rates.csSales)),mul(services,decimal(rates.csServices)));
+    basesByRate.set(rate,add(basesByRate.get(rate)??zero(),activityBase));
+  }
+  const mixedNegative=basesByRate.size>1&&[...basesByRate.values()].some(base=>base.n<0n);
+  return {csllByMonth,mixedNegative,weightedBase:total([...basesByRate].map(([rate,base])=>mul(base,decimal(rate))))};
+}
 function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideExcess=null,managerialRealLossZero=false){
   const expectedMonths=[quarter*3-2,quarter*3-1,quarter*3],observedMonths=inputs.map(row=>row.month),missingMonths=expectedMonths.filter(month=>!observedMonths.includes(month));
   const complete=missingMonths.length===0,throughMonth=observedMonths.at(-1),sourceMonths=inputs.map(row=>row.sourceMonth);
@@ -54,6 +71,7 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
     // quarterly tax base is applied. A return month can reverse a provision.
     irBase=positive(add(mul(values.presumedSales,decimal(rates.irSales)),mul(values.presumedServices,decimal(rates.irServices))));
     csBase=positive(add(mul(values.presumedSales,decimal(rates.csSales)),mul(values.presumedServices,decimal(rates.csServices))));
+    const csUplift=csllUplift(inputs,year,rates);
     const priorHistoryComplete=Array.from({length:quarter-1},(_,index)=>previousPeriods.get(index+1)).every(row=>row?.complete&&row.available&&row.lc224?.carryOut!==null);
     const carryIn=quarter===1?zero():priorHistoryComplete?decimal(previousPeriods.get(quarter-1).lc224.carryOut):null;
     const allowance=carryIn===null?null:add(decimal(LC_QUARTER),carryIn);
@@ -63,7 +81,10 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
       else if(compare(revenue,decimal(LC_QUARTER))<=0)excess=zero();
     }
     lc224={applicable:year>=2026,scenarioYear:year,quarterLimit:LC_QUARTER,annualLimit:LC_ANNUAL,priorHistoryComplete,
+      upliftRates:{irpj:PRESUMPTION_INCREASE,csllByMonth:csUplift.csllByMonth,
+        csllEffective:csBase.n>0n&&!csUplift.mixedNegative?amount(div(csUplift.weightedBase,csBase)):null},
       carryIn:carryIn===null?null:amount(carryIn),allowance:allowance===null?null:amount(allowance),excessRevenue:excess===null?null:amount(excess),
+      exactExcessRevenue:excess===null?null:exact(excess),
       carryOut:allowance===null?null:amount(positive(sub(allowance,positive(revenue)))),annualAdjustmentApplied:overrideExcess!==null};
     lc224.irpjActivityBase=amount(irBase);
     lc224.csllActivityBase=amount(csBase);
@@ -71,8 +92,10 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
     if(excess===null)return pending('Histórico dos trimestres anteriores incompleto: saldo do limite da LC 224/2025 não determinado.');
     if(excess.n>0n&&(values.presumedSales.n<0n||values.presumedServices.n<0n||revenue.n<=0n))return pending('Receita líquida negativa por atividade exige conferência antes de repartir o excedente da LC 224/2025.');
     if(excess.n>0n){
-      irIncrease=mul(mul(excess,div(irBase,revenue)),decimal('0.1'));
-      csIncrease=mul(mul(excess,div(csBase,revenue)),decimal('0.1'));
+      if(csUplift.mixedNegative)return pending('A base das atividades em uma das faixas de vigência da CSLL é negativa. Confira as devoluções para repartir o excedente do trimestre.');
+      const excessShare=div(excess,revenue);
+      irIncrease=mul(excessShare,mul(irBase,decimal(PRESUMPTION_INCREASE)));
+      csIncrease=mul(excessShare,positive(csUplift.weightedBase));
     }
   }
   if(regimeId==='presumed'){irBase=add(irBase,values.financialIncome);csBase=add(csBase,values.financialIncome);}
@@ -111,24 +134,27 @@ export function presumedActivityCoefficient(assessment,activityBase){
   return assessment.periods.reduce((sum,period)=>sum+period.lc224[activityBase],0)/assessment.bases.revenue;
 }
 export const PRESUMED_COEFFICIENT_FORMULA='Base presumida das atividades, sem receitas financeiras e sem acréscimo, dividida pela receita bruta de vendas e serviços. No consolidado, a razão é informativa. Cada trimestre aplica seu próprio coeficiente.';
-export const PRESUMED_INCREASE_FORMULA='Em cada trimestre, excedente da receita bruta de vendas e serviços × coeficiente das atividades × 10%. O coeficiente divide a base presumida ajustada das atividades pela receita bruta de vendas e serviços, sem receitas financeiras.';
+export const PRESUMED_EXCESS_FORMULA='Limite de R$ 1.250.000 por trimestre, acrescido do saldo anterior conhecido. No encerramento com doze competências, o limite anual é de R$ 5 milhões. Se o excedente anual for menor que a soma dos excedentes já provisionados, o simulador o distribui na proporção desses excedentes e ajusta a diferença em dezembro.';
+export const PRESUMED_INCREASE_FORMULA='A fração da receita bruta trimestral acima do limite incide sobre as bases presumidas das atividades, sem receitas financeiras. O acréscimo relativo é de 20% para o IRPJ. Na CSLL, é de 10% em janeiro e fevereiro de 2027 e de 20% a partir de março de 2027. No trimestre de transição, o simulador reparte o excedente proporcionalmente às bases das atividades por competência.';
 function annualReview(periods,year,rates){
   const original=[1,2,3,4].map(quarter=>periods.get(quarter));
   if(original.some(period=>!period?.available||!period.complete))return null;
   const annualRevenue=total(original.flatMap(period=>period.inputs).map(row=>add(decimal(row.salesRevenue),decimal(row.serviceRevenue))));
   const annualExcess=positive(sub(annualRevenue,decimal(LC_ANNUAL)));
-  const priorExcess=original.slice(0,3).map(period=>decimal(period.lc224.excessRevenue));
-  const priorSum=total(priorExcess),reducePrior=compare(annualExcess,priorSum)<0;
-  if(reducePrior&&annualExcess.n>0n)return {periods:original,pendingReason:'Ajuste anual da LC 224/2025 pendente: o excedente anual positivo é menor que a soma dos excedentes anteriores. O rateio da redução precisa de validação fiscal; nenhum ajuste foi presumido.'};
+  const priorExcess=original.slice(0,3).map(period=>decimal(period.lc224.exactExcessRevenue));
+  const priorSum=total(priorExcess);
+  // IN RFB 2.305/2025, art. 15, § 5º: apportion the smaller annual excess to the
+  // quarters that previously exceeded the allowance, before rounding their tax components.
+  const priorShare=compare(annualExcess,priorSum)<0?div(annualExcess,priorSum):decimal(1);
+  const adjustedExcess=priorExcess.map(excess=>mul(excess,priorShare));
+  adjustedExcess.push(positive(sub(annualExcess,priorSum)));
   const revised=new Map();
   for(const [index,period] of original.entries()){
-    const excess=index===3?(reducePrior?zero():positive(sub(annualExcess,priorSum))):
-      reducePrior?zero():priorExcess[index];
-    const review=periodFor('presumed',index+1,period.inputs,year,rates,revised,excess);
+    const review=periodFor('presumed',index+1,period.inputs,year,rates,revised,adjustedExcess[index]);
     review.lc224.originalExcessRevenue=period.lc224.excessRevenue;
     revised.set(index+1,review);
   }
-  return {periods:[...revised.values()],pendingReason:''};
+  return [...revised.values()];
 }
 /**
  * Monthly DRE tax = cumulative liability of this quarter - the provision
@@ -164,6 +190,7 @@ export function assessQuarterlyIncomeTaxes({year,months,rates=DEFAULT_PRESUMPTIO
     total(ordered.map(row=>decimal(row.preTaxExact??row.preTax))):null;
   const realAnnualLossZero=signedYear!==null&&signedYear.n<=0n;
   const baseContainer={version:INCOME_TAX_ASSESSMENT_VERSION,method:INCOME_TAX_METHOD,scenarioYear:year,rounding:'HALF_UP_COMPONENT_CENTS',basis,
+    ...(regimeIds.includes('presumed')?{presumptionIncreasePolicy:'LC239_2026'}:{}),
     ...(adjustedRevenue?{presumedRevenueBasis:'CBS_IBS_BY_ACTIVITY'}:{}),
     ...(realAnnualLossZero?{realAnnualLossZero:'JAN_SEP_MANAGERIAL_V1'}:{}),
     presumptionRates:Object.fromEntries(Object.keys(DEFAULT_PRESUMPTIONS).map(key=>[key,rates[key]]))};
@@ -180,7 +207,7 @@ export function assessQuarterlyIncomeTaxes({year,months,rates=DEFAULT_PRESUMPTIO
       const review=regimeId==='presumed'&&row.month===12?annualReview(periods,year,rates):null;
       if(review){
         const previous=movements.every(value=>value!==null)?sumTaxes(movements):null;
-        assessment=aggregate(review.periods,previous,'ANNUAL_ADJUSTMENT',review.pendingReason);annualPeriods=review.periods;
+        assessment=aggregate(review,previous,'ANNUAL_ADJUSTMENT');annualPeriods=review;
       }else{
         const previous=previousByQuarter.has(quarter)?previousByQuarter.get(quarter):zeroTaxes();
         assessment=aggregate([period],previous,'QUARTER');
