@@ -1,5 +1,5 @@
 export const JAN_SEP_POLICY='JAN_SEP_V1';
-export const JAN_SEP_MODEL_VERSION='1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1';
+export const JAN_SEP_MODEL_VERSION='1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1';
 
 const check=(condition,message)=>{if(!condition)throw new TypeError(message);};
 export function analysisMonthsForYear(sourceYear){

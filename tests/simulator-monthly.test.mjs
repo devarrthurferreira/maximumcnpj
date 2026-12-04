@@ -37,7 +37,7 @@ test('CBS de 11,2% fica capturada em cada competência e soma apenas os meses Ja
  close(out.result.annualRevenue,30000);close(out.result.credits.cbs.debit,2414.07);
  close(out.result.credits.cbs.used,826.56);close(out.result.credits.cbs.due,1587.51);
  for(const regime of out.result.regimes){
-  close(regime.dre.cbsDebit,regime.id==='pure'?0:regime.id==='hybrid'?-2943.15:-2414.07);close(regime.dre.cbsUsed,regime.id==='pure'?0:826.56);
+  close(regime.dre.cbsDebit,regime.id==='pure'?0:regime.id==='hybrid'?-2950.83:-2414.07);close(regime.dre.cbsUsed,regime.id==='pure'?0:826.56);
  }
  const calendar=buildMonthlyDre(out.result,2027);
  assert.deepEqual(calendar.months.filter(row=>row.sourceMonth).map(row=>row.sourceMonth),['2025-01','2025-04','2025-09']);
@@ -221,6 +221,11 @@ test('memória anual não atribui a todo período a parcela a deduzir de uma ún
  const schedule={version:'RBT12_MONTHLY_SECTION_22_V1',source:'SIMPLES_SECTION_22',sourceSection:'2.2',pa:'02/2026',complete:true,
   rows:rows.map((row,index)=>({sourceMonth:row.sourceMonth,status:'CONFIRMED',rbt12Cents:index?36000000:18000000}))};
  const out=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',schedule);
+ const monthlyHybridDas = out.result.monthlyResults.map(({result})=>-result.regimes.find(regime=>regime.id==='hybrid').dre.das);
+ const january = 10000 / 1.113 * .04 * .845;
+ const february = 20000 / 1.113 * .0565 * .845;
+ close(monthlyHybridDas[0],january);close(monthlyHybridDas[1],february);
+ close(-out.result.regimes.find(regime=>regime.id==='hybrid').dre.das,january+february);
  for(const [id,expected] of [['simples.sales.deduction',[0,5940]],['simples.services.deduction',[0,9360]]]){
   assert.deepEqual(out.result.monthlyResults.map(row=>row.result.memory.find(item=>item.id===id).value),expected);
   assert.equal(out.result.memory.some(item=>item.id===id),false);
@@ -244,8 +249,11 @@ test('R$ 3,3 milhões com sazonalidade mantém Simples e soma mensal sem criar e
  assert(result.regimes.every(regime=>regime.available));
  assert(result.monthlyResults.every(month=>month.result.regimes[0].available));
  close(result.regimes[0].dre.das,-384600);close(result.regimes[0].dre.netProfit,2915400);
- // In the hybrid scenario the DAS ICMS share is excluded. Regular regimes exclude the full sales debit.
- close(result.regimes[1].dre.das,-324987);close(result.regimes[1].dre.netProfit,3300000-324987-317645.31-2836.14);
+ // O débito de CBS/IBS exclui a parcela de ICMS do DAS Híbrido calculada em cada base mensal.
+ const hybridDas = 324987 / 1.113;
+ close(result.regimes[1].dre.das,-hybridDas);
+ close(result.regimes[1].dre.cbsDebit,-319110.38);close(result.regimes[1].dre.ibsDebit,-2849.22);
+ close(result.regimes[1].dre.netProfit,3300000-hybridDas-319110.38-2849.22);
  close(result.regimes[2].dre.irpj,-38103.00);close(result.regimes[2].dre.csll,-32746.47);
  close(result.regimes[2].dre.netProfit,3300000-265547.45-2370.98-594000-38103.00-32746.47);
  const d=result.simplesDiagnostic;assert.equal(d.statusCode,'READY');assert.equal(d.available,true);
@@ -297,8 +305,9 @@ test('sexta faixa usa escolha local explícita e conserva motivo de cada compet�
  const outside=calculateMonthlySimulation({...draft,rbt12:4800000,icmsOutside:true},full,full.map(row=>baselineMonth(row)),'sales');
  assert(outside.result.regimes[0].available);close(outside.result.regimes[0].dre.das,-363825);
  close(outside.result.regimes[0].dre.icmsNet,-594000);close(outside.result.regimes[0].dre.netProfit,2342175);
- close(outside.result.regimes[1].dre.das,-240051.735);
- close(outside.result.regimes[1].dre.netProfit,3300000-240051.735-265547.45-2370.98-594000);
+ const hybridDas = 240051.735 / 1.113;
+ close(outside.result.regimes[1].dre.das,-hybridDas);
+ close(outside.result.regimes[1].dre.netProfit,3300000-hybridDas-265547.45-2370.98-594000);
  assert.equal(outside.result.memory.find(item=>item.id==='outside').value,'Sim');assert.equal(outside.engineInput.icmsOutside,true);
  assert(outside.result.monthlyResults.every(month=>month.result.simplesDiagnostic.icmsOutside===true));
 });

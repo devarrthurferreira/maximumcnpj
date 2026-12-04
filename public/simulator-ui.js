@@ -11,7 +11,7 @@ import {annualizeReports, projectScenario, projectDifal} from './simulator-proje
 import {renderProjectionCard} from './simulator-projection-view.js';
 import {renderRevenueReconciliationEditor} from './simulator-revenue-view.js';
 import {buildDrePresentation,dreReportMemory} from './simulator-dre.js';
-import {resolveDreVisibleRegimeIds} from './simulator-dre-visibility.js';
+import {filterDreVisibleRegimes,resolveDreVisibleRegimeIds} from './simulator-dre-visibility.js';
 import {DRE_EXPANDABLE_GROUP_KEYS,renderAnnualDre,renderDreCompleteDetails,renderDrePrintCalendar,renderDrePrintDocument} from './simulator-dre-view.js';
 import {buildDreCsv,buildDreExportPayload} from './simulator-dre-export.js';
 import {buildDrePdfRequest,fetchDrePdf} from './simulator-dre-download.js';
@@ -1048,6 +1048,7 @@ function renderResult() {
     const visible=resolveDreVisibleRegimeIds(S.dreContext.presentation,S.dreVisibleRegimeIds);
     const selected=control.checked?[...visible,id]:visible.filter(value=>value!==id);
     S.dreVisibleRegimeIds=resolveDreVisibleRegimeIds(S.dreContext.presentation,selected);
+    if(dreContextCache)delete dreContextCache.memoryHtml;
     renderResult();
     document.querySelector(`[data-dre-visible-regime="${id}"]`)?.focus({preventScroll:true});
   });
@@ -1060,8 +1061,12 @@ function formatMemory(row) {
   if(row.unit==='currency')return money(row.value);
   return esc(row.value.toLocaleString('pt-BR',{maximumFractionDigits:6}));
 }
+function visibleCalculationMemory() {
+  const presentation=S.dreContext.presentation,ids=dreVisibilityOptions().visibleRegimeIds;
+  return dreReportMemory(ids?filterDreVisibleRegimes(presentation,ids):presentation,{includeDre:true});
+}
 function memoryDetails() {
-  const memory=dreReportMemory(S.dreContext.presentation,{includeDre:true});
+  const memory=visibleCalculationMemory();
   return `<details class="card sim-memory" data-simulation-detail="memory"><summary>Memória de cálculo completa · ${memory.length} itens</summary><div data-simulation-lazy="memory"></div></details>`;
 }
 function materializeResultDetail(detail) {
@@ -1101,7 +1106,7 @@ function bindDreDetailControls(root=document){
 function memoryContent() {
   if(dreContextCache?.memoryHtml!==undefined)return dreContextCache.memoryHtml;
   const result=S.result.result,snapshot=S.snapshot;
-  const memory=dreReportMemory(S.dreContext.presentation,{includeDre:true});
+  const memory=visibleCalculationMemory();
   const sections=new Map();
   for(const row of memory){if(!sections.has(row.section))sections.set(row.section,[]);sections.get(row.section).push(row);}
   const sources=snapshot?(snapshot.taxSources||[]):TAX_SOURCES;

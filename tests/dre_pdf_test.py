@@ -199,6 +199,19 @@ class DrePdfTests(unittest.TestCase):
                         else:
                             self.assertNotIn(regime['name'], text)
 
+    def test_hybrid_das_base_uses_saved_amount_and_formula(self):
+        saved = copy.deepcopy(fixture())
+        capture = next(row for row in saved['result']['memory'] if row['id'] == 'hybrid.dasBase')
+        def page_text(regimes):
+            with pymupdf.open(stream=render(saved, regime_ids=regimes), filetype='pdf') as document:
+                self.assertEqual(document.page_count, 2)
+                return normalized(document[0].get_text())
+        prefix = 'A base do DAS do Simples Híbrido no período foi de'
+        self.assertIn(f"{prefix} R$ {amount(capture['value'])}. {capture['formula']}", page_text(['hybrid']))
+        self.assertNotIn(prefix, page_text(['pure']))
+        saved['result']['memory'].remove(capture)
+        self.assertNotIn(prefix, page_text(['hybrid']))
+
     def test_reduced_cbs_ibs_rate_is_taken_from_the_saved_calculation(self):
         script = """
 import {drePdfFixture} from './tests/fixtures/dre-pdf.mjs';

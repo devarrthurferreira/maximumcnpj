@@ -94,9 +94,53 @@ test('uma nova simulação respeita a CBS personalizada e a partilha do Simples 
   assert.match(result.warnings.find(row => row.code === 'model-period').detail, /CBS de 9,11%/);
 });
 
+test('DAS Híbrido aplica a alíquota residual de cada anexo sobre a receita dividida por 1 + CBS + IBS', () => {
+  const input = zero();
+  Object.assign(input, {salesRevenue:11130, serviceRevenue:5565, rbt12:180000});
+  const grossDas = 11130 * .04 + 5565 * .06;
+  // Faixa 1. A parcela residual é 3,38% no Anexo I e 5,064% no Anexo III.
+  for (const [cbs, ibs] of [[.112, .001], [.0448, .0004], [0, 0]]) {
+    Object.assign(input.rates, {cbs, ibs});
+    const result = calculateTax(input), divisor = 1 + cbs + ibs;
+    const sales = 11130 / divisor, services = 5565 / divisor;
+    const expectedDas = sales * .0338 + services * .05064;
+    const [pure, hybrid] = result.regimes;
+    close(memory(result, 'hybrid.dasSalesBase') / 12, sales);
+    close(memory(result, 'hybrid.dasServiceBase') / 12, services);
+    close(memory(result, 'hybrid.dasBase') / 12, sales + services);
+    close(memory(result, 'simples.hybridDas') / 12, expectedDas);
+    close(-hybrid.dre.das / 12, expectedDas);
+    close(-pure.dre.das / 12, grossDas);
+    close(hybrid.dre.revenue / 12, 16695);
+    assert.equal(result.simplesDiagnostic.rbt12, 180000);
+    assert.equal(memory(result, 'simples.band'), 1);
+    // ICMS e ISS dentro do DAS acompanham as respectivas bases e entram uma vez no cálculo de consumo.
+    close(memory(result, 'hybrid.cbsIbsIcms') / 12, sales * .04 * .34);
+    close(memory(result, 'hybrid.cbsIbsIss') / 12, services * .06 * .335);
+    if (cbs === .112) {
+      close(-hybrid.dre.das / 12, 591.20);
+      close(-hybrid.dre.cbsDebit / 12, 1653.51);
+      close(-hybrid.dre.ibsDebit / 12, 14.76);
+    }
+  }
+});
+
+test('DAS Híbrido limita vendas negativas a zero e preserva débitos locais cobrados fora do DAS', () => {
+  const input = zero();
+  Object.assign(input, {salesRevenue:-1113, serviceRevenue:5565, rbt12:180000, icmsOutside:true});
+  const result = calculateTax(input), hybrid = result.regimes.find(regime => regime.id === 'hybrid');
+  close(memory(result, 'hybrid.dasSalesBase'), 0);
+  close(memory(result, 'hybrid.dasServiceBase') / 12, 5000);
+  close(-hybrid.dre.das / 12, 5000 * (.05064 - .06 * .335));
+  close(hybrid.dre.sales / 12, -1113);
+  close(hybrid.dre.icmsNet, 0);
+  close(-hybrid.dre.iss / 12, 5565 * .05);
+  close(memory(result, 'hybrid.cbsIbsIss') / 12, 5565 * .05);
+});
+
 test('CBS de 11,20% usa o ICMS das vendas no débito e o das compras na base regular do crédito', () => {
   assert.equal(DEFAULT_RATES.cbs, .112);
-  assert.equal(MODEL_VERSION, '1.26.0-quarterly-income-tax-lc239-net-revenue-v1');
+  assert.equal(MODEL_VERSION, '1.27.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-v1');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;
@@ -113,7 +157,7 @@ test('CBS de 11,20% usa o ICMS das vendas no débito e o das compras na base reg
   close(result.credits.cbs.used, potential);
   close(result.credits.cbs.due, 804.69 * 12 - potential);
   for (const regime of result.regimes) {
-    const monthlyDebit = {pure:0, hybrid:991.06, presumed:804.69, actual:804.69}[regime.id];
+    const monthlyDebit = {pure:0, hybrid:992.60, presumed:804.69, actual:804.69}[regime.id];
     close(regime.dre.cbsDebit, -monthlyDebit * 12);
     close(regime.dre.cbsUsed, regime.id === 'pure' ? 0 : potential);
   }
@@ -453,6 +497,7 @@ for (const [index, rbt12] of [180000, 360000, 720000, 1800000, 3600000, 4800000]
     close(memory(result, 'simples.sales.cbs'), effective * cbs);
     close(memory(result, 'simples.sales.ibs'), effective * ibs);
     close(memory(result, 'simples.ipiIncluded'), input.salesRevenue * 12 * effective * ipi);
+    close(memory(result, 'hybrid.ipiIncluded'), input.salesRevenue * 12 / 1.113 * effective * ipi);
     assert.equal(result.regimes[0].available, true);
     assert.ok(result.warnings.some(warning => warning.code === 'industry-ipi'));
   });

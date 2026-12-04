@@ -54,6 +54,10 @@ test('lote exige receita documentada superior a R$ 5 milhões no ano e isola o t
   const current=simulate(rows),candidate={...original,modelVersion:current.version,result:current};
   assert.equal(presumedBaseEligibility(original),'eligible');
   assert.equal(presumedBaseEligibility(candidate),'current');
+  const previousModel='1.26.0-quarterly-income-tax-lc239-net-revenue-v1';
+  const previous={...candidate,modelVersion:previousModel,result:{...current,version:previousModel}};
+  assert.equal(presumedBaseEligibility(previous),'current','O novo DAS do Híbrido não reabre a migração do Lucro Presumido.');
+  assert.equal(presumedTaxChange(previous,candidate),'unknown');
   assert.equal(presumedTaxChange(original,candidate),'changed');
   const exact=structuredClone(rows);exact[0].fields.salesCpfCents--;
   assert.equal(presumedBaseEligibility({...candidate,source:{monthlyReports:exact},result:simulate(exact)}),'outOfScope');
@@ -67,19 +71,34 @@ test('lote exige receita documentada superior a R$ 5 milhões no ano e isola o t
   const other=structuredClone(current);
   other.regimes.find((regime:any)=>regime.id==='actual').dre.csll-=0.01;
   assert.equal(presumedTaxChange(original,{...candidate,result:other}),'unknown','O lote não pode mudar um centavo em outro regime.');
+  // The V22 comparison also protects the DAS cell when an older report includes the hybrid regime.
+  const hybridDraft={...draft,rbt12:600000,regimeSelection:{...draft.regimeSelection,selected:['hybrid','presumed','actual']}};
+  const hybridResult=calculateMonthlySimulation(hybridDraft,rows,rows.map((row:any)=>baselineMonth(row)),'sales').result;
+  const savedWithHybrid=structuredClone(original),proposedWithHybrid=structuredClone(candidate);
+  for(const snapshot of [savedWithHybrid,proposedWithHybrid]){
+    snapshot.draft=hybridDraft;
+    for(const [index,frame] of [snapshot.result,...snapshot.result.monthlyResults.map((row:any)=>row.result)].entries()){
+      const sourceFrame=index===0?hybridResult:hybridResult.monthlyResults[index-1].result;
+      frame.regimes.unshift(structuredClone(sourceFrame.regimes.find(regime=>regime.id==='hybrid')));
+    }
+  }
+  assert.equal(presumedTaxChange(savedWithHybrid,proposedWithHybrid),'changed');
+  proposedWithHybrid.result.regimes.find((regime:any)=>regime.id==='hybrid').dre.das-=0.01;
+  assert.equal(presumedTaxChange(savedWithHybrid,proposedWithHybrid),'unknown','O lote V22 não pode substituir o DAS do Híbrido.');
 });
 
 test('lote e modelos de receita líquida de IBS/CBS preservam as chaves de revisões anteriores',()=>{
   const workspace='ws',originalId='10000000-0000-4000-8000-000000000005';
   assert.equal(REPROCESS_VERSION,'PRESUMED_NET_REVENUE_2026_12_V22');
-  assert.equal(JAN_SEP_MODEL_VERSION,'1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1');
+  assert.equal(JAN_SEP_MODEL_VERSION,'1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1');
   for(const [revision,model] of [
     ['QUARTERLY_INCOME_TAX_2026_11_V15','1.20.0-quarterly-income-tax-available-months'],
     ['QUARTERLY_INCOME_TAX_2026_11_V16','1.20.1-quarterly-income-tax-available-months-loss-zero'],
     ['QUARTERLY_INCOME_TAX_2026_11_V17','1.21.0-quarterly-income-tax-available-months-financial'],
     ['ICMS_NFCE_INTERNA_2026_11_V19','1.23.0-quarterly-income-tax-available-months-nfce-interna'],
     ['CBS_IBS_BASE_2026_12_V20','1.24.0-quarterly-income-tax-available-months-cbs-ibs-base'],
-    ['LC239_PRESUMED_INCOME_2026_12_V21','1.25.0-quarterly-income-tax-available-months-lc239-v1']
+    ['LC239_PRESUMED_INCOME_2026_12_V21','1.25.0-quarterly-income-tax-available-months-lc239-v1'],
+    ['PRESUMED_NET_REVENUE_2026_12_V22','1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1']
   ]){
     const old=digest(JSON.stringify([workspace,originalId,revision,model]));
     const priorId=`${old.slice(0,8)}-${old.slice(8,12)}-5${old.slice(13,16)}-a${old.slice(17,20)}-${old.slice(20,32)}`;

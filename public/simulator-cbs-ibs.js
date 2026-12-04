@@ -5,11 +5,16 @@ export function localTaxAmount(base, rate) {
   return amount(mul(decimal(base), decimal(rate)));
 }
 
-/** One competence, at the fixed total price used for the Maximum scenario. */
-export function consumptionRevenue(input, icms, iss) {
+/** The same monthly, unrounded tax-exclusive price feeds the hybrid DAS and the consumption taxes. */
+export function revenueBeforeConsumption(input) {
   const divisor = add(decimal(1), add(decimal(input.rates.cbs), decimal(input.rates.ibs)));
-  const sales = sub(div(decimal(input.salesRevenue), divisor), decimal(icms));
-  const services = sub(div(decimal(input.serviceRevenue), divisor), decimal(iss));
+  return {sales:div(decimal(input.salesRevenue), divisor), services:div(decimal(input.serviceRevenue), divisor)};
+}
+
+/** Subtract local taxes from the tax-exclusive price before calculating the output debits. */
+export function consumptionRevenue(input, icms, iss, revenue = revenueBeforeConsumption(input)) {
+  const sales = sub(revenue.sales, decimal(icms));
+  const services = sub(revenue.services, decimal(iss));
   // Allocate the cent of rounding to services so the activities reconcile to
   // the single division of total revenue. Preserve returns for the quarter.
   const signedCents = roundedCents(add(sales, services));

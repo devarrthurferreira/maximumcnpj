@@ -1,5 +1,6 @@
 import {test,expect} from '@playwright/test';
 import {drePdfFixture} from '../fixtures/dre-pdf.mjs';
+import {irpjQuarterlyFixture} from '../fixtures/irpj-quarterly.mjs';
 import {expectConsolidatedDre} from './dre-controls.ts';
 
 test('DRE parcial abre sem exigir relatórios ausentes e direciona ao setor pendente',async({page})=>{
@@ -142,4 +143,19 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
   expect(errors).toEqual([]);
   expect(JSON.stringify(saved)).toBe(before);
+});
+
+
+test('a linha Simples do Híbrido mostra o DAS sobre a receita dividida no demonstrativo e na impressão',async({page})=>{
+  const saved=irpjQuarterlyFixture({sales:[11130],services:[5565],rbt12:180000,rents:[]});
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{user:{_id:'synthetic',role:'viewer',name:'Conferência do DAS'}}}));
+  await page.route('**/api/v4/simulations/'+saved._id,route=>route.fulfill({json:saved}));
+  await page.goto('/simulator.html?simulation='+saved._id);
+  await expectConsolidatedDre(page);
+  const das='#dre-demonstrativo [data-dre-row="das"] td';
+  await expect(page.locator(das).nth(0)).toHaveText('-R$ 779,10');
+  await expect(page.locator(das).nth(1)).toHaveText('-R$ 591,20');
+  await page.evaluate(()=>{window.print=()=>{};});
+  await page.locator('#print-dre').click();
+  await expect(page.locator('#dre-print-document .dre-final-page').last().locator('[data-dre-row="das"] td').nth(1)).toHaveText('-R$ 591,20');
 });

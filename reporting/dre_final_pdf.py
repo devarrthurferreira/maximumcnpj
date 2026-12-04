@@ -133,6 +133,12 @@ def render_final_pdf(model, letterhead):
                                 'incidem sobre a base de CBS/IBS de cada atividade.')
             top -= paragraph(formula, LEFT, top, WIDTH, 7, color=MUTED) + 3
         top -= 4
+    hybrid_base = next((entry for entry in model.memory() if entry.get('id') == 'hybrid.dasBase'
+                        and entry.get('unit') == 'currency' and finite(entry.get('value')) and entry['value'] >= 0
+                        and entry.get('formula')), None)
+    if hybrid_base:
+        formula = f"A base do DAS do Simples Híbrido no período foi de {money(hybrid_base['value'])}. {hybrid_base['formula']}"
+        top -= paragraph(formula, LEFT, top, WIDTH, 7, color=MUTED) + 4
     fiscal_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') in ('icms-anticipation-partial', 'partial-fiscal-coverage', 'rbt12-partial-coverage')), None)
     # Preserve a full blank row between tax burden and operating indicators.
     top = table(top, model.tax_rows(), taxes=True, body_height=top - BOTTOM - (115 if fiscal_warning else 65))

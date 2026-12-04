@@ -1123,7 +1123,9 @@ class DreModel:
         pending = {row['id']: row for row in self.regimes if not row['available']}
         simples = bool(selected & {'pure', 'hybrid'})
         missing_rbt12 = (self.snapshot.get('rbt12Source') or self.result.get('rbt12Source')) == 'NOT_PROVIDED'
-        for entry in self.result.get('memory', []):
+        entries = self.result.get('memory', [])
+        separate_hybrid_das = any(entry.get('id') == 'hybrid.dasBase' for entry in entries)
+        for entry in entries:
             identifier = str(entry.get('id') or '')
             match = re.match(r'(?:(?:dre|summary)\.|difal\.(?:option|operations|status)\.)(pure|hybrid|presumed|actual)(?:\.|$)', identifier)
             regime = match.group(1) if match else identifier.split('.')[0] if identifier.startswith(('presumed.', 'actual.', 'hybrid.')) else None
@@ -1133,7 +1135,7 @@ class DreModel:
                 continue
             if not simples and (identifier.startswith(('simples.', 'difal.', 'icmsAnticipation.')) or identifier in ('rbt12', 'sublimit', 'simplesLimit', 'outside', 'payroll.simple')):
                 continue
-            if identifier == 'simples.pureDas' and 'pure' not in selected:
+            if (identifier == 'simples.pureDas' or (identifier == 'simples.ipiIncluded' and separate_hybrid_das)) and 'pure' not in selected:
                 continue
             if identifier in ('simples.hybridDas', 'simples.cbsRemoved', 'simples.ibsRemoved') and 'hybrid' not in selected:
                 continue

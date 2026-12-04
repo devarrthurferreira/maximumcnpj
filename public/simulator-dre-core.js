@@ -77,6 +77,13 @@ export function dreRegimeStatuses(presentation,{sourceMonth=null}={}) {
   });
 }
 
+export function dreHybridDasBase(presentation) {
+  if(!presentation.regimes.some(regime=>regime.id==='hybrid'&&regime.available))return null;
+  const entry=unique(presentation.report?.memory,'id','hybrid.dasBase');
+  return entry?.unit==='currency'&&finite(entry.value)&&entry.value>=0&&typeof entry.formula==='string'&&entry.formula
+    ? {value:entry.value,formula:entry.formula} : null;
+}
+
 /** Historical unsupported Simples calculations are never promoted to confirmed payable amounts. */
 export function dreReportMemory(presentation,{includeDre=false}={}) {
   const ids=(presentation?.regimes||[]).map(regime=>regime.id);
@@ -85,7 +92,9 @@ export function dreReportMemory(presentation,{includeDre=false}={}) {
   const simplesPending=(presentation?.regimes||[]).some(regime=>['pure','hybrid'].includes(regime.id)&&regime.available!==true);
   const missingRbt12=presentation?.rbt12Source==='NOT_PROVIDED';
   const unavailable=new Map((presentation?.regimes||[]).filter(regime=>regime.available!==true).map(regime=>[regime.id,regime]));
-  return (presentation?.report?.memory||[]).filter(item=>(selection===undefined||regimeMemoryApplies(item.id,selection))&&(includeDre||!/^dre\.|^summary\./.test(item.id))).map(item=>{
+  const entries=presentation?.report?.memory||[];
+  const separateHybridDas=entries.some(item=>item.id==='hybrid.dasBase');
+  return entries.filter(item=>(selection===undefined||regimeMemoryApplies(item.id,selection,separateHybridDas))&&(includeDre||!/^dre\.|^summary\./.test(item.id))).map(item=>{
     const key=/^dre\.[^.]+\.(revenue|netRevenue)$/.exec(item.id)?.[1];
     const label=key==='revenue'?'Receita total utilizada':key==='netRevenue'?'Receita após deduções tributárias':item.label;
     const regimeId=item.id.startsWith('hybrid.')?'hybrid':/^(?:dre|summary)\.([^.]+)\./.exec(item.id)?.[1];

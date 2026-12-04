@@ -1,5 +1,6 @@
 import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
-import {consumptionPurchase,consumptionRevenue,localTaxAmount,revenueAfterConsumptionDebits} from './simulator-cbs-ibs.js';
+import {consumptionPurchase,consumptionRevenue,localTaxAmount,revenueAfterConsumptionDebits,revenueBeforeConsumption} from './simulator-cbs-ibs.js';
+import {amount,decimal,exact,mul,positive as positiveDecimal} from './simulator-decimal.js';
 import {parseIcmsOperations,projectIcmsOperations} from './simulator-icms.js';
 import {REGIME_IDS,REGIME_LABELS,parseRegimeSelection,resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
 
@@ -788,23 +789,37 @@ export function calculateTax(rawInput) {
     const icmsRemoved = input.icmsOutside ? taxableSales * salesIcmsEffective : 0;
     const issRemoved = input.icmsOutside ? annual.services * serviceIssEffective : 0;
     const pureDas = salesDas - icmsRemoved + serviceDas - issRemoved;
-    const cbsRemoved = taxableSales * salesCbsEffective + annual.services * serviceCbsEffective;
-    const ibsRemoved = taxableSales * salesIbsEffective + annual.services * serviceIbsEffective;
-    const hybridDas = positive(pureDas - cbsRemoved - ibsRemoved);
+    const taxExclusive = revenueBeforeConsumption(input);
+    const hybridSales = positiveDecimal(taxExclusive.sales);
+    const hybridSalesBase = amount(hybridSales) * MONTHS;
+    const hybridServiceBase = amount(taxExclusive.services) * MONTHS;
+    const hybridSalesRate = salesEffective + salesLocalSupplement - salesCbsEffective - salesIbsEffective - (input.icmsOutside ? salesIcmsEffective : 0);
+    const hybridServiceRate = serviceEffective + serviceLocalSupplement - serviceCbsEffective - serviceIbsEffective - (input.icmsOutside ? serviceIssEffective : 0);
+    const hybridDas = positive(hybridSalesBase * hybridSalesRate + hybridServiceBase * hybridServiceRate);
+    const cbsRemoved = hybridSalesBase * salesCbsEffective + hybridServiceBase * serviceCbsEffective;
+    const ibsRemoved = hybridSalesBase * salesIbsEffective + hybridServiceBase * serviceIbsEffective;
+    const hybridSection = 'DAS do Simples Híbrido';
+    add('hybrid.dasSalesBase', hybridSection, 'Base de vendas do DAS Híbrido',
+      'Máximo(0, vendas após devoluções) ÷ (1 + CBS efetiva + IBS efetivo).', hybridSalesBase);
+    add('hybrid.dasServiceBase', hybridSection, 'Base de serviços do DAS Híbrido',
+      'Receita de serviços ÷ (1 + CBS efetiva + IBS efetivo).', hybridServiceBase);
+    add('hybrid.dasBase', hybridSection, 'Base de cálculo do DAS Híbrido',
+      'Por atividade, receita após devoluções ÷ (1 + CBS efetiva + IBS efetivo). Vendas com saldo negativo entram com base zero no DAS.',
+      hybridSalesBase + hybridServiceBase);
     // The hybrid uses the ICMS/ISS actually embedded in its DAS unless local taxes are outside it.
     // Regular regimes exclude the ICMS debit before using purchase credits.
     const monthlyIcms = icmsProjection ? icmsProjection.debitCents / 100 : localTaxAmount(positive(input.salesRevenue), input.rates.icms);
     const monthlyIss = localTaxAmount(input.serviceRevenue, input.rates.iss);
-    const regularBasis = consumptionRevenue(input, monthlyIcms, monthlyIss);
+    const regularBasis = consumptionRevenue(input, monthlyIcms, monthlyIss, taxExclusive);
     const presumedRevenues = revenueAfterConsumptionDebits(input, regularBasis);
     if (regimeSelection.selected.includes('presumed')) {
       const allocation = 'Cada débito mensal de CBS e IBS das saídas é repartido entre as bases positivas de vendas e serviços. O arredondamento de cada tributo é conciliado nos serviços.';
       add('presumed.salesRevenueAfterDebits', 'Lucro Presumido', 'Receita de vendas para a presunção', 'Vendas após devoluções menos os débitos de CBS e IBS atribuídos às vendas. ' + allocation, presumedRevenues.presumedSalesRevenue * MONTHS);
       add('presumed.serviceRevenueAfterDebits', 'Lucro Presumido', 'Receita de serviços para a presunção', 'Receita de serviços menos os débitos de CBS e IBS atribuídos aos serviços. ' + allocation, presumedRevenues.presumedServiceRevenue * MONTHS);
     }
-    const hybridIcms = input.icmsOutside ? monthlyIcms : localTaxAmount(positive(input.salesRevenue), salesIcmsEffective);
-    const hybridIss = input.icmsOutside ? monthlyIss : localTaxAmount(input.serviceRevenue, serviceIssEffective);
-    const hybridBasis = consumptionRevenue(input, hybridIcms, hybridIss);
+    const hybridIcms = input.icmsOutside ? decimal(monthlyIcms) : mul(hybridSales, decimal(salesIcmsEffective));
+    const hybridIss = input.icmsOutside ? decimal(monthlyIss) : mul(taxExclusive.services, decimal(serviceIssEffective));
+    const hybridBasis = consumptionRevenue(input, exact(hybridIcms), exact(hybridIss), taxExclusive);
     const hasRegularRegime = regimeSelection.selected.some(id => id === 'presumed' || id === 'actual');
     credits.cbs = apportion(regularBasis.cbs * MONTHS, cbsPotential);
     credits.ibs = apportion(regularBasis.ibs * MONTHS, ibsPotential);
@@ -814,7 +829,7 @@ export function calculateTax(rawInput) {
     }
     for (const [id, basis, icmsExcluded, issExcluded, label] of [
       ['regular', regularBasis, monthlyIcms, monthlyIss, 'Presumido/Real'],
-      ['hybrid', hybridBasis, hybridIcms, hybridIss, 'Simples Híbrido']
+      ['hybrid', hybridBasis, amount(hybridIcms), amount(hybridIss), 'Simples Híbrido']
     ]) {
       if (id === 'regular' ? !hasRegularRegime : !regimeSelection.selected.includes('hybrid')) continue;
       const section = `Base de CBS/IBS · ${label}`;
@@ -840,7 +855,9 @@ export function calculateTax(rawInput) {
         add(`${key}.due`, section, `${name} líquido a recolher`, 'Débito − crédito utilizado; nunca imposto negativo', credit.due);
         add(`${key}.balance`, section, `Saldo credor potencial de ${name}`, 'Máximo(0; crédito potencial − crédito utilizado). Não integra lucro ou restituição automática.', credit.balance);
     }
-    const ipiIncluded = taxableSales * salesEffective * (salesBand?.ipiShare ?? 0);
+    const ipiRate = salesEffective * (salesBand?.ipiShare ?? 0);
+    if (input.salesAnnex === 2) add('hybrid.ipiIncluded', hybridSection, 'IPI incluído no DAS Híbrido do Anexo II',
+      'Base de vendas do DAS Híbrido × alíquota efetiva do anexo × participação do IPI.', hybridSalesBase * ipiRate);
     add('simples.band', 'Simples Nacional', 'Faixa pela RBT12 total', 'Primeiro teto que comporta a RBT12; 0 significa sem faixa válida.', bandIndex + 1, 'number');
     for (const [prefix, annex, band, effective] of [
         [
@@ -934,28 +951,24 @@ export function calculateTax(rawInput) {
         [
             'cbsRemoved',
             'CBS retirada no Híbrido',
-            'Máximo(0; vendas anuais) × CBS efetiva de vendas + serviços anuais × CBS efetiva de serviços',
+            'Base de vendas do DAS Híbrido × parcela CBS do anexo de vendas + base de serviços do DAS Híbrido × parcela CBS do anexo de serviços.',
             cbsRemoved
         ],
         [
             'ibsRemoved',
             'IBS retirado no Híbrido',
-            'Máximo(0; vendas anuais) × IBS efetivo de vendas + serviços anuais × IBS efetivo de serviços',
+            'Base de vendas do DAS Híbrido × parcela IBS do anexo de vendas + base de serviços do DAS Híbrido × parcela IBS do anexo de serviços.',
             ibsRemoved
         ],
         [
             'hybridDas',
             'DAS residual do Simples Híbrido',
-            'Máximo(0; DAS Puro − CBS retirada − IBS retirado)',
+            'Na simulação da Maximum, cada atividade usa sua base do DAS Híbrido × alíquota residual do anexo pela RBT12 da competência. A alíquota residual exclui as parcelas de CBS e IBS e, quando recolhidos fora do DAS, o ICMS ou o ISS.',
             hybridDas
-        ],
-        [
-            'ipiIncluded',
-            'IPI incluído no DAS do Anexo II',
-            'Máximo(0; vendas anuais) × efetiva × participação IPI; já no DAS, sem nova soma.',
-            ipiIncluded
         ]
     ])add(`simples.${id}`, 'Simples Nacional', label, formula, value);
+    if (regimeSelection.selected.includes('pure')) add('simples.ipiIncluded', 'Simples Nacional', 'IPI incluído no DAS do Simples Puro',
+      'Máximo(0, vendas anuais) × alíquota efetiva do anexo × participação do IPI.', taxableSales * ipiRate);
     // Follow the captured DRE's grouping for the displayed float. The separate
     // rational below supplies the exact decimal base, including half-cent ties.
     const regularGrossProfit=(revenue-credits.cbs.debit-credits.ibs.debit-credits.icms.due-iss)-cmv+credits.cbs.used+credits.ibs.used;
@@ -1254,7 +1267,7 @@ export function calculateTax(rawInput) {
         const simplesCalculation=item.id.startsWith('simples.')&&
           (missingRbt12?!['simples.revenueReference','simples.diagnostic','simples.action'].includes(item.id):
           !['simples.band','simples.revenueReference','simples.diagnostic','simples.action'].includes(item.id)&&!/^simples\.(sales|services)\.annex$/.test(item.id));
-        if(regimeAmount||simplesCalculation||item.id.startsWith('hybrid.cbsIbs'))Object.assign(item,{unit:'text',value:'Conferência necessária',availability:'UNAVAILABLE',
+        if(regimeAmount||simplesCalculation||item.id.startsWith('hybrid.'))Object.assign(item,{unit:'text',value:'Conferência necessária',availability:'UNAVAILABLE',
           formula:`Sem valor confirmado para este cenário: ${simpleStatus}`});
       }
     }

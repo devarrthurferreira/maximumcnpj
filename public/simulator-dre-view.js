@@ -1,4 +1,4 @@
-import {unifiedDreRows,dreDifalNotes,dreReportCoverage,dreRegimeStatuses,dreReportMemory} from './simulator-dre.js';
+import {unifiedDreRows,dreDifalNotes,dreReportCoverage,dreRegimeStatuses,dreReportMemory,dreHybridDasBase} from './simulator-dre.js';
 import {readDreValue,buildDreSummary,buildDreExecutiveSummary,buildDreEvolution} from './simulator-dre-summary.js';
 import {requiresSimplesReference} from './regime-selection.js';
 import {renderCommercialComposition} from './simulator-commercial-view.js';
@@ -130,13 +130,19 @@ function irpjReconciliation({presentation,columns,showPercent}){
 }
 function finalReconciliations(options){return options.presentation.taxStatement?revenueReconciliation(options):irpjReconciliation(options)+revenueReconciliation(options)+icmsReconciliation(options);}
 
+function hybridDasPeriodNote(presentation){
+  const base=dreHybridDasBase(presentation);
+  return base?`A base do DAS do Simples Híbrido no período foi de ${money(base.value)}. ${base.formula}`:'';
+}
 function consumptionBaseDetails(presentation,columns,showPercent){
   const row=presentation.taxStatement?.consumptionBase;
   if(!row||!columns.some(column=>column.id!=='pure'))return '';
   const notes=['Receita ÷ (1 + CBS efetiva + IBS efetivo), menos ICMS sobre vendas e ISS sobre serviços. A base mínima é zero.'];
   if(columns.some(column=>column.id==='hybrid'))notes.push('No Híbrido, a exclusão usa a parcela de ICMS e ISS no DAS ou o débito externo, conforme a opção do cenário.');
   if(columns.some(column=>column.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)notes.push(presentation.taxStatement.presumedRevenueNote);
-  return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row],label:'Base gerencial de CBS/IBS por regime'})}</section>`;
+  const hybridNote=columns.some(column=>column.id==='hybrid')&&columns.every(column=>column.mode==='annual')
+    ? hybridDasPeriodNote(presentation) : '';
+  return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row],label:'Base gerencial de CBS/IBS por regime'})}</section>${hybridNote?`<p>${esc(hybridNote)}</p>`:''}`;
 }
 /** A separate sibling statement; amounts and signs come directly from captured presentation rows. */
 function taxStatement({presentation,columns,showPercent=false,sourceMonth=null,screen=false,year=null,controls=''}){
@@ -306,7 +312,7 @@ function finalPrintDocument(presentation,company,year){
   const header=`<header class="dre-final-identification"><h1>Simulador Reforma Tributária</h1><h2>${esc(company.name||'Empresa')}</h2><p>${company.code?'Código '+esc(company.code)+' · ':''}${company.cnpj?'CNPJ '+esc(company.cnpj)+' · ':''}Jan–Set / ${esc(presentation.analysisPeriod.sourceYear)} · Cenário ${esc(year)}</p></header>`;
   const pending=presentation.regimes.filter(regime=>regime.available!==true).map(regime=>regime.name+': '+(regime.status?.length>180?'Cálculo pendente em uma ou mais competências. Confira os motivos por mês na análise.':regime.status||'Cálculo pendente')).join(' · ');
   const partialWarning=presentation.report?.warnings?.find(item=>item.code==='analysis-partial-sectors');
-  return `<section id="dre-print-document" class="sim-dre dre-complete dre-print-document dre-final-print"><section class="dre-final-page">${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}<p class="dre-final-note">${esc(presentation.taxStatement.note)} ${columns.some(column=>column.id==='presumed')?esc(presentation.taxStatement.presumedRevenueNote||''):''} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p><footer>1 / 2</footer></section><section class="dre-final-page">${letterhead}${header}<p>DEMONSTRAÇÃO DO RESULTADO</p><h2>DRE - Consolidado</h2>${table({presentation,columns,showPercent:false,indicatorLabel:'Valores em R$'})}<p class="dre-final-note">${esc(presentation.statement.note)} — indica indisponível. ${esc(dreReportCoverage(presentation).label)}</p><footer>2 / 2</footer></section></section>`;
+  return `<section id="dre-print-document" class="sim-dre dre-complete dre-print-document dre-final-print"><section class="dre-final-page">${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}<p class="dre-final-note">${esc(presentation.taxStatement.note)} ${esc(hybridDasPeriodNote(presentation))} ${columns.some(column=>column.id==='presumed')?esc(presentation.taxStatement.presumedRevenueNote||''):''} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p><footer>1 / 2</footer></section><section class="dre-final-page">${letterhead}${header}<p>DEMONSTRAÇÃO DO RESULTADO</p><h2>DRE - Consolidado</h2>${table({presentation,columns,showPercent:false,indicatorLabel:'Valores em R$'})}<p class="dre-final-note">${esc(presentation.statement.note)} — indica indisponível. ${esc(dreReportCoverage(presentation).label)}</p><footer>2 / 2</footer></section></section>`;
 }
 /** January–September always opens the complete statement, using captured cells only. */
 function renderJanSepDre({presentation,calendar,year,showPercent=false,reportPeriod='complete',visibleRegimeIds,expandedDreGroups=DRE_EXPANDABLE_GROUP_KEYS}){

@@ -53,6 +53,17 @@ process.stdout.write(JSON.stringify(s));
 
 
 class DreModelTests(unittest.TestCase):
+    def test_hybrid_view_shows_its_industrial_ipi_and_preserves_the_historical_shared_entry(self):
+        saved = copy.deepcopy(fixture())
+        memory = saved['result']['memory']
+        pure = next(entry for entry in memory if entry['id'] == 'simples.ipiIncluded')
+        memory.append(dict(pure, id='hybrid.ipiIncluded', value=12.34))
+        def ipi_ids():
+            return [entry['id'] for entry in model(saved, regimeIds=['hybrid']).memory() if entry['id'].endswith('.ipiIncluded')]
+        self.assertEqual(ipi_ids(), ['hybrid.ipiIncluded'])
+        saved['result']['memory'] = [entry for entry in memory if entry['id'] not in ('hybrid.dasBase', 'hybrid.ipiIncluded')]
+        self.assertEqual(ipi_ids(), ['simples.ipiIncluded'])
+
     def same(self, value, reference):
         if reference is None:
             self.assertIsNone(value)

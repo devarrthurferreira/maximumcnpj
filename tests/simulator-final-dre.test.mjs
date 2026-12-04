@@ -112,6 +112,38 @@ test('DRE, impressão e CSV exibem os novos nomes também ao abrir uma versão s
     }
   }
 });
+test('DRE, impressão e CSV exibem a base capturada do DAS apenas para o Híbrido visível',()=>{
+  const saved=drePdfFixture(),capture=saved.result.memory.find(item=>item.id==='hybrid.dasBase');
+  assert.match(capture.formula,/receita após devoluções ÷ \(1 \+ CBS efetiva \+ IBS efetivo\)/);
+  const options={calendar:saved.monthlyDre,year:saved.year,company:saved.company};
+  const documents=visibleRegimeIds=>{
+    const presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
+    const params={...options,presentation,visibleRegimeIds};
+    return [renderAnnualDre(params),renderDrePrintDocument(params),buildDreCsv(params)];
+  };
+  const value=capture.value.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const [screen,printed,csv]=documents(['hybrid']);
+  for(const text of [screen,printed,csv])assert(text.includes(capture.formula));
+  for(const text of [screen,printed])assert(text.includes('A base do DAS do Simples Híbrido no período foi de R$ '+value));
+  assert(csv.includes('"Base do DAS do Simples Híbrido no período";'+value.replaceAll('.','')+';'));
+  for(const text of documents(['pure']))assert(!text.includes('DAS do Simples Híbrido no período'));
+  saved.result.memory=saved.result.memory.filter(item=>item.id!==capture.id);
+  for(const text of documents(['hybrid']))assert(!text.includes('DAS do Simples Híbrido no período'));
+});
+
+test('somente a parcela de IPI do regime visível aparece na memória industrial',()=>{
+  const saved=drePdfFixture();
+  saved.draft.salesAnnex=2;
+  Object.assign(saved,calculateMonthlySimulation(saved.draft,saved.source.monthlyReports,saved.monthlyInputs,saved.source.sales.jobId,null,saved.analysisPeriod));
+  const presentation=buildDrePresentation({...saved,calendar:buildMonthlyDre(saved.result,saved.year,saved.rbt12Manual)});
+  const csv=()=>buildDreCsv({presentation,visibleRegimeIds:['hybrid']});
+  assert(csv().includes('IPI incluído no DAS Híbrido do Anexo II'));
+  assert(!csv().includes('IPI incluído no DAS do Simples Puro'));
+  presentation.report.memory=presentation.report.memory.filter(item=>!item.id.startsWith('hybrid.das')&&item.id!=='hybrid.ipiIncluded');
+  presentation.report.memory.find(item=>item.id==='simples.ipiIncluded').label='IPI incluído no DAS do Anexo II';
+  assert(csv().includes('IPI incluído no DAS do Anexo II'));
+});
+
 test('DRE e impressão mantêm o aviso de setor ausente junto aos resultados',()=>{
   const saved=scenario();
   saved.result.warnings.push({code:'analysis-partial-sectors',title:'DRE sem Fiscal',detail:'Os valores fiscais não foram confirmados.'});

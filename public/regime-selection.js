@@ -29,7 +29,7 @@ export function requiresSimplesReference(value) {
 }
 
 /** A stored memory entry must never expose calculations for an unselected regime. */
-export function regimeMemoryApplies(id, selection) {
+export function regimeMemoryApplies(id, selection, separateHybridDas=false) {
   const selected=resolveRegimeSelection(selection).selected,simples=selected.some(id=>id==='pure'||id==='hybrid');
   const regime=/^(?:(?:dre|summary)\.|difal\.(?:option|operations|status)\.)(pure|hybrid|presumed|actual)(?:\.|$)/.exec(id)?.[1];
   if(regime&&!selected.includes(regime))return false;
@@ -38,7 +38,7 @@ export function regimeMemoryApplies(id, selection) {
   if(/^presumed\./.test(id)&&!selected.includes('presumed'))return false;
   if(/^actual\./.test(id)&&!selected.includes('actual'))return false;
   if(!simples&&(/^(?:simples\.|difal\.|icmsAnticipation\.)/.test(id)||['rbt12','sublimit','simplesLimit','outside','payroll.simple'].includes(id)))return false;
-  if(id==='simples.pureDas'&&!selected.includes('pure'))return false;
+  if((id==='simples.pureDas'||(id==='simples.ipiIncluded'&&separateHybridDas))&&!selected.includes('pure'))return false;
   if(['simples.hybridDas','simples.cbsRemoved','simples.ibsRemoved'].includes(id)&&!selected.includes('hybrid'))return false;
   if(/^rate\.(?:irSales|csSales|irServices|csServices)$/.test(id)&&!selected.includes('presumed'))return false;
   if(['rate.payroll','payroll.regular'].includes(id)&&!selected.some(id=>id==='presumed'||id==='actual'))return false;

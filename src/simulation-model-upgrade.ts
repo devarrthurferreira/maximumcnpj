@@ -10,7 +10,12 @@ import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
 
 const oldModels=new Set(['1.24.0-quarterly-income-tax-cbs-ibs-base','1.24.0-quarterly-income-tax-available-months-cbs-ibs-base',
   '1.25.0-quarterly-income-tax-lc239-v1','1.25.0-quarterly-income-tax-available-months-lc239-v1']);
-const newModels=new Set<string>([MONTHLY_MODEL_VERSION,JAN_SEP_MODEL_VERSION]);
+// The V22 batch considers a saved DRE current as soon as it uses the net-revenue presumption.
+// A subsequent change to the hybrid DAS does not authorize replacing that DRE.
+const netPresumptionModels=new Set<string>([
+  '1.26.0-quarterly-income-tax-lc239-net-revenue-v1','1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1',
+  MONTHLY_MODEL_VERSION,JAN_SEP_MODEL_VERSION
+]);
 const batchId=(version:string)=>'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,version]));
 
 /** Pending snapshots may live under their original ID or under the last batch's replacement. */
@@ -65,7 +70,7 @@ function documentedRevenueCents(snapshot:Doc,root:any):number|null{
 export function presumedBaseEligibility(snapshot:Doc):'eligible'|'outOfScope'|'current'|'unknown'{
   const result=snapshot.result;
   if(![2027,2028].includes(snapshot.year)||!result||snapshot.modelVersion!==result.version||
-     !(oldModels.has(snapshot.modelVersion)||newModels.has(snapshot.modelVersion))||!Array.isArray(result.regimes)||!result.regimes.length)return 'unknown';
+     !(oldModels.has(snapshot.modelVersion)||netPresumptionModels.has(snapshot.modelVersion))||!Array.isArray(result.regimes)||!result.regimes.length)return 'unknown';
   if(!result.regimes.some((regime:any)=>regime?.id==='presumed')){
     const selection=snapshot.draft?.regimeSelection?.selected;
     return Array.isArray(selection)&&!selection.includes('presumed')&&selection.length===result.regimes.length&&
@@ -76,7 +81,7 @@ export function presumedBaseEligibility(snapshot:Doc):'eligible'|'outOfScope'|'c
   const cents=documentedRevenueCents(snapshot,frames[0]);
   if(cents===null)return 'unknown';
   if(cents<=500_000_000)return 'outOfScope';
-  return newModels.has(snapshot.modelVersion)?'current':'eligible';
+  return netPresumptionModels.has(snapshot.modelVersion)?'current':'eligible';
 }
 
 // A replacement may change only the presumed income taxes and the resulting net profit.
@@ -105,7 +110,7 @@ const taxAmounts=(frame:any)=>{
     periods:taxes.periods.map((period:any)=>({id:period.periodId,provision:period.provision}))};
 };
 export function presumedTaxChange(original:Doc,candidate:Doc):'changed'|'unchanged'|'unknown'{
-  if(!oldModels.has(original.modelVersion)||!newModels.has(candidate.modelVersion)||candidate.result?.version!==candidate.modelVersion||
+  if(!oldModels.has(original.modelVersion)||!netPresumptionModels.has(candidate.modelVersion)||candidate.result?.version!==candidate.modelVersion||
      candidate.result?.incomeTaxAssessment?.presumedRevenueBasis!=='REVENUE_LESS_CBS_IBS_DEBITS')return 'unknown';
   const before=taxFrames(original),after=taxFrames(candidate);
   if(!before||!after||!isDeepStrictEqual(before[0].sourceMonths,after[0].sourceMonths)||

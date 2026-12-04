@@ -1,4 +1,12 @@
-# Maximum CNPJ · v0.65.0
+# Maximum CNPJ · v0.66.0
+
+Na linha **Simples** da coluna **Simples Híbrido**, a simulação divide a receita tributável de vendas e serviços da competência por **(1 + alíquota efetiva de CBS + alíquota efetiva de IBS)**. Depois aplica a cada atividade a parcela da alíquota do Simples que permanece no DAS, conforme o anexo e a RBT12 usada na competência.
+
+Com R$ 11.130,00 de vendas, CBS de 11,20% e IBS de 0,10%, a base do DAS Híbrido é R$ 10.000,00. Com redução de 60% na saída, o divisor passa de 1,113 para 1,0452. Quando ICMS ou ISS são recolhidos no DAS, o simulador calcula a parcela destacada sobre a base dividida e usa essa parcela na apuração de CBS e IBS. A regra vale nas prévias e novas emissões do Híbrido. A consulta a uma DRE já publicada mostra os valores da emissão.
+
+O divisor é a premissa da Maximum para a receita informada com os tributos incluídos. O Portal do Simples Nacional descreve a exclusão de CBS e IBS recolhidos no regime regular. [Orientação do Simples Nacional sobre IBS e CBS](https://www8.receita.fazenda.gov.br/SIMPLESNACIONAL/noticias/noticiacompleta.aspx?id=E595D010-1E04-4C3B-95D9-185FC58594B5).
+
+## v0.65.0
 
 No **Lucro Presumido**, a DRE desconta da receita de cada atividade, após devoluções, os débitos de CBS e IBS das vendas. Sobre esse valor aplica os percentuais de presunção de IRPJ e CSLL. Os créditos das compras entram na apuração de CBS e IBS. No Lucro Real, a base continua sendo o resultado antes de IRPJ e CSLL.
 

@@ -135,7 +135,12 @@ class DreDifalZeroTests(unittest.TestCase):
         def migration_changes(old_row, new_row, removed):
             # Debit changes affect net revenue. Credits enter once, at gross profit.
             old, new = old_row['dre'], new_row['dre']
-            revenue_change = removed + sum(new[k] - old[k] for k in ('cbsDebit', 'ibsDebit'))
+            # This frozen scenario keeps the same gross revenue, annexes, band and
+            # DAS shares. Only the hybrid DAS now uses revenue / (1 + 11.2% + 0.1%).
+            expected_das = old['das'] / 1.113 if new_row['id'] == 'hybrid' else old['das']
+            self.assertAlmostEqual(new['das'], expected_das, places=7)
+            das_change = expected_das - old['das']
+            revenue_change = removed + das_change + sum(new[k] - old[k] for k in ('cbsDebit', 'ibsDebit'))
             profit_change = revenue_change + sum(new[k] - old[k] for k in ('cbsUsed', 'ibsUsed'))
             self.assertAlmostEqual(new['netRevenue'] - old['netRevenue'], revenue_change, places=7)
             for key in ('grossProfit', 'preTax'):

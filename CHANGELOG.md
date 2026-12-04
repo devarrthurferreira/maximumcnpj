@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.66.0] - 2026-12-04
+
+- Aplica a alíquota residual do DAS Híbrido à receita de cada atividade dividida por (1 + CBS efetiva + IBS efetivo). A memória registra a base da competência e a DRE soma os valores do período.
+- Calcula sobre a mesma base as parcelas de ICMS e ISS que integram o DAS Híbrido. Novas simulações usam a redução escolhida para a saída e a RBT12 registrada para a competência. As DREs salvas conservam os valores da emissão.
+
 ## [0.65.0] - 2026-12-04
 
 - Calcula a presunção de IRPJ e CSLL sobre a receita de mercadorias e serviços após devoluções e débitos de CBS e IBS das vendas. A memória da competência identifica as duas parcelas.
