@@ -1,6 +1,7 @@
 import {test,expect,type Page,type Locator,type TestInfo} from '@playwright/test';
 import {irpjQuarterlyFixture} from '../fixtures/irpj-quarterly.mjs';
 import {buildDrePresentation} from '../../public/simulator-dre.js';
+import {showDreRegimes} from './dre-controls.ts';
 import {irpjRowLabel} from '../../public/simulator-irpj-display.js';
 
 const memoryKeys=['irpjTaxBase','irpjAdditionalLimit','irpjBaseWithinLimit','irpjExcessBase',
@@ -42,9 +43,9 @@ test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e o
     const row=rows.find(item=>item.key===key)!;
     return month===undefined?row.values[id]!:row.monthlyValues[id][month]!;
   };
-  expect(expected('irpjNormalAssessed','presumed')).toBe(9600);
-  expect(expected('irpjAdditionalAssessed','presumed')).toBe(400);
-  expect(expected('irpjTotalAssessed','presumed')).toBe(10000);
+  expect(expected('irpjNormalAssessed','presumed')).toBe(9595.92);
+  expect(expected('irpjAdditionalAssessed','presumed')).toBe(397.28);
+  expect(expected('irpjTotalAssessed','presumed')).toBe(9993.20);
   expect(expected('irpjTotalAssessed')).toBe(3000);
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().includes('/api/')&&!['GET','HEAD'].includes(request.method()))writes.push(request.method());});
@@ -52,37 +53,29 @@ test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e o
   const dre=page.locator('#dre-demonstrativo'),taxes=page.locator('#tax-demonstrativo'),table=taxes.locator(':scope > .dre-tax-table'),panel=taxes.locator('[data-irpj-reconciliation="dre"]');
   await expect(panel).toHaveCount(1);await expect(panel).toHaveAttribute('data-irpj-version','IRPJ_RECONCILIATION_V2');
   await expect(panel.locator('.dre-irpj-table tbody tr')).toHaveCount(9);
-  await expect(panel.locator('[data-irpj-components] tbody tr')).toHaveCount(2);
+  await taxes.locator('.dre-tax-details > summary').click();
   expect(await table.locator('[data-tax-row]').evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.taxRow)))
-    .toEqual(['das','icmsNet','cbsIbsNet','irpj','csll','icmsAnticipation','difal','payroll','totalTaxes','taxBurden','netProfit','netMargin']);
+    .toEqual(['das','icmsNet','cbsIbsNet','irpj','csll','icmsAnticipation','difal','payroll','totalTaxes','taxBurden','grossAfterCosts','contributionMargin','ebitda','ebitdaMargin','netProfit','netMargin']);
   await expect(table.locator('[data-dre-row="icmsAnticipation"] td')).toHaveText(['—','—','—','—']);
-  await expect(table.locator('[data-dre-row="irpj"] td')).toHaveText(['No DAS','No DAS','R$ 10.000,00','R$ 3.000,00']);
+  await expect(table.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','R$ 9.993,20','R$ 3.000,00']);
+  await expect(dre.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','-R$ 9.993,20','-R$ 3.000,00']);
   expect(await taxes.evaluate(element=>element.parentElement===document.querySelector('#dre-demonstrativo')?.parentElement)).toBe(true);
   await expect(dre.locator('[data-tax-statement],[data-irpj-reconciliation],[data-icms-reconciliation]')).toHaveCount(0);
-  for(const key of ['das','icmsNet','cbsIbsNet','irpj','csll','icmsAnticipation','difal','payroll','totalTaxes','taxBurden'])await expect(dre.locator(`[data-dre-row="${key}"]`)).toHaveCount(0);
-  await expect(taxes.locator('[data-dre-combined-rate]')).toContainText('11,40%');
+  await expect(taxes.locator('[data-dre-combined-rate]')).toContainText('11,30%');
   await expect(taxes.locator('.dre-tax-legend')).toContainText('D = débito · C = crédito');
   for(const key of memoryKeys){
     await expect(table.locator(`[data-dre-row="${key}"]`)).toHaveCount(0);
-    await expect(panel.locator(`[data-dre-row="${key}"] td`).nth(0)).toHaveText('No DAS');
-    await expect(panel.locator(`[data-dre-row="${key}"] td`).nth(3)).toHaveText(money(expected(key)));
-  }
-  for(const key of ['irpjBasic','irpjAdditional']){
-    await expect(panel.locator(`[data-dre-row="${key}"] .dre-composition-label`)).toHaveCount(0);
-    await expect(panel.locator(`[data-dre-row="${key}"] th > span`)).not.toHaveText(/^−/);
+    const values=panel.locator(`[data-dre-row="${key}"] td`);
+    await expect(values).toHaveText(['—','—',money(expected(key,'presumed')),money(expected(key))]);
   }
   await expect(panel.locator('.dre-percent')).toHaveCount(0);
-  await expect(panel.locator('[data-irpj-method]')).toContainText('Não some os acumulados mensais');
-  await onlyRegime(dre,'actual');
+  await expect(panel.locator('.dre-irpj-note')).toContainText('Acumulado − provisão anterior = movimento reconhecido na DRE');
+  await showDreRegimes(page,['actual']);
   await expect(panel).toHaveAttribute('data-irpj-period','annual');
   await expect(panel.locator('.dre-irpj-table thead th')).toHaveText(['Conferência do IRPJ','Lucro Real']);
   for(const key of memoryKeys)await expect(panel.locator(`[data-dre-row="${key}"] td`)).toHaveText(money(expected(key)));
-  await expect(table.locator('[data-dre-row="irpj"] td')).toHaveText('R$ 3.000,00');
-  await expect(panel.locator('[data-dre-row="irpjBasic"] td')).toHaveText('-R$ 3.000,00');
-  await expect(panel.locator('[data-dre-row="irpjAdditional"] td')).toHaveText('R$ 0,00');
   const actual=saved.result.regimes.find((item:any)=>item.id==='actual');
   await expect(table.locator('[data-dre-row="totalTaxes"] td')).toHaveText(money(actual.totalTaxes));
-  await expect(dre.locator('[data-dre-row="taxesDeduction"] td')).toHaveText(money(-actual.totalTaxes));
   await expect(dre.locator('[data-dre-row="netProfit"] td')).toHaveText(money(actual.dre.netProfit));
   await expect(table.locator('[data-dre-row="netProfit"] td')).toHaveText(money(actual.dre.netProfit));
   await expect(panel.locator('[data-irpj-provisional]')).toHaveCount(0);

@@ -108,6 +108,14 @@ IRPJ_CALENDAR_MISSING_REASON = 'Calendário salvo não disponível para este reg
 IRPJ_DAS_REASON = 'IRPJ incluído no DAS; sem parcela externa neste regime.'
 
 
+def captured_credit(credits, regime_id, tax):
+    if regime_id == 'hybrid' and tax in ('cbs', 'ibs'):
+        key = 'hybrid' + tax.capitalize()
+        if key in credits:
+            return credits[key]
+    return credits.get(tax)
+
+
 def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
@@ -229,6 +237,10 @@ def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, bas
         _income_require(irpj_close(item['salesRevenue'], captured.get('salesRevenue'))
                         and irpj_close(item['serviceRevenue'], captured.get('serviceRevenue'))
                         and irpj_close(item.get('financialIncome', 0), captured.get('financialIncome', 0)))
+        if regime_id == 'presumed':
+            for key in ('cbsIbsSalesBase', 'cbsIbsServicesBase'):
+                if key in captured:
+                    _income_require(item.get('presumedAvailable') is not False and irpj_close(item.get(key), captured[key]))
         if regime_id == 'actual':
             pre_tax = captured.get('preTax')
             _income_require(finite(pre_tax) and item.get('actualAvailable') is not False
@@ -266,12 +278,15 @@ def _income_period(period, regime_id, scenario_year, inputs_by_month, rates, bas
     else:
         # Prove the saved LP bases from the captured coefficients and inputs.
         # A missing coefficient is unavailable; no current default rewrites history.
-        sales = sum((Fraction(str(item['salesRevenue'])) for item in inputs), Fraction(0))
-        services = sum((Fraction(str(item['serviceRevenue'])) for item in inputs), Fraction(0))
+        adjusted = 'cbsIbsSalesBase' in inputs_by_month[sources[0]]
+        sales_key, services_key = ('cbsIbsSalesBase', 'cbsIbsServicesBase') if adjusted else ('salesRevenue', 'serviceRevenue')
+        sales = sum((Fraction(str(item[sales_key])) for item in inputs), Fraction(0))
+        services = sum((Fraction(str(item[services_key])) for item in inputs), Fraction(0))
+        gross_revenue = sum((Fraction(str(item['salesRevenue'])) + Fraction(str(item['serviceRevenue'])) for item in inputs), Fraction(0))
         lc224 = period.get('lc224')
         _income_require(isinstance(lc224, dict) and finite(lc224.get('excessRevenue'))
                         and lc224['excessRevenue'] >= 0)
-        revenue, increased_revenue = sales + services, Fraction(str(lc224['excessRevenue']))
+        revenue, increased_revenue = gross_revenue, Fraction(str(lc224['excessRevenue']))
         _income_require(increased_revenue == 0 or revenue > 0)
         for exact_base, sales_key, services_key, plain_key, increase_key in (
                 (tax_base, 'irSales', 'irServices', 'irpjBaseWithoutIncrease', 'irpjIncrease'),
@@ -398,6 +413,21 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
             _income_container(month_container, 'MONTH', [source], rates)
             _income_require(month_container['scenarioYear'] == container['scenarioYear']
                             and month_container['basis'] == container['basis'])
+        revenue_basis = container.get('presumedRevenueBasis')
+        _income_require(revenue_basis in (None, 'CBS_IBS_BY_ACTIVITY')
+                        and all(month.get('presumedRevenueBasis') == revenue_basis for month in containers.values()))
+        if regime_id == 'presumed':
+            _income_require('cbs-ibs-base' not in str(result.get('version')) or revenue_basis is not None)
+            if revenue_basis == 'CBS_IBS_BY_ACTIVITY':
+                for source, values in inputs_by_month.items():
+                    if values is None:
+                        continue
+                    memory = (entries[source] if actual else result).get('memory')
+                    for key in ('cbsIbsSalesBase', 'cbsIbsServicesBase'):
+                        line = _unique(memory, 'id', f'regular.{key}')
+                        _income_require(line and line.get('unit') == 'currency' and finite(line.get('value'))
+                                        and line.get('availability') != 'UNAVAILABLE')
+                        values[key] = line['value'] if actual else line['value'] / 12
         loss_rule = container.get('realAnnualLossZero')
         _income_require(loss_rule in (None, 'JAN_SEP_MANAGERIAL_V1'))
         loss_zero = loss_rule == 'JAN_SEP_MANAGERIAL_V1'
@@ -901,9 +931,10 @@ class DreModel:
             engine_rates = engine_rates if isinstance(engine_rates, dict) else {}
             memory = entry['result'].get('memory', [])
             values = {}
-            for tax in ('cbs', 'ibs'):
-                raw = engine_rates.get(tax)
-                found = [item for item in memory if item.get('id') == 'rate.' + tax]
+            for tax in ('cbs', 'ibs', 'reduction'):
+                key = 'cbsIbsReduction' if tax == 'reduction' else tax
+                raw = engine_rates.get(key)
+                found = [item for item in memory if item.get('id') == 'rate.' + key]
                 stored = found[0].get('value') if len(found) == 1 and found[0].get('unit') == 'percent' else None
                 valid = lambda value: finite(value) and 0 <= value <= 1
                 if ((raw is not None and not valid(raw)) or
@@ -915,7 +946,7 @@ class DreModel:
             values['combined'] = total([values['cbs'], values['ibs']])
             months.append({'sourceMonth': entry['sourceMonth'], **values})
         rates = {}
-        for tax in ('cbs', 'ibs'):
+        for tax in ('cbs', 'ibs', 'reduction'):
             values = [month[tax] for month in months]
             rates[tax] = values[0] if values and all(finite(value) and math.isclose(value, values[0], rel_tol=1e-12, abs_tol=1e-12)
                                                    for value in values) else None
@@ -926,7 +957,7 @@ class DreModel:
             return None
         if tax == 'cbsIbs':
             return total([self.credit('cbs', regime, field), self.credit('ibs', regime, field)])
-        credit = (self.result.get('credits') or {}).get(tax) or {}
+        credit = captured_credit(self.result.get('credits') or {}, regime['id'], tax) or {}
         if not all(finite(credit.get(key)) and credit[key] >= 0 for key in ('debit', 'potential', 'used', 'due', 'balance')):
             return None
         if not close(credit['due'], credit['debit'] - credit['used']) or not close(credit['balance'], credit['potential'] - credit['used']):
@@ -995,7 +1026,9 @@ class DreModel:
         for entry in self.result.get('memory', []):
             identifier = str(entry.get('id') or '')
             match = re.match(r'(?:(?:dre|summary)\.|difal\.(?:option|operations|status)\.)(pure|hybrid|presumed|actual)(?:\.|$)', identifier)
-            regime = match.group(1) if match else identifier.split('.')[0] if identifier.startswith(('presumed.', 'actual.')) else None
+            regime = match.group(1) if match else identifier.split('.')[0] if identifier.startswith(('presumed.', 'actual.', 'hybrid.')) else None
+            if identifier.startswith('regular.') and not selected & {'presumed', 'actual'}:
+                continue
             if regime and regime not in selected:
                 continue
             if not simples and (identifier.startswith(('simples.', 'difal.', 'icmsAnticipation.')) or identifier in ('rbt12', 'sublimit', 'simplesLimit', 'outside', 'payroll.simple')):

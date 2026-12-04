@@ -309,7 +309,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.deepEqual((await reprocessSimulations(operator,{})).counts,done.counts);
   });
 
-  await t.test('CBS V10 cria um lote próprio após V9 concluído e conserva os snapshots de 9,11%',async()=>{
+  await t.test('Nova referência de CBS cria um lote próprio após uma revisão concluída e conserva os snapshots de 9,11%',async()=>{
    switchWorkspace('cbs-version');const input=await fixture();
    const original=await save(input,90,true,record=>{
     record.createdAt=new Date('2026-10-20T12:00:00Z');
@@ -341,13 +341,13 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.notEqual(childId,oldChild._id);assert.equal(child.parentSimulationId,oldChild._id);
    assert.equal(done.items[0].originalId,oldChild._id,'A família usa a revisão automática mais recente.');
    assert.equal(child.reprocessing.version,REPROCESS_VERSION);
-   assert.equal(child.engineInput.months[0].input.rates.cbs,.113);
-   assert.equal(child.engineInput.months[0].input.credits.regular.cbsRate,.113);
-   assert.equal(child.engineInput.months[0].input.credits.simpleRegular.cbsRate,.113);
+   assert.equal(child.engineInput.months[0].input.rates.cbs,.112);
+   assert.equal(child.engineInput.months[0].input.credits.regular.cbsRate,.112);
+   assert.equal(child.engineInput.months[0].input.credits.simpleRegular.cbsRate,.112);
    assert.equal(child.engineInput.months[0].input.credits.simple.cbsRate,.015);
-   assert(Math.abs(child.result.credits.cbs.debit-160*.113)<1e-10);
-   assert(Math.abs(child.result.credits.cbs.potential-12*.113)<1e-10);
-   assert.match(done.items[0].message,/regras atuais de DIFAL/);
+   assert.equal(Math.round(child.result.credits.cbs.debit*100),1434); // (160 / 1,113 − 13,20 de ICMS − 2,50 de ISS) × 11,2%.
+   assert.equal(Math.round(child.result.credits.cbs.potential*100),121); // Compras elegíveis de 12,00 menos 1,20 de ICMS do documento.
+   assert.match(done.items[0].message,/bases de CBS\/IBS/);
    assert(child.result.regimes.every((regime:any)=>regime.dre.difal===0));
    assert.deepEqual(await simulations.findOne(scope({_id:original._id})),original);
    assert.deepEqual(await simulations.findOne(scope({_id:oldChild._id})),oldChild);
@@ -355,7 +355,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.deepEqual(await items.findOne(scope({_id:oldItem._id})),oldItem);
    await reprocessSimulations(operator,{});
    assert.equal(await simulations.countDocuments(scope({parentSimulationId:original._id})),1,'O original conserva somente o filho V9.');
-   assert.equal(await simulations.countDocuments(scope({parentSimulationId:oldChild._id})),1,'Há exatamente um filho CBS V10 da revisão anterior.');
+   assert.equal(await simulations.countDocuments(scope({parentSimulationId:oldChild._id})),1,'Há exatamente uma nova revisão de CBS vinculada à anterior.');
    assert.deepEqual(await getSimulation(childId),child);
   });
 
@@ -384,7 +384,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    const done=await finish();assert.equal(done.total,1);
    assert.equal(done.items[0].originalId,chosen._id);
    const childId=reprocessedSimulationId(scope().workspaceId,chosen._id),child=await getSimulation(childId);
-   assert.equal(child.engineInput.months[0].input.rates.cbs,.113);
+   assert.equal(child.engineInput.months[0].input.rates.cbs,.112);
    assert.equal((await getAnalysis(opened.analysis.id,{summary:true})).analysis.currentSimulation.id,childId);
    assert.equal(await simulations.countDocuments(scope({_id:{$in:frozen.map(old=>old._id)}})),0,'Somente o resultado atual fica armazenado após a publicação.');
    await reprocessSimulations(operator,{});assert.equal((await simulationReprocessingStatus()).total,1);

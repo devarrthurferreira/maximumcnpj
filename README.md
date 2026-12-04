@@ -1,4 +1,16 @@
-# Maximum CNPJ · v0.62.4
+# Maximum CNPJ · v0.63.0
+
+Na DRE, o campo **Redução de CBS/IBS** define as alíquotas efetivas de saída a partir de CBS de **11,20%** e IBS de **0,10%**. São premissas dos cenários Maximum de 2027/2028. Com redução de 60%, por exemplo, ficam em 4,48% e 0,04%. Os percentuais dos créditos de fornecedores seguem o grupo de compras.
+
+Para os débitos, a DRE divide a receita após devoluções por **1 + CBS efetiva + IBS efetivo**. Em seguida, subtrai o ICMS débito e o ISS da competência e aplica cada alíquota à base resultante, limitada a zero. No Simples Híbrido, usa as parcelas de ICMS e ISS do DAS quando recolhidas dentro dele. No Simples Puro, CBS e IBS integram o DAS. Para os créditos, a simulação retira da base elegível o ICMS das compras correspondente, antes de aplicar a taxa de cada tributo.
+
+**Exemplo de conferência.** Com receita de R$ 11.130,00, ICMS débito de R$ 1.800,00, ISS zero e sem redução, a base é R$ 11.130,00 ÷ 1,113 − R$ 1.800,00 = R$ 8.200,00. A CBS é R$ 918,40 e o IBS é R$ 8,20.
+
+Para estimar IRPJ e CSLL no Lucro Presumido, a DRE aplica os coeficientes de mercadorias e serviços à receita ajustada de cada atividade e acrescenta as receitas financeiras conforme o modelo trimestral. As parcelas por atividade entram com seu sinal para que as devoluções reduzam a presunção do trimestre. O piso zero do débito de CBS/IBS é aplicado à soma mensal. Essa escolha é uma premissa gerencial da Maximum. A calculadora da Receita Federal trata dos tributos sobre o consumo. No Lucro Real, os novos débitos e créditos entram no resultado antes das provisões de IRPJ e CSLL.
+
+Referências de consulta: [Calculadora de Tributos da Receita Federal](https://github.com/ReceitaFederal/calculadora-rtc-regime-regular) e [LC 214/2025, art. 12](https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214compilado.htm).
+
+## v0.62.4
 
 As planilhas CSV, XLSX e XLS de entradas e saídas aceitam até **15 MiB por arquivo** e **80.000 linhas de dados**. Um arquivo recusado pode ser selecionado novamente no mesmo cartão. As alterações de regime, as novas importações e os salvamentos preservam no banco os preenchimentos anteriores por competência do Fiscal e do Contábil. A geração da DRE mantém a última DRE por empresa e conserva as revisões dos setores.
 

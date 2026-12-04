@@ -118,7 +118,15 @@ def render_final_pdf(model, letterhead):
     if all(finite(rates[key]) for key in ('cbs', 'ibs', 'combined')):
         rate_text = ('CBS/IBS do cenário: ' + percentage(rates['combined'], 2) +
                      ' (CBS ' + percentage(rates['cbs'], 2) + ' + IBS ' + percentage(rates['ibs'], 2) + ')')
-        top -= paragraph(rate_text, LEFT, top, WIDTH, 8, color=MUTED) + 8
+        if finite(rates['reduction']):
+            rate_text += ' · ' + ('Sem redução' if rates['reduction'] == 0 else 'Redução de ' + percentage(rates['reduction'], 0))
+        top -= paragraph(rate_text, LEFT, top, WIDTH, 8, color=MUTED) + 4
+        if any(entry.get('id') in ('regular.cbsIbsBase', 'hybrid.cbsIbsBase') for entry in model.result.get('memory', [])) and any(regime['id'] != 'pure' for regime in regimes):
+            formula = 'Base gerencial de CBS/IBS = receita ÷ (1 + alíquota efetiva combinada) − ICMS sobre vendas − ISS sobre serviços.'
+            if any(regime['id'] == 'presumed' for regime in regimes):
+                formula += ' No Presumido, as presunções incidem sobre essa receita por atividade.'
+            top -= paragraph(formula, LEFT, top, WIDTH, 7, color=MUTED) + 3
+        top -= 4
     species_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') == 'sales-species-missing'), None)
     fiscal_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') in ('icms-anticipation-partial', 'partial-fiscal-coverage', 'rbt12-partial-coverage')), None)
     # Preserve a full blank row between tax burden and operating indicators.

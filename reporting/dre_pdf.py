@@ -262,9 +262,12 @@ class Report:
     def tax_rate_note(self):
         rates = self.model.tax_rates()
         if all(finite(rates[key]) for key in ('cbs', 'ibs', 'combined')):
+            reduction = ''
+            if finite(rates['reduction']):
+                reduction = ' Sem redução.' if rates['reduction'] == 0 else ' Redução de ' + percentage(rates['reduction'], 0) + '.'
             return ('Alíquotas capturadas no cenário: CBS ' + percentage(rates['cbs'], 2) +
                     ' + IBS ' + percentage(rates['ibs'], 2) + ' = CBS/IBS ' + percentage(rates['combined'], 2) +
-                    '. D = Débito; C = Crédito utilizado. D - C é o valor apurado, já líquido desses créditos.')
+                    '.' + reduction + ' D = Débito; C = Crédito utilizado. D - C é o valor apurado, já líquido desses créditos.')
         return ('CBS/IBS reúne os valores apurados de CBS e IBS. As alíquotas variam por competência ou não estão '
                 'integralmente confirmadas nesta versão. D = Débito; C = Crédito utilizado. '
                 'O relatório preserva os valores capturados, sem aplicar uma taxa atual.')

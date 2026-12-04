@@ -207,13 +207,14 @@ test('composição usa grupos efetivos e base congelada de serviços, com ajuste
  assert.equal(find(buildDrePresentation(input),'serviceReport').values.actual,null);
 });
 
-test('créditos globais só aparecem nos regimes aplicáveis e nunca aumentam o lucro novamente',()=>{
+test('créditos por regime só aparecem nos regimes aplicáveis e nunca aumentam o lucro novamente',()=>{
  const input=fixture(),p=buildDrePresentation(input);
  assert.equal(find(p,'cbs.due').values.pure,null);assert.match(find(p,'cbs.due').reasonByRegime.pure,/DAS/);
  assert.equal(find(p,'icms.used').values.hybrid,null);
  for(const id of ['hybrid','presumed','actual'])for(const tax of ['cbs','ibs']){
-  near(find(p,tax+'.due').values[id],input.result.credits[tax].due);
-  near(find(p,tax+'Used').values[id],input.result.credits[tax].used);
+  const key=id==='hybrid'?(tax==='cbs'?'hybridCbs':'hybridIbs'):tax;
+  near(find(p,tax+'.due').values[id],input.result.credits[key].due);
+  near(find(p,tax+'Used').values[id],input.result.credits[key].used);
  }
  near(find(p,'icms.used').values.actual,input.result.regimes[3].dre.icmsUsed);
  const outside={...input.engineInput,icmsOutside:true,salesRevenue:1000,regularPurchases:5000};

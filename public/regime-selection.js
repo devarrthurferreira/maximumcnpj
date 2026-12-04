@@ -33,6 +33,8 @@ export function regimeMemoryApplies(id, selection) {
   const selected=resolveRegimeSelection(selection).selected,simples=selected.some(id=>id==='pure'||id==='hybrid');
   const regime=/^(?:(?:dre|summary)\.|difal\.(?:option|operations|status)\.)(pure|hybrid|presumed|actual)(?:\.|$)/.exec(id)?.[1];
   if(regime&&!selected.includes(regime))return false;
+  if(id.startsWith('hybrid.')&&!selected.includes('hybrid'))return false;
+  if(id.startsWith('regular.')&&!selected.some(id=>id==='presumed'||id==='actual'))return false;
   if(/^presumed\./.test(id)&&!selected.includes('presumed'))return false;
   if(/^actual\./.test(id)&&!selected.includes('actual'))return false;
   if(!simples&&(/^(?:simples\.|difal\.|icmsAnticipation\.)/.test(id)||['rbt12','sublimit','simplesLimit','outside','payroll.simple'].includes(id)))return false;

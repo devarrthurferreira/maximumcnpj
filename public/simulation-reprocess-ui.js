@@ -1,5 +1,7 @@
+import {DEFAULT_RATES} from './simulator-engine.js';
 import {REPROCESS_VERSION} from './simulation-reprocess-contract.js';
 
+const referenceRate=((DEFAULT_RATES.cbs+DEFAULT_RATES.ibs)*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const endpoint = '/api/v4/simulations/reprocess';
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
 const number = value => Number(value).toLocaleString('pt-BR');
@@ -72,7 +74,7 @@ export function mountSimulationReprocess(root, user, onComplete) {
     root.innerHTML = `<section class="history-reprocess" aria-labelledby="history-reprocess-heading" aria-busy="${state.running}">
       <div class="history-reprocess-summary"><div><h2 id="history-reprocess-heading">${heading}</h2><p class="history-reprocess-status" role="status">${escapeHtml(message)}</p></div>
       <dl class="history-reprocess-counts">${[['ok','OK'],['pending','Pendente'],['failed','Falhou']].map(([key,label]) => `<div data-reprocess-count="${key}"><dt>${label}</dt><dd>${counts ? number(counts[key]) : '—'}</dd></div>`).join('')}</dl></div>
-      <p class="history-reprocess-progress">Esta atualização também recompõe a DRE gerencial Jan–Set: se o Lucro Real tiver resultado acumulado antes de IRPJ/CSLL negativo ou nulo, os dois tributos projetados ficam em zero. Não cancela tributos trimestrais efetivamente devidos. Os originais conservam seus valores e as alíquotas capturadas.</p>
+      <p class="history-reprocess-progress">Esta atualização também recompõe a DRE gerencial Jan–Set: se o Lucro Real tiver resultado acumulado antes de IRPJ/CSLL negativo ou nulo, os dois tributos projetados ficam em zero. Não cancela tributos trimestrais efetivamente devidos. As novas DREs usam a referência combinada de ${referenceRate}% (CBS + IBS), com a redução escolhida no Fiscal. A consulta a uma versão histórica exibe os valores e as alíquotas capturados na geração.</p>
       ${showProgress ? `<progress class="history-reprocess-meter" max="${data.total}" value="${processed}" aria-label="Progresso da revisão do histórico" aria-valuetext="${processed} de ${data.total} processadas; ${counts.ok} OK, ${counts.pending} pendentes, ${counts.failed} com falha"></progress><p class="history-reprocess-completed">${number(processed)} de ${number(data.total)} processadas · confira os resultados OK, pendentes e com falha acima.</p>` : ''}
       ${data ? `<p class="history-reprocess-progress">${number(data.total)} simulações no lote · ${number(counts.queued)} aguardando · ${number(counts.processing)} em processamento</p>` : ''}
       ${state.fatal ? `<a class="history-reprocess-session" href="/">${state.fatal === 401 ? 'Entrar novamente' : 'Voltar ao painel'}</a>` : state.error ? '<button type="button" data-reprocess-retry>Tentar atualização novamente</button>' : ''}

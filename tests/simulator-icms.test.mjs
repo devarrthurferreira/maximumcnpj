@@ -129,17 +129,25 @@ test('ajuste ponderado não amplifica o arredondamento de impostos em notas de u
   }
 });
 
-test('UF ausente fica pendente apenas nos regimes que usam o ICMS fora do DAS',()=>{
+test('UF de compra pendente afeta os créditos do Híbrido e os regimes de ICMS fora do DAS',()=>{
   const source=summarizeIcmsOperations({...input(),purchases:[line('2102',500,'')]}),d=draft();
   const result=calculateSimulation(d,null,null,null,source);
-  for(const id of ['pure','hybrid'])assert.equal(result.regimes.find(row=>row.id===id).available,true);
-  for(const id of ['presumed','actual']){
+  assert.equal(result.regimes.find(row=>row.id==='pure').available,true);
+  assert.equal(result.memory.find(row=>row.id==='group.regular.netBase').availability,'UNAVAILABLE');
+  assert.equal(result.memory.find(row=>row.id==='hybrid.cbsIbsBase').unit,'currency','A UF da compra não altera a receita do Híbrido');
+  for(const id of ['hybrid','presumed','actual']){
     const row=result.regimes.find(row=>row.id===id);assert.equal(row.available,false);assert.match(row.status,/sem UF/);
     assert.equal(row.margin,null);
   }
   assert.equal(result.memory.find(row=>row.id==='icms.potential').unit,'text');
   assert(result.warnings.some(row=>row.code==='icms-operations-pending'));
   assert.equal(result.simplesDiagnostic.available,true);
+  const salesOnly=summarizeIcmsOperations({...input(),sales:[line('6102',3000,'')]});
+  const salesPending=calculateSimulation(d,null,null,null,salesOnly);
+  assert.equal(salesPending.regimes.find(row=>row.id==='hybrid').available,true,'O Híbrido usa a partilha do DAS quando só falta a UF da venda.');
+  assert.equal(salesPending.memory.find(row=>row.id==='hybrid.cbsIbsBase').unit,'currency');
+  assert.equal(salesPending.memory.find(row=>row.id==='regular.cbsIbsBase').availability,'UNAVAILABLE');
+  assert.equal(salesPending.incomeTaxAssessment.regimes.presumed.available,false);
   d.icmsOutside=true;
   const outside=calculateSimulation(d,null,null,null,source);
   assert(outside.regimes.every(row=>!row.available));

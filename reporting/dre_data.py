@@ -12,7 +12,7 @@ import math
 import re
 
 from .core import require, utcnow
-from .dre_model import reconcile_irpj, uses_quarterly_income_tax
+from .dre_model import captured_credit, reconcile_irpj, uses_quarterly_income_tax
 
 UUID = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}')
 MONTH = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
@@ -139,9 +139,10 @@ def _regimes(result):
         if 'ebitda' in dre:
             _valid(_close(dre['ebitda'] + dre.get('financialResult', 0), dre['preTax']))
         for tax in ('cbs', 'ibs'):
-            if tax in credits:
-                _valid(_close(dre[tax + 'Used'], 0 if regime['id'] == 'pure' else credits[tax]['used']) and
-                       _close(dre[tax + 'Debit'], 0 if regime['id'] == 'pure' else -credits[tax]['debit']))
+            credit = captured_credit(credits, regime['id'], tax)
+            if credit is not None:
+                _valid(_close(dre[tax + 'Used'], 0 if regime['id'] == 'pure' else credit['used']) and
+                       _close(dre[tax + 'Debit'], 0 if regime['id'] == 'pure' else -credit['debit']))
         for key, numerator in (('margin', dre['netProfit']), ('taxBurden', regime['totalTaxes'])):
             value = regime.get(key)
             _valid(value is None if dre['revenue'] <= 0 else

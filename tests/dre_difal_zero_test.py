@@ -132,6 +132,16 @@ class DreDifalZeroTests(unittest.TestCase):
                 self.assertAlmostEqual(new_row['dre'][key], value, places=7)
             return sum(captured.values()) - sum(old_row['dre'][key] for key in captured)
 
+        def migration_changes(old_row, new_row, removed):
+            # Debit changes affect net revenue. Credits enter once, at gross profit.
+            old, new = old_row['dre'], new_row['dre']
+            revenue_change = removed + sum(new[k] - old[k] for k in ('cbsDebit', 'ibsDebit'))
+            profit_change = revenue_change + sum(new[k] - old[k] for k in ('cbsUsed', 'ibsUsed'))
+            self.assertAlmostEqual(new['netRevenue'] - old['netRevenue'], revenue_change, places=7)
+            for key in ('grossProfit', 'preTax'):
+                self.assertAlmostEqual(new[key] - old[key], profit_change, places=7)
+            return revenue_change, profit_change
+
         before_view, after_view = model(previous), model(corrected)
         for old, new in zip(previous['result']['regimes'], corrected['result']['regimes']):
             simple = new['id'] in ('pure', 'hybrid')
@@ -143,13 +153,12 @@ class DreDifalZeroTests(unittest.TestCase):
                 self.assertEqual(new['dre']['difal'], 0)
                 self.assertAlmostEqual(new['dre']['icmsAnticipation'], -1976.4 if simple else 0, places=7)
                 self.assertEqual(new['dre']['icmsAnticipation'], old['dre']['icmsAnticipation'])
-                for key in ('netRevenue', 'grossProfit', 'preTax'):
-                    self.assertAlmostEqual(new['dre'][key] - old['dre'][key], removed, places=7)
-                self.assertAlmostEqual(new['dre']['netProfit'] - old['dre']['netProfit'], removed + income_change, places=7)
-                self.assertAlmostEqual(new['totalTaxes'] - old['totalTaxes'], -removed - income_change, places=7)
-                self.assertAlmostEqual(new['annualProfit'] - old['annualProfit'], removed + income_change, places=7)
+                revenue_change, profit_change = migration_changes(old, new, removed)
+                self.assertAlmostEqual(new['dre']['netProfit'] - old['dre']['netProfit'], profit_change + income_change, places=7)
+                self.assertAlmostEqual(new['totalTaxes'] - old['totalTaxes'], -profit_change - income_change, places=7)
+                self.assertAlmostEqual(new['annualProfit'] - old['annualProfit'], profit_change + income_change, places=7)
                 self.assertAlmostEqual(after_view.value(new, 'revenueDeductions') -
-                                       before_view.value(old, 'revenueDeductions'), removed, places=7)
+                                       before_view.value(old, 'revenueDeductions'), revenue_change, places=7)
                 for key in ('revenue', 'cmv', 'personnel', 'administrative', 'rent', 'cards'):
                     self.assertEqual(new['dre'][key], old['dre'][key])
             for index, (old_month, new_month) in enumerate(zip(previous['result']['monthlyResults'],
@@ -161,10 +170,9 @@ class DreDifalZeroTests(unittest.TestCase):
                     income_change = income_tax_change(old_row, new_row, new_month['result']['incomeTaxAssessment'])
                     self.assertEqual(new_row['dre']['difal'], 0)
                     self.assertEqual(new_row['dre']['icmsAnticipation'], old_row['dre']['icmsAnticipation'])
-                    for key in ('netRevenue', 'grossProfit', 'preTax'):
-                        self.assertAlmostEqual(new_row['dre'][key] - old_row['dre'][key], delta, places=7)
-                    self.assertAlmostEqual(new_row['dre']['netProfit'] - old_row['dre']['netProfit'], delta + income_change, places=7)
-                    self.assertAlmostEqual(new_row['totalTaxes'] - old_row['totalTaxes'], -delta - income_change, places=7)
+                    _, profit_change = migration_changes(old_row, new_row, delta)
+                    self.assertAlmostEqual(new_row['dre']['netProfit'] - old_row['dre']['netProfit'], profit_change + income_change, places=7)
+                    self.assertAlmostEqual(new_row['totalTaxes'] - old_row['totalTaxes'], -profit_change - income_change, places=7)
                     self.assertEqual(after_view.value(new, 'difal', index), 0)
         for regime in corrected['monthlyDre']['regimes']:
             row = next(row for row in regime['rows'] if row['key'] == 'difal')

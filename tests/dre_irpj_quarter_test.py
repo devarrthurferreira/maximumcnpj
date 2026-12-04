@@ -130,18 +130,18 @@ process.stdout.write(JSON.stringify(saved));
             self.assertEqual(reconcile_irpj(saved['result'], identifier, source_month='2025-01')['values']['irpjAdditionalLimit'], 20000)
         self.assertEqual(saved, before)
 
-    def test_quarterly_lp_800000_sales_has_10000_irpj_and_one_deduction(self):
+    def test_quarterly_lp_uses_adjusted_activity_revenue_and_one_deduction(self):
         saved = quarter_fixture()
         before = copy.deepcopy(saved)
         checked = reconcile_irpj(saved['result'], 'presumed')
         self.assertTrue(checked['available'])
         self.assertEqual(checked['status'], 'CONFIRMED')
-        self.assertEqual(list(checked['values'].values()), [64000, 60000, 60000, 4000, 9600, 400, 10000, 0, 10000])
+        self.assertEqual(list(checked['values'].values()), [63972.8, 60000, 60000, 3972.8, 9595.92, 397.28, 9993.2, 0, 9993.2])
         view = model(saved)
         regime = next(row for row in view.regimes if row['id'] == 'presumed')
-        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [4800, 8400, 10000])
-        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-4800, -3600, -1600])
-        self.assertEqual(sum(view.value(regime, 'irpj', index) for index in range(3)), regime['dre']['irpj'])
+        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [4797.96, 8636.33, 9993.2])
+        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-4797.96, -3838.37, -1356.87])
+        self.assertAlmostEqual(sum(view.value(regime, 'irpj', index) for index in range(3)), regime['dre']['irpj'])
         self.assertEqual(saved, before)
 
     def test_real_loss_reverses_components_and_keeps_signed_pre_tax(self):
@@ -165,7 +165,7 @@ process.stdout.write(JSON.stringify(saved));
         self.assertFalse(checked['closure']['available'])
         self.assertIsNone(checked['closure']['taxes'])
         self.assertEqual(checked['values']['irpjAdditionalLimit'], 60000)
-        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 2800)
+        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 322.56)
         self.assert_unavailable(reconcile_irpj(saved['result'], 'presumed', source_month='2025-02'))
 
     def test_quarter_rule_does_not_reuse_the_legacy_monthly_excess(self):

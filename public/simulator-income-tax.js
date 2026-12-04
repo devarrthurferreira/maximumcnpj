@@ -1,48 +1,20 @@
+import {rational,decimal,add,sub,mul,div,compare,zero,positive,total,amount,exact,roundedCents} from './simulator-decimal.js';
 /** Quarterly income-tax provisions. No historical snapshot is recalculated here. */
 export const INCOME_TAX_ASSESSMENT_VERSION='INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD='QUARTERLY_CUMULATIVE_PROVISION';
-export const INCOME_TAX_MODEL_VERSION='1.23.0-quarterly-income-tax-nfce-interna';
+export const INCOME_TAX_MODEL_VERSION='1.24.0-quarterly-income-tax-cbs-ibs-base';
 const LIMIT=60000,LC_QUARTER=1250000,LC_ANNUAL=5000000;
 const AMOUNT_KEYS=['irpjNormalCents','irpjAdditionalCents','irpjTotalCents','csllCents'];
 const BASE_KEYS=['salesRevenue','serviceRevenue','revenue','preTax','irpjBaseWithoutIncrease','csllBaseWithoutIncrease','irpjIncrease','csllIncrease','irpjBase','csllBase','irpjAdditionalLimit','irpjBaseWithinLimit','irpjExcessBase'];
 const DEFAULT_PRESUMPTIONS={irSales:.08,irServices:.32,csSales:.12,csServices:.32};
 const check=(condition,message)=>{if(!condition)throw new TypeError(message);};
-const gcd=(a,b)=>{a=a<0n?-a:a;while(b){const next=a%b;a=b;b=next;}return a||1n;};
-const rational=(n,d=1n)=>{check(d!==0n,'Denominador fiscal inválido.');if(d<0n){n=-n;d=-d;}const common=gcd(n,d);return {n:n/common,d:d/common};};
-function decimal(value){
-  if(value&&typeof value==='object'&&typeof value.numerator==='string'&&typeof value.denominator==='string')return rational(BigInt(value.numerator),BigInt(value.denominator));
-  const match=/^([+-]?)(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(value));
-  check(match!==null,'Valor fiscal decimal inválido.');
-  const digits=match[2]+(match[3]||''),scale=(match[3]||'').length-Number(match[4]||0),sign=match[1]==='-'?-1n:1n;
-  check(Math.abs(scale)<=100,'Precisão fiscal fora do limite.');
-  return scale>=0?rational(sign*BigInt(digits),10n**BigInt(scale)):rational(sign*BigInt(digits)*10n**BigInt(-scale));
-}
-const add=(a,b)=>rational(a.n*b.d+b.n*a.d,a.d*b.d);
-const sub=(a,b)=>rational(a.n*b.d-b.n*a.d,a.d*b.d);
-const mul=(a,b)=>rational(a.n*b.n,a.d*b.d);
-const div=(a,b)=>rational(a.n*b.d,a.d*b.n);
-const compare=(a,b)=>a.n*b.d<b.n*a.d?-1:a.n*b.d>b.n*a.d?1:0;
-const zero=()=>rational(0n),positive=a=>a.n>0n?a:zero();
-const total=values=>values.reduce(add,zero());
-const amount=value=>Number(value.n)/Number(value.d);
-const exact=value=>({numerator:value.n.toString(),denominator:value.d.toString()});
-function roundedCents(value){
-  const negative=value.n<0n,n=(negative?-value.n:value.n)*100n;
-  const cents=(n*2n+value.d)/(value.d*2n),signed=negative?-cents:cents;
-  const result=Number(signed);check(Number.isSafeInteger(result),'Tributo acima do limite seguro em centavos.');return result===0?0:result;
-}
 export function incomeTaxRoundCents(value){return roundedCents(decimal(value));}
 /** Exact monthly pre-tax arithmetic from captured input operands, not annual / 12. */
-export function incomeTaxPreTaxExact(input,icmsDueCents=null){
+export function incomeTaxPreTaxExact(input,icmsDueCents,consumptionDue){
   const revenue=add(decimal(input.salesRevenue),decimal(input.serviceRevenue));
   const operating=total(['simplePurchases','regularPurchases','salaries','benefits','adminExpenses','rent','cardExpenses'].map(key=>decimal(input[key])));
-  const netConsumptionTax=tax=>{
-    const debit=mul(positive(revenue),decimal(input.rates[tax]));
-    const credit=total(['simple','simpleRegular','regular'].map(group=>mul(decimal(input.credits[group].base),decimal(input.credits[group][`${tax}Rate`]))));
-    return positive(sub(debit,credit));
-  };
   const icms=icmsDueCents===null?positive(sub(mul(positive(decimal(input.salesRevenue)),decimal(input.rates.icms)),mul(decimal(input.regularPurchases),decimal(input.rates.icms)))):rational(BigInt(icmsDueCents),100n);
-  return exact(add(sub(sub(revenue,operating),total([netConsumptionTax('cbs'),netConsumptionTax('ibs'),icms,mul(decimal(input.serviceRevenue),decimal(input.rates.iss)),mul(decimal(input.salaries),decimal(input.rates.payroll))])),sub(decimal(input.financialIncome??0),decimal(input.financialExpenses??0))));
+  return exact(add(sub(sub(revenue,operating),total([decimal(consumptionDue.cbs),decimal(consumptionDue.ibs),icms,mul(decimal(input.serviceRevenue),decimal(input.rates.iss)),mul(decimal(input.salaries),decimal(input.rates.payroll))])),sub(decimal(input.financialIncome??0),decimal(input.financialExpenses??0))));
 }
 const zeroTaxes=()=>Object.fromEntries(AMOUNT_KEYS.map(key=>[key,0]));
 const sumTaxes=values=>Object.fromEntries(AMOUNT_KEYS.map(key=>{
@@ -54,6 +26,8 @@ function sums(inputs){
   return {
     sales:total(inputs.map(row=>decimal(row.salesRevenue))),
     services:total(inputs.map(row=>decimal(row.serviceRevenue))),
+    presumedSales:total(inputs.map(row=>decimal(row.cbsIbsSalesBase??row.salesRevenue))),
+    presumedServices:total(inputs.map(row=>decimal(row.cbsIbsServicesBase??row.serviceRevenue))),
     financialIncome:total(inputs.map(row=>decimal(row.financialIncome??0))),
     preTax:inputs.every(row=>row.actualAvailable!==false&&row.preTax!==null)?total(inputs.map(row=>decimal(row.preTaxExact??row.preTax))):null
   };
@@ -65,6 +39,7 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
   const period={regimeId,quarter,periodId:`${year}-Q${quarter}`,sourceQuarter:sourceYears.length===1?`${sourceYears[0]}-Q${quarter}`:null,throughMonth,expectedMonths,observedMonths,missingMonths,sourceMonths,inputs:inputs.map(row=>({...row,...(row.preTaxExact?{preTaxExact:{...row.preTaxExact}}:{})})),complete,
     available:false,status:'UNAVAILABLE',reason:'',bases:null,exactBases:null,provision:null,closure:null,lc224:null};
   const pending=reason=>({...period,reason,closure:closure(false,reason,null)});
+  if(regimeId==='presumed'&&inputs.some(row=>row.presumedAvailable===false))return pending('Base de CBS/IBS do Presumido indisponível. Confira a composição de ICMS da competência.');
   const values=sums(inputs),revenue=add(values.sales,values.services);
   let irBase,csBase,irIncrease=zero(),csIncrease=zero(),lc224=null;
   if(regimeId==='actual'){
@@ -74,10 +49,11 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
     const taxableResult=managerialRealLossZero?zero():positive(values.preTax);
     irBase=taxableResult;csBase=taxableResult;
   }else{
+    // LC 224 thresholds and the proportion exceeding them use gross activity revenue.
     // Signed monthly activity values are accumulated before the non-negative
     // quarterly tax base is applied. A return month can reverse a provision.
-    irBase=positive(add(mul(values.sales,decimal(rates.irSales)),mul(values.services,decimal(rates.irServices))));
-    csBase=positive(add(mul(values.sales,decimal(rates.csSales)),mul(values.services,decimal(rates.csServices))));
+    irBase=positive(add(mul(values.presumedSales,decimal(rates.irSales)),mul(values.presumedServices,decimal(rates.irServices))));
+    csBase=positive(add(mul(values.presumedSales,decimal(rates.csSales)),mul(values.presumedServices,decimal(rates.csServices))));
     const priorHistoryComplete=Array.from({length:quarter-1},(_,index)=>previousPeriods.get(index+1)).every(row=>row?.complete&&row.available&&row.lc224?.carryOut!==null);
     const carryIn=quarter===1?zero():priorHistoryComplete?decimal(previousPeriods.get(quarter-1).lc224.carryOut):null;
     const allowance=carryIn===null?null:add(decimal(LC_QUARTER),carryIn);
@@ -89,9 +65,11 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
     lc224={applicable:year>=2026,scenarioYear:year,quarterLimit:LC_QUARTER,annualLimit:LC_ANNUAL,priorHistoryComplete,
       carryIn:carryIn===null?null:amount(carryIn),allowance:allowance===null?null:amount(allowance),excessRevenue:excess===null?null:amount(excess),
       carryOut:allowance===null?null:amount(positive(sub(allowance,positive(revenue)))),annualAdjustmentApplied:overrideExcess!==null};
+    lc224.irpjActivityBase=amount(irBase);
+    lc224.csllActivityBase=amount(csBase);
     period.lc224=lc224;
     if(excess===null)return pending('Histórico dos trimestres anteriores incompleto: saldo do limite da LC 224/2025 não determinado.');
-    if(excess.n>0n&&(values.sales.n<0n||values.services.n<0n||revenue.n<=0n))return pending('Receita líquida negativa por atividade exige conferência antes de repartir o excedente da LC 224/2025.');
+    if(excess.n>0n&&(values.presumedSales.n<0n||values.presumedServices.n<0n||revenue.n<=0n))return pending('Receita líquida negativa por atividade exige conferência antes de repartir o excedente da LC 224/2025.');
     if(excess.n>0n){
       irIncrease=mul(mul(excess,div(irBase,revenue)),decimal('0.1'));
       csIncrease=mul(mul(excess,div(csBase,revenue)),decimal('0.1'));
@@ -126,6 +104,14 @@ function aggregate(periods,previousProvision,scope,forceReason=''){
     previousProvision:available?{...previousProvision}:null,movement:available?subtractTaxes(provision,previousProvision):null,
     closure:closure(allClosed,reason,provision),annualAdjustmentApplied:periods.some(period=>period.lc224?.annualAdjustmentApplied)};
 }
+// The LC 224 increment uses each quarter's coefficient. A report covering several
+// quarters also shows the ratio for the whole period as an informational average.
+export function presumedActivityCoefficient(assessment,activityBase){
+  if(!assessment?.available||assessment.bases.revenue<=0)return 0;
+  return assessment.periods.reduce((sum,period)=>sum+period.lc224[activityBase],0)/assessment.bases.revenue;
+}
+export const PRESUMED_COEFFICIENT_FORMULA='Base presumida das atividades, sem receitas financeiras e sem acréscimo, dividida pela receita bruta de vendas e serviços. No consolidado, a razão é informativa. Cada trimestre aplica seu próprio coeficiente.';
+export const PRESUMED_INCREASE_FORMULA='Em cada trimestre, excedente da receita bruta de vendas e serviços × coeficiente das atividades × 10%. O coeficiente divide a base presumida ajustada das atividades pela receita bruta de vendas e serviços, sem receitas financeiras.';
 function annualReview(periods,year,rates){
   const original=[1,2,3,4].map(quarter=>periods.get(quarter));
   if(original.some(period=>!period?.available||!period.complete))return null;
@@ -156,10 +142,12 @@ export function assessQuarterlyIncomeTaxes({year,months,rates=DEFAULT_PRESUMPTIO
   check(Array.isArray(regimeIds)&&new Set(regimeIds).size===regimeIds.length&&regimeIds.every(id=>['presumed','actual'].includes(id)),'Regimes de IRPJ/CSLL inválidos.');
   for(const key of Object.keys(DEFAULT_PRESUMPTIONS))check(typeof rates[key]==='number'&&Number.isFinite(rates[key])&&rates[key]>=0&&rates[key]<=1,'Coeficiente de presunção inválido.');
   const seen=new Set(),sourceSeen=new Set(),sourceYears=new Set();
+  const adjustedRevenue=months.some(row=>row&&(Object.hasOwn(row,'cbsIbsSalesBase')||Object.hasOwn(row,'cbsIbsServicesBase')));
   const ordered=months.map(row=>{
     check(row&&/^\d{4}-(0[1-9]|1[0-2])$/.test(row.sourceMonth)&&row.month===Number(row.sourceMonth.slice(5))&&!seen.has(row.month)&&!sourceSeen.has(row.sourceMonth),'Competências fiscais ausentes, incoerentes ou duplicadas.');
     seen.add(row.month);sourceSeen.add(row.sourceMonth);sourceYears.add(row.sourceMonth.slice(0,4));
     for(const key of ['salesRevenue','serviceRevenue'])check(typeof row[key]==='number'&&Number.isFinite(row[key])&&Math.abs(row[key])<=1e12,'Receita fiscal inválida.');
+    if(adjustedRevenue)for(const key of ['cbsIbsSalesBase','cbsIbsServicesBase'])check(Number.isFinite(row[key])&&Math.abs(row[key])<=1e12,'Base CBS/IBS por atividade inválida.');
     check(row.financialIncome===undefined||typeof row.financialIncome==='number'&&Number.isFinite(row.financialIncome)&&row.financialIncome>=0&&row.financialIncome<=1e12,'Receita financeira inválida.');
     check(row.serviceRevenue>=0,'Receita de serviços inválida.');
     check(row.actualAvailable===false&&row.preTax===null||typeof row.preTax==='number'&&Number.isFinite(row.preTax)&&Math.abs(row.preTax)<=1e13,'Resultado antes dos tributos inválido.');
@@ -176,6 +164,7 @@ export function assessQuarterlyIncomeTaxes({year,months,rates=DEFAULT_PRESUMPTIO
     total(ordered.map(row=>decimal(row.preTaxExact??row.preTax))):null;
   const realAnnualLossZero=signedYear!==null&&signedYear.n<=0n;
   const baseContainer={version:INCOME_TAX_ASSESSMENT_VERSION,method:INCOME_TAX_METHOD,scenarioYear:year,rounding:'HALF_UP_COMPONENT_CENTS',basis,
+    ...(adjustedRevenue?{presumedRevenueBasis:'CBS_IBS_BY_ACTIVITY'}:{}),
     ...(realAnnualLossZero?{realAnnualLossZero:'JAN_SEP_MANAGERIAL_V1'}:{}),
     presumptionRates:Object.fromEntries(Object.keys(DEFAULT_PRESUMPTIONS).map(key=>[key,rates[key]]))};
   const monthlyAssessments=Object.fromEntries(ordered.map(row=>[row.sourceMonth,{...baseContainer,frame:'MONTH',sourceMonths:[row.sourceMonth],regimes:{}}]));

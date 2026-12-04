@@ -1,5 +1,5 @@
 export const JAN_SEP_POLICY='JAN_SEP_V1';
-export const JAN_SEP_MODEL_VERSION='1.23.0-quarterly-income-tax-available-months-nfce-interna';
+export const JAN_SEP_MODEL_VERSION='1.24.0-quarterly-income-tax-available-months-cbs-ibs-base';
 
 const check=(condition,message)=>{if(!condition)throw new TypeError(message);};
 export function analysisMonthsForYear(sourceYear){

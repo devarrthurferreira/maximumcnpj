@@ -358,7 +358,7 @@ async function reprocessItem(actor: LookupActor, originalId: string, loadedOrigi
   const child = await createReprocessedSimulation(actor, plan.input, plan.context);
   await promoteReprocessedAnalysis(actor,original._id,child);
   const migration = plan.context.serviceRevenueMigration;
-  return {childId:child._id,status:'OK',code:'UPDATED',message:'Nova versão com as regras atuais de DIFAL e a comparação gerencial de IRPJ/CSLL no Lucro Real conferidas. Impostos, resultado, PDF e CSV usam o mesmo cálculo; a empresa mantém somente a última versão publicada.' +
+  return {childId:child._id,status:'OK',code:'UPDATED',message:'DRE recalculada com as bases de CBS/IBS e as estimativas de IRPJ e CSLL do cenário. O PDF e o CSV apresentam os valores desta versão.' +
     (migration && migration.priorMonthlyServiceCents > 0 ? ' ' + migration.warning : '')};
 }
 

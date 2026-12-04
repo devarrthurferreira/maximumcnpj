@@ -17,8 +17,8 @@ test('a escolha Fiscal aceita as seis opções e preserva análises antigas',()=
   assert.equal(Object.hasOwn(parseFiscalData(legacy,selection),'cbsIbsPercent'),false);
   for(const percent of [100,70,60,40,30,0] as const)assert.equal(parseFiscalData({...fiscal,cbsIbsPercent:percent},selection).cbsIbsPercent,percent);
   assert.deepEqual(CBS_IBS_OPTIONS.map(({percent,label,effective})=>[percent,label,Number(effective.toFixed(2))]),[
-    [100,'Sem redução',11.4],[0,'Redução de 100%',0],[30,'Redução de 70%',3.42],
-    [40,'Redução de 60%',4.56],[60,'Redução de 40%',6.84],[70,'Redução de 30%',7.98]]);
+    [100,'Sem redução',11.3],[0,'Redução de 100%',0],[30,'Redução de 70%',3.39],
+    [40,'Redução de 60%',4.52],[60,'Redução de 40%',6.78],[70,'Redução de 30%',7.91]]);
   for(const invalid of [41,1,0.6,'60',null,NaN,{},-40])assert.throws(()=>parseFiscalData({...fiscal,cbsIbsPercent:invalid},selection));
 });
 
@@ -41,14 +41,14 @@ test('todas as reduções aplicam as alíquotas corretas a cada mês',()=>{
     saved.source.monthlyReports,saved.monthlyInputs,saved.source.sales.jobId,null,saved.analysisPeriod);
   const legacy=calculate(),base=calculate(100);
   assert.deepEqual(base.result,legacy.result);
-  // Persisted percentages represent the retained rate, so old 60/40 choices
-  // remain 6.84%/4.56% after the visible reduction labels are introduced.
-  for(const [percent,cbs,ibs,combined] of [[100,.113,.001,.114],[0,0,0,0],[30,.0339,.0003,.0342],
-    [40,.0452,.0004,.0456],[60,.0678,.0006,.0684],[70,.0791,.0007,.0798]] as const){
+  // Each saved choice represents the percentage of both nominal rates retained.
+  for(const [percent,cbs,ibs,combined] of [[100,.112,.001,.113],[0,0,0,0],[30,.0336,.0003,.0339],
+    [40,.0448,.0004,.0452],[60,.0672,.0006,.0678],[70,.0784,.0007,.0791]] as const){
     const computed=calculate(percent);
     const calendar=buildMonthlyDre(computed.result,saved.year,saved.rbt12Manual,saved.reportPeriod);
     const presentation=buildDrePresentation({...saved,...computed,calendar});
     near(presentation.taxStatement.taxRates.cbs,cbs);near(presentation.taxStatement.taxRates.ibs,ibs);near(presentation.taxStatement.taxRates.combined,combined);
+    near(presentation.taxStatement.taxRates.reduction,1-percent/100);
     for(const [index,month] of computed.result.monthlyResults.entries()){
       const input=computed.engineInput.months[index].input;
       assert.equal(input.rates.cbs,cbs);assert.equal(input.rates.ibs,ibs);
@@ -56,7 +56,10 @@ test('todas as reduções aplicam as alíquotas corretas a cada mês',()=>{
       const result=month.result.regimes.find((regime:any)=>regime.id==='presumed');
       const original=base.result.monthlyResults[index].result.regimes.find((regime:any)=>regime.id==='presumed');
       const revenue=month.values.salesRevenue+month.values.serviceRevenue;
-      near(result.dre.cbsDebit,-revenue*cbs);near(result.dre.ibsDebit,-revenue*ibs);
+      const cents=(value:number)=>Math.round(value*100)/100;
+      const debitBase=Math.max(0,cents(revenue/(1+combined)-month.result.credits.icms.debit+result.dre.iss));
+      near(presentation.taxStatement.consumptionBase.monthlyValues.presumed[index],debitBase);
+      near(result.dre.cbsDebit,-cents(debitBase*cbs));near(result.dre.ibsDebit,-cents(debitBase*ibs));
       if(percent===0){
         near(result.dre.cbsUsed,0);near(result.dre.ibsUsed,0);
         for(const tax of ['cbs','ibs'] as const){

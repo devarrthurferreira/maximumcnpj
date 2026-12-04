@@ -117,7 +117,7 @@ class DrePdfTests(unittest.TestCase):
             self.assertEqual(len(letterheads), 1)
             self.assertNotIn('Resumo dos resultados', document[0].get_text())
             self.assertIn('Impostos e indicadores', document[0].get_text())
-            self.assertIn('CBS/IBS do cenário: 11,40%', document[0].get_text())
+            self.assertIn('CBS/IBS do cenário: 11,30%', document[0].get_text())
             self.assertIn('DRE - Consolidado', document[1].get_text())
             self.assertIn('Receitas de serviços', document[1].get_text())
             self.assertIn('Receita de vendas', document[1].get_text())
@@ -205,12 +205,12 @@ s.monthlyDre=buildMonthlyDre(s.result,s.year,s.rbt12Manual,s.reportPeriod);s.mod
 s.annualRevenue=s.result.annualRevenue;s.bestRegimeId=s.result.bestRegimeId;
 process.stdout.write(JSON.stringify(s));
 """
-        for retained, expected in ((100, '11,40% (CBS 11,30% + IBS 0,10%)'),
+        for retained, expected in ((100, '11,30% (CBS 11,20% + IBS 0,10%)'),
                                    (0, '0,00% (CBS 0,00% + IBS 0,00%)'),
-                                   (30, '3,42% (CBS 3,39% + IBS 0,03%)'),
-                                   (40, '4,56% (CBS 4,52% + IBS 0,04%)'),
-                                   (60, '6,84% (CBS 6,78% + IBS 0,06%)'),
-                                   (70, '7,98% (CBS 7,91% + IBS 0,07%)')):
+                                   (30, '3,39% (CBS 3,36% + IBS 0,03%)'),
+                                   (40, '4,52% (CBS 4,48% + IBS 0,04%)'),
+                                   (60, '6,78% (CBS 6,72% + IBS 0,06%)'),
+                                   (70, '7,91% (CBS 7,84% + IBS 0,07%)')):
             with self.subTest(retained=retained):
                 saved = json.loads(subprocess.run(['node', '--input-type=module', '-e', script, str(retained)], cwd=ROOT,
                                                  capture_output=True, text=True, check=True, timeout=30).stdout)
@@ -218,6 +218,8 @@ process.stdout.write(JSON.stringify(s));
                     self.assertEqual(document.page_count, 2)
                     text = normalized(document[0].get_text())
                     self.assertIn('CBS/IBS do cenário: ' + expected, text)
+                    self.assertIn('Sem redução' if retained == 100 else f'Redução de {100 - retained}%', text)
+                    self.assertIn('Base gerencial de CBS/IBS', text)
 
     def test_missing_optional_tax_captures_are_unavailable_not_zero(self):
         from dre_irpj_quarter_test import quarter_fixture

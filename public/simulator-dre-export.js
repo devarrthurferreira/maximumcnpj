@@ -109,6 +109,7 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     const percentage=value=>typeof value==='number'&&Number.isFinite(value)?(value*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%':'Não disponível';
     textLine(['CBS/IBS · alíquotas capturadas',`CBS ${percentage(rates.cbs)} + IBS ${percentage(rates.ibs)} = CBS/IBS ${percentage(rates.combined)}`,
       'Premissas do cenário fora do DAS. O valor apurado considera os créditos efetivamente utilizados, sem segunda dedução.']);
+    if(Number.isFinite(rates.reduction))textLine(['Redução aplicada às alíquotas de saída',percentage(rates.reduction)]);
     if(rates.combined===null)for(const rate of rates.monthly||[])textLine(['CBS/IBS por competência',rate.sourceMonth,`CBS ${percentage(rate.cbs)} + IBS ${percentage(rate.ibs)} = CBS/IBS ${percentage(rate.combined)}`]);
   }
   const quarterlyIrpj=presentation.irpjReconciliation?.version==='IRPJ_RECONCILIATION_V2';

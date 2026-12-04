@@ -82,6 +82,7 @@ test('RBT12 mensal ausente permanece sem valor e referência inválida não é a
 
 test('uniform quarterly projection uses captured monthly provisions instead of dividing income taxes by twelve',()=>{
  const input=structuredClone(EXAMPLE_INPUT);input.serviceRevenue=100000;input.salesRevenue=0;
+ Object.assign(input.rates,{cbs:0,ibs:0,iss:0}); // Isolate the quarterly movements on a R$ 32,000 monthly presumed base.
  const data=calculateTax(input),before=structuredClone(data),calendar=buildMonthlyDre(data,2027);
  const presumed=calendar.regimes.find(row=>row.id==='presumed'),row=key=>presumed.rows.find(entry=>entry.key===key);
  assert.deepEqual(row('irpj').months,Array.from({length:4},()=>[-4800,-5200,-8000]).flat());

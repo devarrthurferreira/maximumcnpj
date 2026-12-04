@@ -87,7 +87,8 @@ export function dreReportMemory(presentation,{includeDre=false}={}) {
   return (presentation?.report?.memory||[]).filter(item=>(selection===undefined||regimeMemoryApplies(item.id,selection))&&(includeDre||!/^dre\.|^summary\./.test(item.id))).map(item=>{
     const key=/^dre\.[^.]+\.(revenue|netRevenue)$/.exec(item.id)?.[1];
     const label=key==='revenue'?'Receita total utilizada':key==='netRevenue'?'Receita após deduções tributárias':item.label;
-    const pending=unavailable.get(/^(?:dre|summary)\.([^.]+)\./.exec(item.id)?.[1]);
+    const regimeId=item.id.startsWith('hybrid.')?'hybrid':/^(?:dre|summary)\.([^.]+)\./.exec(item.id)?.[1];
+    const pending=unavailable.get(regimeId);
     if(pending&&typeof item.value==='number')return {...item,label,unit:'text',value:`Não disponível: ${pending.status||'o cálculo deste regime exige conferência neste período.'}`};
     if(missingRbt12&&typeof item.value==='number'&&/^simples\./.test(item.id)&&item.id!=='simples.revenueReference')
       return {...item,label,unit:'text',value:'Não disponível: a RBT12 não foi informada.'};
@@ -267,7 +268,9 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     if(!['pure','hybrid','presumed','actual'].includes(id))return missing('Aplicabilidade do crédito não disponível nesta versão.');
     if((tax!=='icms'&&id==='pure')||(tax==='icms'&&['pure','hybrid'].includes(id)&&outside===false))return missing('Incluído no DAS; sem crédito externo neste regime.');
     if(tax==='icms'&&['pure','hybrid'].includes(id)&&outside===null)return missing('A opção de ICMS fora do DAS não está confirmada nesta versão.');
-    const credit=(f.monthResult||result)?.credits?.[tax];
+    const credits=(f.monthResult||result)?.credits;
+    const hybridKey=tax==='cbs'?'hybridCbs':tax==='ibs'?'hybridIbs':null;
+    const credit=id==='hybrid'&&hybridKey&&Object.hasOwn(credits||{},hybridKey)?credits[hybridKey]:credits?.[tax];
     if(!['debit','potential','used','due','balance'].every(key=>finite(credit?.[key])&&credit[key]>=0)||
       (!actual&&!close(credit.used,Math.min(credit.debit,credit.potential)))||!close(credit.due,credit.debit-credit.used)||!close(credit.balance,credit.potential-credit.used))return missing('A apuração do crédito não está disponível ou não concilia.');
     const d=f.regime.dre;
@@ -277,7 +280,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
   };}
   const creditDetails=['cbs','ibs','icms'].map(tax=>({key:tax+'Credits',label:'Apuração de '+tax.toUpperCase(),parentKey:tax==='icms'?'icmsNet':tax+'Debit',
     rows:[['debit','Débito'],['potential','Crédito potencial'],['used','Crédito utilizado'],['due','Valor líquido a recolher'],['balance','Saldo credor potencial']].filter(([field])=>tax==='icms'||!['potential','used'].includes(field)).map(([field,label])=>detail(tax+'.'+field,label+' de '+tax.toUpperCase(),tax==='icms'?'icmsNet':tax+'Debit',creditCell(tax,field),{
-      notes:[field==='balance'?'Saldo informativo: não compõe o lucro nem representa restituição automática.':tax==='icms'?'Crédito já abatido do ICMS líquido; não somar novamente ao resultado.':'Detalhe da apuração já refletida nas linhas de débitos e créditos da DRE.'],sourceRefs:[`result.credits.${tax}.${field}`]}))}));
+      notes:[field==='balance'?'Saldo informativo: não compõe o lucro nem representa restituição automática.':tax==='icms'?'Crédito já abatido do ICMS líquido; não somar novamente ao resultado.':'Detalhe da apuração já refletida nas linhas de débitos e créditos da DRE.'],sourceRefs:[`result.credits.${tax}.${field}`,...(tax==='icms'?[]:[`result.credits.${tax==='cbs'?'hybridCbs':'hybridIbs'}.${field}`])]}))}));
   // Preserve old snapshots' recorded credit composition. New snapshots put
   // returns in the debit bridge and contain only purchases in the credit.
   const returnsInDebit=Array.isArray(result?.memory)&&result.memory.some(entry=>entry.id==='icms.returnDebitReduction');
@@ -444,7 +447,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       row('revenueSalesReturns','− Devoluções de vendas','line',revenueCell('salesReturnsCents',true),{informative:true,notes:['Devoluções de venda identificadas nas entradas, já abatidas na receita da competência; não deduzir novamente.'],sourceRefs:['source.monthlyReports[].operationAudit.salesReturnsCents']}),
       row('revenueAfterReturns','= Receita após devoluções','subtotal',revenueCell('revenueAfterReturnsCents'),{informative:true,sourceRefs:['source.monthlyReports[].fields']}),
       row('revenueManualAdjustment','Ajustes manuais do cenário (+/−)','line',revenueCell('manualAdjustmentCents'),{informative:true,notes:['Diferença entre a receita utilizada no cenário e a receita da fonte após devoluções. Não modifica os relatórios de origem.'],sourceRefs:['source.monthlyReports[].fields','result.regimes[].dre.revenue']}),
-      row('revenueUsed','= Receita utilizada na simulação','subtotal',f=>currency(f.get('revenue')),{informative:true,notes:['Valor preservado na DRE. A base dos tributos, margens e percentuais permanece a mesma.'],sourceRefs:['result.regimes[].dre.revenue']})
+      row('revenueUsed','= Receita utilizada na simulação','subtotal',f=>currency(f.get('revenue')),{informative:true,notes:['Receita da DRE utilizada como denominador das margens e dos percentuais apresentados.'],sourceRefs:['result.regimes[].dre.revenue']})
     ]};
   const appliedCredits=analysisPeriod?row('appliedCredits','Créditos tributários efetivamente utilizados','indicator',f=>{
     const icms=f.regime.dre?.icmsUsed;
@@ -494,7 +497,8 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     const rateMonths=analysisPeriod.includedMonths.map(sourceMonth=>{
       const matches=(result.monthlyResults||[]).filter(entry=>entry.sourceMonth===sourceMonth);
       const entry=matches.length===1?matches[0]:null,cbs=entry?capturedRate('cbs',entry):null,ibs=entry?capturedRate('ibs',entry):null;
-      return {sourceMonth,cbs,ibs,combined:sum([cbs,ibs])};
+      const reduction=entry?capturedRate('cbsIbsReduction',entry):null;
+      return {sourceMonth,cbs,ibs,combined:sum([cbs,ibs]),reduction};
     });
     const commonRate=key=>rateMonths.length&&rateMonths.every(entry=>finite(entry[key])&&close(entry[key],rateMonths[0][key]))?rateMonths[0][key]:null;
     const cbs=commonRate('cbs'),ibs=commonRate('ibs');
@@ -507,9 +511,15 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     const iss=captured.get('iss');
     // Retain tax components whenever they are applied or their absence is not confirmed.
     if(iss&&originals.some(regime=>[iss.values[regime.id],iss.calendarAnnualValues[regime.id],...(iss.monthlyValues[regime.id]||[])].some(value=>value===null||value!==0)))assessedRows.push(display('iss','ISS fora do DAS'));
-    const taxRates={cbs,ibs,combined:sum([cbs,ibs]),monthly:rateMonths};
+    const taxRates={cbs,ibs,combined:sum([cbs,ibs]),reduction:commonRate('reduction'),monthly:rateMonths};
     const taxTotal=display('totalTaxes','Total',{kind:'subtotal',notes:['Soma dos tributos e encargos apurados. Valores devidos são positivos e estornos são negativos. Créditos utilizados já foram abatidos; antecipação e INSS entram uma única vez.']});
-    taxStatement={version:'DRE_TAX_STATEMENT_V1',label:'Impostos',taxRates,
+    const hasConsumptionBase=result.memory?.some(entry=>['regular.cbsIbsBase','hybrid.cbsIbsBase'].includes(entry.id));
+    const consumptionBase=hasConsumptionBase?row('cbsIbsBase','Base de cálculo de CBS/IBS','detail',f=>{
+      if(f.regime.id==='pure')return missing('CBS e IBS incluídos no DAS.');
+      const base=memory((f.regime.id==='hybrid'?'hybrid':'regular')+'.cbsIbsBase',f);
+      return currency(base===null?null:base*f.scale);
+    },{informative:true,sourceRefs:['result.memory:hybrid.cbsIbsBase','result.memory:regular.cbsIbsBase']}):undefined;
+    taxStatement={version:'DRE_TAX_STATEMENT_V1',label:'Impostos',taxRates,...(consumptionBase?{consumptionBase}:{}),
       rows:[...assessedRows.map(item=>opposite(item)),taxTotal,
         display('taxBurden','% sobre a receita',{notes:['Total de impostos ÷ Receita Total utilizada no mesmo período e regime × 100.']}),
         display('netProfit','Resultado',{kind:'subtotal',notes:['Resultado final da DRE, reproduzido para comparação. Não é uma parcela do total de impostos.']}),

@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.63.0] - 2026-12-04
+
+- Atualiza a referência simulada para CBS de 11,20% e IBS de 0,10% e identifica a redução de saída escolhida pelo Fiscal.
+- Calcula a base de débito por regime com a receita dividida pelo fator das alíquotas efetivas, seguida da exclusão de ICMS débito e ISS. As compras elegíveis geram crédito de CBS e IBS sobre a base após a exclusão do ICMS correspondente.
+- No Lucro Presumido, as presunções de IRPJ e CSLL partem da receita ajustada por atividade. No Lucro Real, os tributos sobre o lucro refletem os novos valores da DRE.
+
 ## [0.62.4] - 2026-11-30
 
 - Amplia para 15 MiB o limite por planilha na seleção e na leitura de arquivos.

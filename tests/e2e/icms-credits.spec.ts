@@ -81,7 +81,7 @@ async function assertAnnual(page:Page){
   await expect(main.locator('[data-dre-row="icmsNet"]')).toHaveCount(0);
   await expect(main.locator('[data-dre-row="revenueTaxes"]')).toHaveCount(1);
   await expect(taxes.locator('[data-dre-row="icmsNet"] td').nth(2)).toHaveText('R$ 264,00');
-  await expect(taxes.locator('[data-dre-row="cbsIbsNet"] td').nth(2)).toHaveText('R$ 148,20');
+  await expect(taxes.locator('[data-dre-row="cbsIbsNet"] td').nth(2)).toHaveText('R$ 86,09');
   await expect(main.locator('[data-dre-row="revenue"] td').nth(2)).toHaveText('R$ 2.700,00');
   await expect(main.locator('[data-dre-row="cmvRegular"] td').nth(2)).toHaveText('-R$ 1.400,00');
   await expect(main.locator('[data-dre-row="icmsDebit"] td').nth(2)).toHaveText('-R$ 378,00');
@@ -191,12 +191,14 @@ test('créditos por UF e devoluções conciliam uma vez no navegador, MongoDB, h
   expect(saved.analysisPeriod).toMatchObject({version:'JAN_SEP_V1',months:9,complete:true});
   expect(saved.monthlyDre.version).toBe('DRE_CALENDAR_V4');
   expect(saved.result.method).toBe('REPORT_MONTHS_V1');expect(saved.result.annualRevenue).toBe(2700);
-  expect(saved.engineInput.months.every((month:any)=>month.input.rates.cbs===.113&&month.input.rates.ibs===.001&&month.input.credits.regular.cbsRate===.113&&month.input.credits.simple.cbsRate===.015)).toBe(true);
-  // CBS uses the requested scenario rate independently of the unchanged ICMS rules above.
-  expect(saved.result.credits.cbs.debit).toBeCloseTo(305.1,8); // 2.700 × 11,3%
-  expect(saved.result.credits.cbs.used).toBeCloseTo(158.2,8); // 1.400 × 11,3%
-  expect(saved.result.credits.cbs.due).toBeCloseTo(146.9,8);
-  expect(saved.result.credits.cbs.due+saved.result.credits.ibs.due).toBeCloseTo(148.2,8); // CBS/IBS apurado: 1.300 × 11,4%
+  expect(saved.engineInput.months.every((month:any)=>month.input.rates.cbs===.112&&month.input.rates.ibs===.001&&month.input.credits.regular.cbsRate===.112&&month.input.credits.simple.cbsRate===.015)).toBe(true);
+  // Sales base = 2,700 ÷ 1.113 − 378 = 2,047.88; eligible purchase base = 1,400 − 114 = 1,286.
+  expect(saved.result.credits.cbs.debit).toBeCloseTo(229.36,8);
+  expect(saved.result.credits.cbs.used).toBeCloseTo(144.03,8);
+  expect(saved.result.credits.cbs.due).toBeCloseTo(85.33,8);
+  expect(saved.result.credits.ibs.debit).toBeCloseTo(2.05,8);
+  expect(saved.result.credits.ibs.used).toBeCloseTo(1.29,8);
+  expect(saved.result.credits.cbs.due+saved.result.credits.ibs.due).toBeCloseTo(86.09,8);
   expect(saved.source.monthlyReports).toHaveLength(9);expect(saved.result.monthlyResults).toHaveLength(9);
   expect(saved.source.fields).toMatchObject({salesCpfCents:270_000,salesOptantCents:0,salesNonOptantCents:0,purchasesOptantCents:0,purchasesNonOptantCents:140_000,serviceRevenueCents:0});
   expect(saved.source.operationAudit).toMatchObject({grossSalesCents:300_000,salesReturnsCents:30_000,purchaseGoodsCents:80_000,purchaseServicesCents:60_000});
@@ -237,7 +239,8 @@ test('créditos por UF e devoluções conciliam uma vez no navegador, MongoDB, h
   expect(stored?.source.purchases.completedAt).toBeInstanceOf(Date);
   expect(stored?.source.sales.completedAt).toBeInstanceOf(Date);
   expect(JSON.parse(JSON.stringify(stored?.source))).toEqual(saved.source);
-  expect(stored?.result).toEqual(saved.result);expect(stored?.draft).toEqual(saved.draft);
+  // JSON serialization normalizes signed zero in the monetary rows.
+  expect(JSON.parse(JSON.stringify(stored?.result))).toEqual(saved.result);expect(stored?.draft).toEqual(saved.draft);
 
   // The client submits values, never an authoritative tax composition. Reject it
   // at every plausible request level and leave both sources and snapshot intact.

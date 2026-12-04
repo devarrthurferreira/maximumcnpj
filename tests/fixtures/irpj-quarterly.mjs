@@ -4,7 +4,7 @@ import {selectAnalysisPeriod} from '../../public/analysis-period.js';
 import {baselineMonth,calculateMonthlySimulation} from '../../public/simulator-monthly.js';
 import {buildMonthlyDre} from '../../public/simulator-calendar.js';
 
-export function irpjQuarterlyFixture({sales=[400000,300000,100000],services=[],rents=[182400,291800,70600],months=sales.map((_,index)=>index+1),rbt12=500000}={}){
+export function irpjQuarterlyFixture({sales=[556500,445200,111300],services=[],rents=[311149.21,408919.37,82229.84],months=sales.map((_,index)=>index+1),rbt12=500000}={}){
   const seed=drePdfFixture(),sourceMonths=months.map(month=>`2025-${String(month).padStart(2,'0')}`);
   const analysisPeriod=selectAnalysisPeriod(seed.analysisPeriod,sourceMonths);
   const reports=months.map((month,index)=>{

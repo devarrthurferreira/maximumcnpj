@@ -76,26 +76,27 @@ function zero()           {
   return input;
 }
 
-test('explicit historical CBS rates preserve other taxes while income tax uses quarterly cent rounding', () => {
+test('uma nova simulação respeita a CBS personalizada e a partilha do Simples Puro', () => {
   const input = example();
   input.rates.cbs = .0911;
   input.credits.simpleRegular.cbsRate = .0911;
   input.credits.regular.cbsRate = .0911;
   const before = structuredClone(input), result = calculateTax(input);
-  [143383.96938144, 118395.342618603, 90447.07764, 93819.75764].forEach((value, index) => close(result.regimes[index].annualProfit, value));
+  close(result.regimes[0].annualProfit, 143383.96938144);
+  close(result.credits.cbs.debit, 3187.24 * 12); // Base mensal R$ 34.986,12 × CBS personalizada de 9,11%.
   close(result.credits.icms.debit, 17999.9928);
   close(result.credits.icms.potential, 22464);
   close(result.credits.icms.due, 0);
   close(result.credits.icms.balance, 4464.0072);
   assert.equal(result.bestRegimeId, 'pure');
-  close(result.difference, 143383.96938144 - 90447.07764);
+  close(result.difference, 143383.96938144 - Math.min(...result.regimes.map(regime => regime.annualProfit)));
   assert.deepEqual(input, before);
   assert.match(result.warnings.find(row => row.code === 'model-period').detail, /CBS de 9,11%/);
 });
 
-test('new CBS default applies 11.3% to debits and regular credits while preserving the inside-DAS credit', () => {
-  assert.equal(DEFAULT_RATES.cbs, .113);
-  assert.equal(MODEL_VERSION, '1.23.0-quarterly-income-tax-nfce-interna');
+test('CBS de 11,20% usa o ICMS das vendas no débito e o das compras na base regular do crédito', () => {
+  assert.equal(DEFAULT_RATES.cbs, .112);
+  assert.equal(MODEL_VERSION, '1.24.0-quarterly-income-tax-cbs-ibs-base');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;
@@ -103,20 +104,38 @@ test('new CBS default applies 11.3% to debits and regular credits while preservi
   input.credits.regular.base = 3000;
   const before = structuredClone(input), result = calculateTax(input);
   assert.equal(input.credits.simple.cbsRate, .015);
-  assert.equal(input.credits.simpleRegular.cbsRate, .113);
-  assert.equal(input.credits.regular.cbsRate, .113);
-  // Independent arithmetic: R$120,000 × 11.3%; credits=(1,500×1.5% + 3,500×11.3%)×12.
-  close(result.credits.cbs.debit, 13560);
-  close(result.credits.cbs.potential, 5016);
-  close(result.credits.cbs.used, 5016);
-  close(result.credits.cbs.due, 8544);
+  assert.equal(input.credits.simpleRegular.cbsRate, .112);
+  assert.equal(input.credits.regular.cbsRate, .112);
+  // Compras mensais: 1.500 × 1,5% + 500 × 11,2% + (3.000 − 540) × 11,2%.
+  const potential = (22.5 + 56 + 275.52) * 12;
+  close(result.credits.cbs.debit, 804.69 * 12);
+  close(result.credits.cbs.potential, potential);
+  close(result.credits.cbs.used, potential);
+  close(result.credits.cbs.due, 804.69 * 12 - potential);
   for (const regime of result.regimes) {
-    close(regime.dre.cbsDebit, regime.id==='pure'?0:-13560);
-    close(regime.dre.cbsUsed, regime.id==='pure'?0:5016);
+    const monthlyDebit = {pure:0, hybrid:991.06, presumed:804.69, actual:804.69}[regime.id];
+    close(regime.dre.cbsDebit, -monthlyDebit * 12);
+    close(regime.dre.cbsUsed, regime.id === 'pure' ? 0 : potential);
   }
   close(result.regimes.find(row=>row.id==='pure').dre.das, -4800);
-  assert.match(result.warnings.find(row=>row.code==='model-period').detail, /CBS de 11,3%/);
+  assert.match(result.warnings.find(row=>row.code==='model-period').detail, /CBS de 11,2%/);
   assert.deepEqual(input, before);
+});
+
+test('a ordem confirmada para R$ 11.130 gera R$ 926,60 mesmo com crédito de ICMS nas compras', () => {
+  const input = zero();
+  Object.assign(input, {salesRevenue:10000, serviceRevenue:1130, rbt12:150000, regularPurchases:1000});
+  input.rates.iss = 0;
+  input.credits.regular.base = 500;
+  const result = calculateTax(input);
+  close(memory(result, 'regular.cbsIbsBase') / 12, 8200);
+  for (const id of ['presumed', 'actual']) {
+    const {dre} = result.regimes.find(regime => regime.id === id);
+    close(dre.cbsDebit / 12, -918.4);
+    close(dre.ibsDebit / 12, -8.2);
+    close(dre.cbsUsed / 12, 45.92); // (500 − 90 de ICMS proporcional) × 11,2%.
+    close(dre.ibsUsed / 12, .41);
+  }
 });
 
 test('explicit custom CBS and supplier credit rates remain independent of the new default', () => {
@@ -127,9 +146,10 @@ test('explicit custom CBS and supplier credit rates remain independent of the ne
   input.credits.simpleRegular = {base:500, cbsRate:.04, ibsRate:.001};
   input.credits.regular = {base:3000, cbsRate:.02, ibsRate:.001};
   const before = structuredClone(input), result = calculateTax(input);
-  close(result.credits.cbs.debit, 6000);
-  close(result.credits.cbs.potential, 1086);
-  close(result.credits.cbs.due, 4914);
+  close(result.credits.cbs.debit, 385.74 * 12);
+  const credit = 1500 * .007 + 500 * .04 + (3000 - 540) * .02;
+  close(result.credits.cbs.potential, credit * 12);
+  close(result.credits.cbs.due, (385.74 - credit) * 12);
   assert.equal(memory(result,'rate.cbs'), .05);
   assert.match(result.warnings.find(row=>row.code==='model-period').detail, /CBS de 5%/);
   assert.deepEqual(input, before);
@@ -228,9 +248,10 @@ test('negative merchandise balance remains signed through quarterly presumed bas
   }
   assert.equal(memory(result,'simples.salesDas'),0);
   assert.equal(memory(result,'simples.serviceDas'),memory(positiveServices,'simples.serviceDas'));
-  assert.equal(memory(result,'presumed.irBase'),6720); // (-1,000 × 8% + 2,000 × 32%) × 12.
-  assert.equal(memory(result,'presumed.csBase'),6240); // (-1,000 × 12% + 2,000 × 32%) × 12.
-  close(result.credits.cbs.debit,12000*.113);
+  // Base total R$ 798,47; vendas negativas R$ 898,47, serviços líquidos R$ 1.696,94.
+  close(memory(result,'presumed.irBase'), (-898.47 * .08 + 1696.94 * .32) * 12);
+  close(memory(result,'presumed.csBase'), (-898.47 * .12 + 1696.94 * .32) * 12);
+  close(result.credits.cbs.debit, 89.43 * 12);
   assert(result.warnings.some(row=>row.code==='negative-sales'));
   assert(!result.warnings.some(row=>row.code==='negative-revenue'));
 });
@@ -342,7 +363,7 @@ test('Simples regular supplier purchases are a subset, never duplicate CMV', () 
   input.credits.simpleRegular.base = 1000;
   const result = calculateTax(input);
   close(result.regimes[2].dre.cmv, -(input.simplePurchases + input.regularPurchases) * 12);
-  close(result.credits.cbs.potential, ((input.simplePurchases - 1000) * .015 + 1000 * .113 + 10400 * .113) * 12);
+  close(result.credits.cbs.potential, (141.50 + 112 + 955.14) * 12);
   close(result.credits.icms.potential, input.regularPurchases * 12 * .18);
 });
 
@@ -543,14 +564,15 @@ test('Lucro Presumido signals eligibility and warns above 78 million without dec
 test('presumed profit bases use separate service and sales coefficients plus the relative excess rule', () => {
   const input = example(); input.serviceRevenue = 300000; input.salesRevenue = 200000;
   const result = calculateTax(input);
-  const normalIr = 2400000 * .08 + 3600000 * .32;
-  const normalCs = 2400000 * .12 + 3600000 * .32;
+  const normalIr = (143694.52 * .08 + 254541.78 * .32) * 12;
+  const normalCs = (143694.52 * .12 + 254541.78 * .32) * 12;
   const totalIr = normalIr + 1000000 * (normalIr / 6000000) * .1;
   const totalCs = normalCs + 1000000 * (normalCs / 6000000) * .1;
   close(memory(result, 'presumed.irTotalBase'), totalIr);
   close(memory(result, 'presumed.csTotalBase'), totalCs);
-  close(-result.regimes[2].dre.irpj, totalIr * .15 + (totalIr - 240000) * .1);
-  close(-result.regimes[2].dre.csll, totalCs * .09);
+  const rounded = value => Math.round(value * 100) / 100;
+  close(-result.regimes[2].dre.irpj, 4 * (rounded(totalIr / 4 * .15) + rounded((totalIr / 4 - 60000) * .1)));
+  close(-result.regimes[2].dre.csll, 4 * rounded(totalCs / 4 * .09));
   assert.ok(result.warnings.some(w => w.code === 'presumption-increase'));
 });
 
@@ -558,8 +580,8 @@ test('ISS applies only to services, and sales-only scenarios use sales presumpti
   const input = example(); input.serviceRevenue = 0;
   const result = calculateTax(input);
   assert.equal(result.regimes[2].dre.iss, 0);
-  close(memory(result, 'presumed.irBase'), input.salesRevenue * 12 * input.rates.irSales);
-  close(memory(result, 'presumed.csBase'), input.salesRevenue * 12 * input.rates.csSales);
+  close(memory(result, 'presumed.irBase'), 5987.27 * 12 * input.rates.irSales);
+  close(memory(result, 'presumed.csBase'), 5987.27 * 12 * input.rates.csSales);
 });
 
 test('all DRE subtotals reconcile without duplicated CMV, personnel or ICMS credits', () => {

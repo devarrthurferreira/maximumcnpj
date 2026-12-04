@@ -166,7 +166,7 @@ test('the Real base comes from exact monthly operands at half-cent boundaries, w
   for(const key of ['serviceRevenue','salesRevenue','simplePurchases','regularPurchases','simpleRegularPurchases','salaries','benefits','adminExpenses','rent','cardExpenses','extraPayroll'])input[key]=0;
   for(const group of Object.values(input.credits))group.base=0;
   Object.assign(input.rates,{cbs:0,ibs:0,icms:0,iss:0,payroll:0});input.salesRevenue=.7;input.regularPurchases=.4;
-  const exact=incomeTaxPreTaxExact(input);assert.deepEqual(exact,{numerator:'3',denominator:'10'});
+  const exact=incomeTaxPreTaxExact(input,null,{cbs:0,ibs:0});assert.deepEqual(exact,{numerator:'3',denominator:'10'});
   const out=calculateTax(input),jan=out.incomeTaxAssessment.monthlyAssessments['2027-01'].regimes.actual;
   assert.equal(jan.provision.irpjNormalCents,5);assert.equal(jan.periods[0].bases.preTax,.3);
   assert.equal(out.incomeTaxAssessment.regimes.actual.provision.irpjNormalCents,56);
@@ -175,4 +175,19 @@ test('the Real base comes from exact monthly operands at half-cent boundaries, w
   const large=calculateTax(input);
   assert.equal(large.incomeTaxAssessment.regimes.actual.provision.irpjNormalCents,56);
   assert.deepEqual(large.incomeTaxAssessment.regimes.actual.periods[0].exactBases.preTax,{numerator:'9',denominator:'10'});
+});
+
+test('presunções usam a receita de CBS/IBS por atividade, com o limite LC 224 sobre a receita bruta',()=>{
+  const inputs=[{...month(1,1000000,500000),cbsIbsSalesBase:720000,cbsIbsServicesBase:430000,financialIncome:800}];
+  const out=assess(inputs),period=taxes(out).periods[0];
+  assert.equal(out.incomeTaxAssessment.presumedRevenueBasis,'CBS_IBS_BY_ACTIVITY');
+  assert.equal(period.lc224.excessRevenue,250000);
+  assert.equal(period.bases.irpjBaseWithoutIncrease,196000);
+  assert.equal(period.bases.csllBaseWithoutIncrease,224800);
+  assert.equal(period.bases.irpjIncrease,195200/60);
+  assert.equal(period.bases.csllIncrease,224000/60);
+  assert.throws(()=>assess([...inputs,month(2)]),/Base CBS/);
+  const pending=assess([{...inputs[0],presumedAvailable:false}]);
+  assert.equal(taxes(pending).provision,null);
+  assert.equal(taxes(pending,'actual').available,true);
 });

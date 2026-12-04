@@ -1,4 +1,4 @@
-export const MONTHLY_MODEL_VERSION: '1.23.0-quarterly-income-tax-nfce-interna';
+export const MONTHLY_MODEL_VERSION: '1.24.0-quarterly-income-tax-cbs-ibs-base';
 import type {ReportFields} from './simulator-projection.js';
 import type {Rbt12Schedule} from './simulator-rbt12.js';
 import type {AnalysisPeriod} from './analysis-period.js';

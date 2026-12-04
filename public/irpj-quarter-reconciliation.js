@@ -102,6 +102,7 @@ function periodProof(period,id,context){
      exactTax(period.exactBases.csllBase,9)!==period.provision.csllCents)return INVALID;
   if(!equalRational(positiveRational(addRational(rational(period.exactBases.irpjBase),{numerator:-60000n,denominator:1n})),rational(period.exactBases.irpjExcessBase)))return INVALID;
   if(!Array.isArray(period.inputs)||period.inputs.length!==sources.length)return PERIOD;
+  let grossRevenue={numerator:0n,denominator:1n};
   let signedPreTax={numerator:0n,denominator:1n},sales={numerator:0n,denominator:1n},services={numerator:0n,denominator:1n};
   for(const [index,input] of period.inputs.entries()){
     if(input?.sourceMonth!==sources[index]||input.month!==observed[index]||
@@ -109,8 +110,11 @@ function periodProof(period,id,context){
     const financial=context.financial(input.sourceMonth,id);
     if(!financial||!close(input.salesRevenue,financial.sales)||!close(input.serviceRevenue,financial.services)||
        !close(input.financialIncome??0,financial.financialIncome??0)||(id==='actual'&&!close(input.preTax,financial.preTax)))return INVALID;
-    sales=addRational(sales,numberRational(input.salesRevenue));
-    services=addRational(services,numberRational(input.serviceRevenue));
+    grossRevenue=addRational(grossRevenue,addRational(numberRational(input.salesRevenue),numberRational(input.serviceRevenue)));
+    const adjusted=id==='presumed'&&context.adjustedRevenue;
+    if(adjusted&&(input.presumedAvailable===false||!close(input.cbsIbsSalesBase,financial.cbsIbsSalesBase)||!close(input.cbsIbsServicesBase,financial.cbsIbsServicesBase)))return INVALID;
+    sales=addRational(sales,numberRational(adjusted?input.cbsIbsSalesBase:input.salesRevenue));
+    services=addRational(services,numberRational(adjusted?input.cbsIbsServicesBase:input.serviceRevenue));
     if(id==='actual'){
       const exact=input.preTaxExact===undefined?numberRational(input.preTax):rational(input.preTaxExact);
       const exactValue=exact?Number(exact.numerator)/Number(exact.denominator):null;
@@ -128,7 +132,7 @@ function periodProof(period,id,context){
        !equalRational(positiveBase,rational(period.exactBases.csllBase))||
        !exactMatches(period.exactBases.preTax,bases.preTax))return INVALID;
   }else{
-    const excess=numberRational(period.lc224?.excessRevenue),revenue=addRational(sales,services);
+    const excess=numberRational(period.lc224?.excessRevenue),revenue=grossRevenue;
     if(!excess||excess.numerator<0n||(excess.numerator>0n&&revenue.numerator<=0n))return INVALID;
     for(const [baseKey,salesRate,serviceRate,plainKey,increaseKey] of [
       ['irpjBase','irSales','irServices','irpjBaseWithoutIncrease','irpjIncrease'],
@@ -207,6 +211,9 @@ export function reconcileQuarterlyIrpj(result,id,{sourceMonth:selected=null,expe
   if(['pure','hybrid'].includes(id))return regime.dre?.irpj===0?
     unavailable('IRPJ incluído no DAS; sem parcela externa neste regime.','INCLUDED_IN_DAS'):unavailable(INVALID);
   if(!['presumed','actual'].includes(id))return unavailable();
+  const adjustedRevenue=root.presumedRevenueBasis==='CBS_IBS_BY_ACTIVITY';
+  if(root.presumedRevenueBasis!==undefined&&!adjustedRevenue)return unavailable(INVALID);
+  if(String(result.version).includes('cbs-ibs-base')&&id==='presumed'&&!adjustedRevenue)return unavailable(INVALID);
   const realAnnualLossZero=root.realAnnualLossZero==='JAN_SEP_MANAGERIAL_V1';
   if(root.realAnnualLossZero!==undefined&&!realAnnualLossZero)return unavailable(INVALID);
   if(realAnnualLossZero){
@@ -216,15 +223,19 @@ export function reconcileQuarterlyIrpj(result,id,{sourceMonth:selected=null,expe
   }
   for(const entry of entries){
     const monthly=entry.assessment??entry.result?.incomeTaxAssessment;
-    if((monthly?.realAnnualLossZero??null)!==(root.realAnnualLossZero??null))return unavailable(PERIOD);
+    if(monthly?.presumedRevenueBasis!==root.presumedRevenueBasis||(monthly?.realAnnualLossZero??null)!==(root.realAnnualLossZero??null))return unavailable(PERIOD);
   }
-  const context={year,basis,months,rates,realAnnualLossZero,financial:(key,regimeId)=>{
-    const saved=entryByMonth.get(key)?.result?.regimes;
-    if(basis==='ACTUAL_REPORT_MONTHS'){
-      const regime=unique(saved,'id',regimeId);return regime?.available===true?regime.dre??null:null;
+  const context={year,basis,months,rates,realAnnualLossZero,adjustedRevenue,financial:(key,regimeId)=>{
+    const monthly=basis==='ACTUAL_REPORT_MONTHS',captured=monthly?entryByMonth.get(key)?.result:result,divisor=monthly?1:12;
+    const regime=unique(captured?.regimes,'id',regimeId);
+    if(regime?.available!==true||!regime.dre)return null;
+    const dre=regime.dre,values={sales:dre.sales/divisor,services:dre.services/divisor,preTax:dre.preTax/divisor,financialIncome:(dre.financialIncome??0)/divisor};
+    if(adjustedRevenue&&regimeId==='presumed')for(const key of ['cbsIbsSalesBase','cbsIbsServicesBase']){
+      const entry=unique(captured.memory,'id',`regular.${key}`);
+      if(entry?.unit!=='currency'||!finite(entry.value)||entry.availability==='UNAVAILABLE')return null;
+      values[key]=entry.value/divisor;
     }
-    const annual=unique(result?.regimes,'id',regimeId)?.dre;
-    return annual?{sales:annual.sales/12,services:annual.services/12,preTax:annual.preTax/12,financialIncome:(annual.financialIncome??0)/12}:null;
+    return values;
   }};
   const checked=new Map();
   function checkMonth(key){

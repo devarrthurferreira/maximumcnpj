@@ -20,7 +20,7 @@ test('movimentos tributários confirmados iguais a zero não capturam menos zero
   assert.equal(Object.is(d.irpj,-0),false);assert.equal(Object.is(d.csll,-0),false);
  }
 });
-test('CBS de 11,3% fica capturada em cada competência e soma apenas os meses Jan–Set selecionados',()=>{
+test('CBS de 11,2% fica capturada em cada competência e soma apenas os meses Jan–Set selecionados',()=>{
  const rows=[1,4,9].map(month=>make(month,1000000,300000,0,0));
  const range={startMonth:'2025-01',endMonth:'2025-09',months:9};
  const period=selectAnalysisPeriod(buildAnalysisPeriod(range,range),rows.map(row=>row.sourceMonth));
@@ -28,16 +28,16 @@ test('CBS de 11,3% fica capturada em cada competência e soma apenas os meses Ja
  assert.equal(out.result.version,JAN_SEP_MODEL_VERSION);assert.notEqual(JAN_SEP_MODEL_VERSION,MONTHLY_MODEL_VERSION);
  assert.deepEqual(out.engineInput.months.map(row=>row.sourceMonth),['2025-01','2025-04','2025-09']);
  for(const month of out.engineInput.months){
-  assert.equal(month.input.rates.cbs,.113);assert.equal(month.input.credits.regular.cbsRate,.113);
-  assert.equal(month.input.credits.simpleRegular.cbsRate,.113);assert.equal(month.input.credits.simple.cbsRate,.015);
+  assert.equal(month.input.rates.cbs,.112);assert.equal(month.input.credits.regular.cbsRate,.112);
+  assert.equal(month.input.credits.simpleRegular.cbsRate,.112);assert.equal(month.input.credits.simple.cbsRate,.015);
  }
  for(const month of out.result.monthlyResults){
-  close(month.result.credits.cbs.debit,1130);close(month.result.credits.cbs.used,339);close(month.result.credits.cbs.due,791);
+  close(month.result.credits.cbs.debit,804.69);close(month.result.credits.cbs.used,275.52);close(month.result.credits.cbs.due,529.17);
  }
- close(out.result.annualRevenue,30000);close(out.result.credits.cbs.debit,3390);
- close(out.result.credits.cbs.used,1017);close(out.result.credits.cbs.due,2373);
+ close(out.result.annualRevenue,30000);close(out.result.credits.cbs.debit,2414.07);
+ close(out.result.credits.cbs.used,826.56);close(out.result.credits.cbs.due,1587.51);
  for(const regime of out.result.regimes){
-  close(regime.dre.cbsDebit,regime.id==='pure'?0:-3390);close(regime.dre.cbsUsed,regime.id==='pure'?0:1017);
+  close(regime.dre.cbsDebit,regime.id==='pure'?0:regime.id==='hybrid'?-2943.15:-2414.07);close(regime.dre.cbsUsed,regime.id==='pure'?0:826.56);
  }
  const calendar=buildMonthlyDre(out.result,2027);
  assert.deepEqual(calendar.months.filter(row=>row.sourceMonth).map(row=>row.sourceMonth),['2025-01','2025-04','2025-09']);
@@ -244,10 +244,10 @@ test('R$ 3,3 milhões com sazonalidade mantém Simples e soma mensal sem criar e
  assert(result.regimes.every(regime=>regime.available));
  assert(result.monthlyResults.every(month=>month.result.regimes[0].available));
  close(result.regimes[0].dre.das,-384600);close(result.regimes[0].dre.netProfit,2915400);
- // With no purchases, CBS is R$3,300,000 × 11.3%=R$372,900 and IBS is R$3,300.
- close(result.regimes[1].dre.das,-324987);close(result.regimes[1].dre.netProfit,3300000-324987-372900-3300);
- close(result.regimes[2].dre.irpj,-42000);close(result.regimes[2].dre.csll,-35640);
- close(result.regimes[2].dre.netProfit,3300000-372900-3300-594000-42000-35640);
+ // In the hybrid scenario the DAS ICMS share is excluded. Regular regimes exclude the full sales debit.
+ close(result.regimes[1].dre.das,-324987);close(result.regimes[1].dre.netProfit,3300000-324987-317645.31-2836.14);
+ close(result.regimes[2].dre.irpj,-28486.67);close(result.regimes[2].dre.csll,-25606.37);
+ close(result.regimes[2].dre.netProfit,3300000-265547.45-2370.98-594000-28486.67-25606.37);
  const d=result.simplesDiagnostic;assert.equal(d.statusCode,'READY');assert.equal(d.available,true);
  assert.equal(d.revenueReference,3300000);assert.equal(d.revenueBasis,'ACTUAL_REPORT_MONTHS');assert.equal(d.completeYear,true);
  assert.equal(d.coveredMonths,12);assert.equal(d.eligibilityVerified,false);assert.equal(d.months.length,12);
@@ -298,7 +298,7 @@ test('sexta faixa usa escolha local explícita e conserva motivo de cada compet�
  assert(outside.result.regimes[0].available);close(outside.result.regimes[0].dre.das,-363825);
  close(outside.result.regimes[0].dre.icmsNet,-594000);close(outside.result.regimes[0].dre.netProfit,2342175);
  close(outside.result.regimes[1].dre.das,-240051.735);
- close(outside.result.regimes[1].dre.netProfit,3300000-240051.735-372900-3300-594000);
+ close(outside.result.regimes[1].dre.netProfit,3300000-240051.735-265547.45-2370.98-594000);
  assert.equal(outside.result.memory.find(item=>item.id==='outside').value,'Sim');assert.equal(outside.engineInput.icmsOutside,true);
  assert(outside.result.monthlyResults.every(month=>month.result.simplesDiagnostic.icmsOutside===true));
 });
@@ -310,9 +310,9 @@ test('LC224 usa composição trimestral e deixa redução anual ambígua explici
   if(mixed){selected[0].fields.serviceRevenueCents=selected[0].fields.salesCpfCents;selected[0].fields.salesCpfCents=0;}
   const janSep=selected.slice(0,9),{result}=calculateMonthlySimulation({...draft,rbt12:3300000},janSep,janSep.map(row=>baselineMonth(row)),'sales');
   const value=id=>result.memory.find(item=>item.id===`presumed.${id}`).value;
-  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?20700:9200);close(value('csIncrease'),mixed?23383.333333333332:13800);
-  close(result.regimes[2].dre.irpj,mixed?-143175:-80300);close(result.regimes[2].dre.csll,mixed?-71944.5:-53082);
-  close(result.regimes[2].dre.netProfit,mixed?4800000-542400-4800-684000-50000-143175-71944.5:4800000-542400-4800-864000-80300-53082);
+  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?16865.716153333335:6609.94792);close(value('csIncrease'),mixed?18793.61763:9914.92188);
+  close(result.regimes[2].dre.irpj,mixed?-108698.17:-52625.87);close(result.regimes[2].dre.csll,mixed?-55613.54:-38137.95);
+  close(result.regimes[2].dre.netProfit,mixed?4800000-400810.85-3578.67-684000-50000-108698.17-55613.54:4800000-386250.85-3448.67-864000-52625.87-38137.95);
   assert(result.warnings.some(item=>item.code==='presumption-increase'&&/trimestre/.test(item.detail)));
   const annual=calculateMonthlySimulation({...draft,rbt12:3300000},selected,selected.map(row=>baselineMonth(row)),'sales').result;
   assert.equal(annual.regimes[2].available,false);assert.equal(annual.incomeTaxAssessment.regimes.presumed.movement,null);
@@ -332,10 +332,10 @@ test('devolução mensal reduz a base acumulada e reverte provisões dentro do t
  close(result.memory.find(item=>item.id==='presumed.excessRevenue').value,7250000);
  const negative=result.monthlyResults[1].result.regimes.find(row=>row.id==='presumed');
  assert.equal(negative.available,true);assert.equal(negative.dre.revenue,-500000);
- assert.equal(negative.dre.irpj,11000);assert.equal(negative.dre.csll,5940);assert.equal(negative.dre.netProfit,-483060);
- close(result.memory.find(item=>item.id==='presumed.irIncrease').value,58000);
- close(result.memory.find(item=>item.id==='presumed.csIncrease').value,87000);
- close(result.regimes[2].dre.irpj,-178500);close(result.regimes[2].dre.csll,-99630);
+ assert.equal(negative.dre.irpj,9842.29);assert.equal(negative.dre.csll,5314.84);assert.equal(negative.dre.netProfit,-484842.87);
+ close(result.memory.find(item=>item.id==='presumed.irIncrease').value,41057.29294823529);
+ close(result.memory.find(item=>item.id==='presumed.csIncrease').value,61585.93942235294);
+ close(result.regimes[2].dre.irpj,-124604.67);close(result.regimes[2].dre.csll,-70526.52);
 });
 
 test('mês inicial sem receita não atribui receita zero ao consolidado dos meses seguintes',()=>{
@@ -382,4 +382,30 @@ test('RBT12 parcial mantém receita de todos os meses Jan–Set disponíveis',()
  assert.equal(out.result.monthlyResults.length,3);close(out.result.annualRevenue,5400.20);
  assert.equal(out.engineInput.months[0].input.rbt12,null);assert.equal(out.engineInput.months[1].input.rbt12,500000);
  assert(out.result.warnings.some(row=>row.code==='rbt12-partial-coverage'));assert.equal(out.result.monthlyResults[0].result.regimes.find(row=>row.id==='pure').available,false);
+});
+
+test('o coeficiente LC 224 usa receita bruta e exclui as financeiras na projeção e em cada competência',()=>{
+ const rows=[1,2,3].map(month=>make(month,100000000,0,50000000,0));
+ const inputs=rows.map(row=>baselineMonth(row,{financialIncome:50000}));
+ const monthly=calculateMonthlySimulation(draft,rows,inputs,'sales').result;
+ const uniform=calculateSimulation({...draft,values:{...draft.values,salesRevenue:1000000,serviceRevenue:500000,financialIncome:50000}},null,null,monthly.monthlyResults[0].engineInput.revenueContext);
+ const monthlyFrame=monthly.monthlyResults[2].result;
+ const get=(result,id)=>result.memory.find(item=>item.id===id);
+ const salesBase=get(monthlyFrame,'regular.cbsIbsSalesBase').value;
+ const servicesBase=get(monthlyFrame,'regular.cbsIbsServicesBase').value;
+ for(const [tax,salesRate] of [['ir',.08],['cs',.12]]){
+  const ratio=(salesBase*salesRate+servicesBase*.32)/1500000;
+  for(const frame of [monthlyFrame,monthly,uniform]){
+   const coefficient=get(frame,`presumed.${tax}Coefficient`);
+   close(coefficient.value,ratio);
+   assert.match(coefficient.formula,/receita bruta de vendas e serviços/i);
+   assert.match(coefficient.formula,/sem receitas financeiras/i);
+   close(get(frame,`presumed.${tax}Increase`).value,get(frame,'presumed.excessRevenue').value*ratio*.10);
+  }
+ }
+ for(const id of ['regular','hybrid'])for(const key of ['Base','SalesBase','ServicesBase','Icms','Iss']){
+  const memoryId=`${id}.cbsIbs${key}`;
+  assert.equal(get(monthlyFrame,memoryId).formula,get(uniform,memoryId).formula);
+  close(get(monthlyFrame,memoryId).value,get(uniform,memoryId).value/12);
+ }
 });

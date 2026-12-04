@@ -7,6 +7,7 @@ function zero(){
   const input=structuredClone(EXAMPLE_INPUT);
   for(const key of ['serviceRevenue','salesRevenue','simplePurchases','regularPurchases','simpleRegularPurchases','salaries','benefits','adminExpenses','rent','cardExpenses','extraPayroll','rbt12'])input[key]=0;
   for(const group of Object.values(input.credits))group.base=0;
+  Object.assign(input.rates,{cbs:0,ibs:0,icms:0,iss:0});
   return input;
 }
 test('IRPJ normal stays at 15% and additional stays at 10%',()=>{

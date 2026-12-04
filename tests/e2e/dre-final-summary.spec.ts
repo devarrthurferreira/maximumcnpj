@@ -118,7 +118,7 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   await expect(pages.locator('.dre-print-letterhead')).toHaveCount(2);
   await expect.poll(()=>pages.locator('.dre-print-letterhead').evaluateAll(images=>images.every(image=>(image as HTMLImageElement).naturalWidth===1414))).toBe(true);
   await expect(pages.first()).toContainText('Impostos e indicadores');
-  await expect(pages.first().locator('[data-dre-combined-rate]')).toContainText('11,40%');
+  await expect(pages.first().locator('[data-dre-combined-rate]')).toContainText('11,30%');
   await expect(pages.first()).not.toContainText('Resumo dos resultados');
   await expect(pages.first().locator('[data-tax-row="taxBurden"] + .dre-indicator-spacer + [data-tax-row="grossAfterCosts"]')).toHaveCount(1);
   await expect(pages.last()).toContainText('DRE - Consolidado');

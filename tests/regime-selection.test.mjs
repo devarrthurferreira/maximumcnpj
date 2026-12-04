@@ -50,6 +50,8 @@ test('as 15 combinações preservam integralmente os valores calculados e restri
       const selected=REGIME_IDS.filter((_,index)=>mask&(1<<index)),raw={...input,regimeSelection:selection(...selected.slice().reverse())};
       if(!requiresSimplesReference(raw.regimeSelection))delete raw.rbt12;
       const before=structuredClone(raw),result=calculateTax(raw);
+      if(!selected.includes('hybrid'))assert(!result.memory.some(entry=>entry.id.startsWith('hybrid.')));
+      if(!selected.includes('presumed')&&!selected.includes('actual'))assert(!result.memory.some(entry=>entry.id.startsWith('regular.')));
       assert.deepEqual(result.regimeSelection,selection(...selected));assert.deepEqual(result.regimes.map(row=>row.id),selected);
       assert.deepEqual(result.regimes.map(financial),full.regimes.filter(row=>selected.includes(row.id)).map(financial));
       const expected=full.regimes.filter(row=>selected.includes(row.id)&&row.available).sort((a,b)=>b.annualProfit-a.annualProfit);

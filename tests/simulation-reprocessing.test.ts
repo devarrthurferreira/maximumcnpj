@@ -31,14 +31,15 @@ const currentPolicy = (value:any) => {
 const difalPolicy=(enabled:Record<string,boolean>={})=>({version:'DIFAL_SCENARIOS_V1',enabled:{pure:true,hybrid:true,presumed:true,actual:true,...enabled}});
 const anticipation={version:'ICMS_ANTICIPATION_V3',ratePercent:7.32,issuerUf:'MG',eligibleLines:0,baseCents:0,amountCents:0,pendingLines:1};
 
-test('DRE Jan–Set não reutiliza identificadores das revisões anteriores ao ICMS com devoluções no débito',()=>{
+test('DRE Jan–Set não reutiliza identificadores anteriores à nova base de CBS/IBS',()=>{
   const workspace='ws',originalId='10000000-0000-4000-8000-000000000005';
-  assert.equal(REPROCESS_VERSION,'ICMS_NFCE_INTERNA_2026_11_V19');
-  assert.equal(JAN_SEP_MODEL_VERSION,'1.23.0-quarterly-income-tax-available-months-nfce-interna');
+  assert.equal(REPROCESS_VERSION,'CBS_IBS_BASE_2026_12_V20');
+  assert.equal(JAN_SEP_MODEL_VERSION,'1.24.0-quarterly-income-tax-available-months-cbs-ibs-base');
   for(const [revision,model] of [
     ['QUARTERLY_INCOME_TAX_2026_11_V15','1.20.0-quarterly-income-tax-available-months'],
     ['QUARTERLY_INCOME_TAX_2026_11_V16','1.20.1-quarterly-income-tax-available-months-loss-zero'],
-    ['QUARTERLY_INCOME_TAX_2026_11_V17','1.21.0-quarterly-income-tax-available-months-financial']
+    ['QUARTERLY_INCOME_TAX_2026_11_V17','1.21.0-quarterly-income-tax-available-months-financial'],
+    ['ICMS_NFCE_INTERNA_2026_11_V19','1.23.0-quarterly-income-tax-available-months-nfce-interna']
   ]){
     const old=digest(JSON.stringify([workspace,originalId,revision,model]));
     const priorId=`${old.slice(0,8)}-${old.slice(8,12)}-5${old.slice(13,16)}-a${old.slice(17,20)}-${old.slice(20,32)}`;
@@ -278,6 +279,20 @@ test('regra atual exige resultado, motor, projeção e calendário reconciliados
   monthlyDre:buildMonthlyDre(computed.result,2027,original.rbt12Manual)};
  assert.equal(planReprocessing(current,source,'ws').alreadyCurrent,true);
  current.result.regimes[0].dre.netProfit++;assert.equal(planReprocessing(current,source,'ws').alreadyCurrent,false);
+});
+test('regeneração mantém a redução fiscal e reaplica as referências novas sem mudar a DRE congelada',()=>{
+ const {original,source}=fixture();
+ original.draft.cbsIbsPercent=40; // Redução de 60%.
+ original.engineInput={months:[{input:{rates:{cbs:.0452,ibs:.0004}}}]};
+ const captured=structuredClone(original),planned=planReprocessing(original,source,'ws');
+ assert.equal(planned.alreadyCurrent,false);
+ assert.equal(planned.input.draft.cbsIbsPercent,40);
+ const regenerated=calculateMonthlySimulation(planned.input.draft,source.monthlyReports,planned.input.monthlyInputs,source.sales.jobId);
+ assert.equal(regenerated.engineInput.months[0].input.rates.cbs,.0448);
+ assert.equal(regenerated.engineInput.months[0].input.rates.ibs,.0004);
+ assert.equal(regenerated.engineInput.months[0].input.credits.regular.cbsRate,.112);
+ assert.equal(regenerated.engineInput.months[0].input.credits.regular.ibsRate,.001);
+ assert.deepEqual(original,captured);
 });
 test('saldo reconstruído diferente é aceito somente com total original auditado',()=>{
  const {original,source}=fixture();source.fields.salesCpfCents=8000;source.sales.totalCents=13000;

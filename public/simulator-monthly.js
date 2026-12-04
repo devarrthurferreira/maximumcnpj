@@ -1,4 +1,4 @@
-import {assessQuarterlyIncomeTaxes,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
+import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
 import {REPORT_GROUPS} from './simulator-projection.js';
 import {calculateSimulation, draftToInput, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION} from './simulator-engine.js';
 import {parseIcmsOperations} from './simulator-icms.js';
@@ -9,7 +9,7 @@ export const MONTHLY_MODEL_VERSION=INCOME_TAX_MODEL_VERSION;
 export const MONTHLY_VERSION='REPORT_MONTHS_V1';
 export const MONTHLY_FIELDS=Object.freeze([...REPORT_GROUPS,'serviceRevenueCents']);
 const sum=values=>values.reduce((a,b)=>a+b,0);
-const fixedMemory=id=>['rbt12','sublimit','simplesLimit','simples.revenueReference','revenue.reference'].includes(id)||/^simples\..+\.deduction$/.test(id);
+const fixedMemory=id=>['rate.cbsIbsReduction','rbt12','sublimit','simplesLimit','simples.revenueReference','revenue.reference'].includes(id)||/^simples\..+\.deduction$/.test(id);
 const IRPJ_MONTHLY_FORMULAS={
   'presumed.irIncrease':'Excedente trimestral da LC 224/2025 × coeficiente ponderado das atividades × 10%.',
   'presumed.irTotalBase':'Base acumulada do trimestre sem acréscimo + acréscimo da base.',
@@ -22,9 +22,11 @@ const IRPJ_MONTHLY_FORMULAS={
   'actual.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
   'actual.irTotal':'Movimentos do IRPJ normal e adicional da competência.'
 };
+const isCoefficient=id=>id==='presumed.irCoefficient'||id==='presumed.csCoefficient';
 const monthlyMemory=item=>{
   if(item.id==='months')return {...item,value:1,formula:'Uma competência dos relatórios, calculada separadamente com as premissas do modelo.'};
-  if(item.unit!=='currency'||fixedMemory(item.id)||['difal.source','difal.monthly','icmsAnticipation.source','icmsAnticipation.base','icmsAnticipation.monthly'].includes(item.id)||/^group\..+\.(purchases|base)$/.test(item.id))return item;
+  if(item.unit!=='currency'||fixedMemory(item.id)||['difal.source','difal.monthly','icmsAnticipation.source','icmsAnticipation.base','icmsAnticipation.monthly'].includes(item.id)||/^group\..+\.(purchases|base|icmsExcluded|netBase)$/.test(item.id))return item;
+  if(/^(regular|hybrid)\.cbsIbs(Base|SalesBase|ServicesBase|Icms|Iss)$/.test(item.id))return {...item,value:item.value/12};
   const irpjFormula=item.id==='presumed.irBase'?item.formula.replace(/anuais/g,'da competência'):IRPJ_MONTHLY_FORMULAS[item.id];
   return {...item,value:item.value/12,label:item.label.replace(/anual/g,'da competência'),formula:irpjFormula??`Contribuição da competência: (${item.formula}) ÷ 12, no modelo aplicado somente aos valores deste mês.`};
 };
@@ -76,12 +78,12 @@ function applyIncomeTaxAssessment(result,container,monthly){
       setMemory(`${id}.${suffix}`,t?.[key]/100,`${label}: ${monthly?'movimento da competência':'total do período'}`,taxFormula,reason);
     }
     if(id==='presumed'){
-      for(const [suffix,key,label]of [['irBase','irpjBaseWithoutIncrease','Base IRPJ sem acréscimo'],['irIncrease','irpjIncrease','Acréscimo da base IRPJ'],['irTotalBase','irpjBase','Base presumida total IRPJ'],['csBase','csllBaseWithoutIncrease','Base CSLL sem acréscimo'],['csIncrease','csllIncrease','Acréscimo da base CSLL'],['csTotalBase','csllBase','Base presumida total CSLL']])setMemory(`${id}.${suffix}`,b?.[key],`${label} ${baseLabel}`,baseFormula,reason);
+      for(const [suffix,key,label]of [['irBase','irpjBaseWithoutIncrease','Base IRPJ sem acréscimo'],['irIncrease','irpjIncrease','Acréscimo da base IRPJ'],['irTotalBase','irpjBase','Base presumida total IRPJ'],['csBase','csllBaseWithoutIncrease','Base CSLL sem acréscimo'],['csIncrease','csllIncrease','Acréscimo da base CSLL'],['csTotalBase','csllBase','Base presumida total CSLL']])setMemory(`${id}.${suffix}`,b?.[key],`${label} ${baseLabel}`,suffix.endsWith('Increase')?PRESUMED_INCREASE_FORMULA:baseFormula+' Presunções por atividade sobre a mesma receita ajustada de CBS e IBS. Receitas financeiras entram integralmente.',reason);
       setMemory('presumed.excessRevenue',assessment.available?sum(assessment.periods.map(period=>period.lc224?.excessRevenue??0)):null,`Receita excedente LC 224/2025 ${baseLabel}`,'Excedente após o limite de R$ 1.250.000 por trimestre e saldo anterior conhecido; ajuste anual quando disponível. O ano usado é o do cenário.',reason);
-      for(const [suffix,key]of [['irCoefficient','irpjBaseWithoutIncrease'],['csCoefficient','csllBaseWithoutIncrease']]){
+      for(const [suffix,key]of [['irCoefficient','irpjActivityBase'],['csCoefficient','csllActivityBase']]){
         const item=result.memory.find(entry=>entry.id===`presumed.${suffix}`);if(!item)continue;
         if(reason)Object.assign(item,{value:'Conferência necessária',unit:'text',availability:'UNAVAILABLE',formula:reason});
-        else{Object.assign(item,{value:b.revenue>0?b[key]/b.revenue:0,unit:'percent',formula:'Base acumulada sem acréscimo dividida pela receita líquida acumulada do trimestre; não usar a composição de um mês isolado.'});delete item.availability;}
+        else{Object.assign(item,{value:presumedActivityCoefficient(assessment,key),unit:'percent',formula:PRESUMED_COEFFICIENT_FORMULA});delete item.availability;}
       }
     }else setMemory('actual.base',b?.irpjBase,`Base positiva estimada ${baseLabel}`,baseFormula+' O Lucro Real é gerencial, sem ajustes fiscais ou compensações.',reason);
     for(const key of ['irpj','csll','netProfit'])setMemory(`dre.${id}.${key}`,regime.dre[key],result.memory.find(item=>item.id===`dre.${id}.${key}`)?.label||key,key==='netProfit'?'Resultado antes de IRPJ/CSLL menos os movimentos de IRPJ e CSLL.':`Sinal oposto do movimento ${key.toUpperCase()} do período; reversões aumentam o resultado.`,reason);
@@ -199,8 +201,11 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     annualLossZeroForReal:analysisPeriod?.version==='JAN_SEP_V1',
     months:monthlyResults.map(row=>{
       const actual=row.result.regimes.find(regime=>regime.id==='actual');
-      const projectedExact=row.result.incomeTaxAssessment.monthlyAssessments?.[`${draft.year}-01`]?.regimes.actual?.periods[0]?.inputs[0]?.preTaxExact;
+      const uniform=row.result.incomeTaxAssessment.monthlyAssessments[`${draft.year}-01`].regimes;
+      const projectedExact=uniform.actual?.periods[0].inputs[0].preTaxExact;
+      const projected=uniform.presumed?.periods[0].inputs[0]??uniform.actual?.periods[0].inputs[0];
       return {sourceMonth:row.sourceMonth,month:row.month,salesRevenue:row.values.salesRevenue,serviceRevenue:row.values.serviceRevenue,financialIncome:row.values.financialIncome,
+        ...(projected?{cbsIbsSalesBase:projected.cbsIbsSalesBase,cbsIbsServicesBase:projected.cbsIbsServicesBase,presumedAvailable:projected.presumedAvailable}:{}),
         preTax:actual?.available?actual.dre.preTax:null,...(actual?.available&&projectedExact?{preTaxExact:projectedExact}:{}),actualAvailable:actual?.available===true};
     })});
   for(const row of monthlyResults){
@@ -225,9 +230,9 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   });
   const ranked=annualRevenue>0?regimes.filter(row=>row.available).sort((a,b)=>b.annualProfit-a.annualProfit):[];
   const credits=Object.fromEntries(Object.keys(first.credits).map(tax=>[tax,Object.fromEntries(Object.keys(first.credits[tax]).map(key=>[key,sum(monthlyResults.map(row=>row.result.credits[tax][key]))]))]));
-  const memory=first.memory.filter(item=>(item.unit==='currency'||item.id==='rbt12'||item.id==='outside'||item.availability==='UNAVAILABLE')&&(!rbt12Schedule||item.id!=='rbt12')&&
+  const memory=first.memory.filter(item=>(item.unit==='currency'||isCoefficient(item.id)||item.id==='rate.cbsIbsReduction'||item.id==='rbt12'||item.id==='outside'||item.availability==='UNAVAILABLE')&&(!rbt12Schedule||item.id!=='rbt12')&&
     (!fixedMemory(item.id)||monthlyResults.every(row=>row.result.memory.some(entry=>entry.id===item.id&&entry.unit===item.unit&&entry.value===item.value)))).map(item=>{
-      if((fixedMemory(item.id)&&item.availability!=='UNAVAILABLE')||item.id==='outside')return {...item};
+      if((fixedMemory(item.id)&&item.availability!=='UNAVAILABLE')||item.id==='outside'||isCoefficient(item.id))return {...item};
       const entries=monthlyResults.map(row=>({sourceMonth:row.sourceMonth,result:row.result,entry:row.result.memory.find(entry=>entry.id===item.id)}));
       const pending=entries.filter(({entry})=>entry?.availability==='UNAVAILABLE'||typeof entry?.value!=='number'||!Number.isFinite(entry.value));
       const label=item.label.replace(/médio mensal|mensal|anual|da competência/g,'do período');
