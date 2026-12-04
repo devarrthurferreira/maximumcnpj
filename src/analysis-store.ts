@@ -1,3 +1,4 @@
+import {DRE_LEASE_MS} from '../public/dre-request-timing.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {collection,scope,audit} from './store.ts';
@@ -42,7 +43,8 @@ type Readiness={ready:boolean;issues:AnalysisIssue[];months:string[];checked:Awa
   source:Source|null;sourceError:SourceError|null;analysisPeriod:AnalysisPeriod|null;partial:PartialAnalysis;verification?:'SAVED'};
 const PAGE_SIZE=20;
 const author=(actor:LookupActor):Author=>({id:actor._id,name:actor.name});
-const conflict=()=>new AppError(409,'ANALYSIS_CONFLICT','A análise mudou ou está sendo gerada. Reabra os dados antes de salvar para preservar o trabalho de todos.');
+export const ANALYSIS_CONFLICT_MESSAGE='A análise mudou ou está sendo gerada. Reabra os dados antes de salvar para preservar o trabalho de todos.';
+const conflict=()=>new AppError(409,'ANALYSIS_CONFLICT',ANALYSIS_CONFLICT_MESSAGE);
 const missingGeneration=(error:unknown)=>error instanceof AppError && ['NOT_FOUND','GENERATION_DELETED'].includes(error.code);
 const unavailableGeneration=()=>new AppError(409,'ANALYSIS_GENERATION_UNAVAILABLE',
   'Os relatórios de entradas e saídas vinculados a esta análise não estão mais disponíveis. Prepare novos relatórios no setor Fiscal e importe os arquivos novamente. As informações preenchidas e as versões salvas continuam preservadas.');
@@ -309,11 +311,11 @@ async function ensureAnalysis(actor:LookupActor,clientId:string,year:2027|2028,s
   }
   const created=await record(item._id);await audit(actor._id,'analysis.open',item._id);return {item:created,created:true};
 }
-async function withAnalysis<T>(id:string,action:(item:Analysis,owner:string)=>Promise<T>,expected?:number,deleting=false):Promise<T>{
+async function withAnalysis<T>(id:string,action:(item:Analysis,owner:string)=>Promise<T>,expected?:number,deleting=false,leaseMs=120_000):Promise<T>{
   const c=await analyses(),owner=randomUUID(),now=new Date();
   if(!deleting)await assertAnalysisNotDeleted(id);
   const item=await c.findOneAndUpdate(scope({_id:analysisId(id),...(expected===undefined?{}:{revision:expected}),...(!deleting?active():{}),...leaseFree()}),
-    {$set:{leaseOwner:owner,leaseUntil:new Date(now.getTime()+120_000)}},{returnDocument:'after'});
+    {$set:{leaseOwner:owner,leaseUntil:new Date(now.getTime()+leaseMs)}},{returnDocument:'after'});
   if(!item){
     if(deleting)need(await c.findOne(scope({_id:id})),'Análise não encontrada.',404,'NOT_FOUND');else await record(id);
     throw conflict();
@@ -599,8 +601,8 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
       // Reuse its verified result for presentation instead of reconciling every line again.
       return {analysis:await visible(updated as Analysis,options,{...prepared,checked:lastChecked,source:lastChecked.source}),
         simulation:await generatedSimulation(simulationId,options),reused:item.currentSimulation?.id===simulationId};
-    })));
-  },expected);
+    },DRE_LEASE_MS),DRE_LEASE_MS),DRE_LEASE_MS);
+  },expected,false,DRE_LEASE_MS);
 }
 /** Compatibility bridge: old forms may append until the company is explicitly managed by the new workflow. */
 export async function createLegacySimulation(actor:LookupActor,input:unknown){

@@ -1,0 +1,17 @@
+/** Match the Vercel function dedicated to full DRE verification and generation. */
+export const DRE_FUNCTION_SECONDS = 300;
+const serverDeadlineMs = DRE_FUNCTION_SECONDS * 1000;
+export const DRE_LEASE_MS = serverDeadlineMs + 15_000;
+export const DRE_REQUEST_MS = serverDeadlineMs + 10_000;
+
+export function requestTimeoutMs(path, method = 'GET') {
+  const [pathname, query] = path.split('?');
+  const analysis = /^\/api\/v4\/analyses\/[a-f0-9-]{36}(?:\/(generate|prepare-dre))?$/.exec(pathname);
+  if (analysis) {
+    const fullRead = !analysis[1] && method === 'GET' && new URLSearchParams(query).get('summary') !== '1';
+    if (fullRead || (analysis[1] && method === 'POST')) return DRE_REQUEST_MS;
+  }
+  if (method === 'POST' && (pathname === '/api/v4/simulations/reprocess' ||
+      /^\/api\/v4\/simulations\/[a-f0-9-]{36}\/refresh$/.test(pathname))) return DRE_REQUEST_MS;
+  return 55_000;
+}

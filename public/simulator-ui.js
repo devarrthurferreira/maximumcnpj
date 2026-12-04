@@ -1,3 +1,4 @@
+import {requestTimeoutMs} from './dre-request-timing.js';
 import {analysisRequest} from './analyses-api.js';
 import {analysisGuidance} from './analyses-guidance.js';
 import {addCompanyDreButton} from './company-dre.js';
@@ -181,7 +182,7 @@ const currentRbt12=context=>context.sequence===S.rbt12Sequence&&context.sourceKe
 const fail = error => { $('#simulator-error').textContent = error.message || String(error); };
 async function api(path, options={}) {
   const processingPdf=options.method?.toUpperCase()==='POST'&&path.split('?')[0]==='/api/simples';
-  const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),processingPdf?285000:55000);
+  const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),processingPdf?285000:requestTimeoutMs(path,options.method?.toUpperCase()));
   try {
     const response = await fetch(path,{credentials:'same-origin',...options,signal:controller.signal});
     const data = await response.json().catch(()=>null);

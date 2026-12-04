@@ -1,3 +1,5 @@
+import {requestTimeoutMs} from './dre-request-timing.js';
+
 /** Shared transport for the analysis workspace and the existing PDF reader. */
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const VERCEL_ID=/^[a-z0-9-]{2,24}::[a-z0-9:_-]{1,160}$/i;
@@ -27,9 +29,7 @@ function documentFailure(path) {
 export async function analysisRequest(path, {method='GET', body, signal}={}) {
   const pathname=path.split('?')[0],simples=pathname==='/api/simples',documents=/^\/api\/v4\/simples-documents(?:\/|$)/.test(pathname);
   const pdf=simples||documents,processing=simples&&method.toUpperCase()==='POST';
-  // Reading/OCR has a 300 s server budget. Other analysis operations keep their
-  // existing deadline; a slow PDF must not abort after the ordinary 55 s limit.
-  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),processing?285000:55000);
+  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),processing?285000:requestTimeoutMs(path,method.toUpperCase()));
   const cancel=()=>controller.abort();
   if(signal?.aborted)controller.abort();
   else signal?.addEventListener('abort',cancel,{once:true});

@@ -1,3 +1,4 @@
+import {DRE_LEASE_MS,requestTimeoutMs} from './dre-request-timing.js';
 import {DEFAULT_RATES} from './simulator-engine.js';
 import {REPROCESS_VERSION} from './simulation-reprocess-contract.js';
 
@@ -7,8 +8,8 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, character =>
 const number = value => Number(value).toLocaleString('pt-BR');
 const date = value => Number.isFinite(Date.parse(value || '')) ? new Date(value).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}) : '';
 const labels = {QUEUED:'Aguardando', PROCESSING:'Processando', OK:'OK', PENDING:'Pendente', FAILED:'Falhou'};
-const simulationLink = (id, label) => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id || '')
-  ? `<a href="/simulator.html?simulation=${encodeURIComponent(id)}&${label==='Abrir original'?'historical':'current'}=1">${label}</a>` : '';
+const simulationLink = (id, label, historical = false) => /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id || '')
+  ? `<a href="/simulator.html?simulation=${encodeURIComponent(id)}&${historical?'historical':'current'}=1">${label}</a>` : '';
 
 function validate(data) {
   const validCount = value => Number.isSafeInteger(value) && value >= 0;
@@ -24,7 +25,7 @@ function validate(data) {
 }
 
 async function request(method, controller, page = 1, retryFailed = false) {
-  const timer = setTimeout(() => controller.abort(), 55000);
+  const timer = setTimeout(() => controller.abort(), requestTimeoutMs(endpoint,method));
   try {
     const response = await fetch(endpoint + (method === 'GET' && page > 1 ? `?page=${page}` : ''), {
       method, credentials:'same-origin', signal:controller.signal,
@@ -84,7 +85,7 @@ export function mountSimulationReprocess(root, user, onComplete) {
         <p>Os detalhes do lote abrangem todas as empresas, independentemente dos filtros abaixo.</p>
         ${date(data?.startedAt) ? `<p>Inclui simulações salvas até ${escapeHtml(date(data.startedAt))} (horário de Brasília).</p>` : ''}
         ${state.detailError ? `<p class="history-reprocess-error" role="alert">${escapeHtml(state.detailError)}</p>` : ''}
-        ${state.detailLoading ? '<p role="status">Carregando detalhes…</p>' : detail?.items.length ? `<ul class="history-reprocess-items">${detail.items.map(item => `<li><div><strong>${escapeHtml(item.company?.name || 'Simulação salva')}</strong><span class="history-reprocess-badge" data-reprocess-status="${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || 'A conferir')}</span></div><small>${escapeHtml(item.company?.code || 'Sem código')} · ${escapeHtml(item.title || 'Simulação tributária')}</small><p>${escapeHtml(item.message || 'Aguardando conferência.')}</p><div class="history-reprocess-links">${simulationLink(item.originalId, 'Abrir original')}${simulationLink(item.childId, 'Abrir versão atualizada')}</div></li>`).join('')}</ul>` : '<p>Nenhum detalhe disponível neste momento.</p>'}
+        ${state.detailLoading ? '<p role="status">Carregando detalhes…</p>' : detail?.items.length ? `<ul class="history-reprocess-items">${detail.items.map(item => `<li><div><strong>${escapeHtml(item.company?.name || 'Simulação salva')}</strong><span class="history-reprocess-badge" data-reprocess-status="${escapeHtml(item.status)}">${escapeHtml(labels[item.status] || 'A conferir')}</span></div><small>${escapeHtml(item.company?.code || 'Sem código')} · ${escapeHtml(item.title || 'Simulação tributária')}</small><p>${escapeHtml(item.message || 'Aguardando conferência.')}</p><div class="history-reprocess-links">${item.originalAvailable===false?'':simulationLink(item.originalId, 'Abrir original',true)}${item.status==='PENDING'&&item.code==='REPROCESS_INCOMPLETE'?simulationLink(item.childId,'Consultar DRE disponível',true):simulationLink(item.childId, 'Abrir versão atualizada')}</div></li>`).join('')}</ul>` : '<p>Nenhum detalhe disponível neste momento.</p>'}
         ${detail && detail.totalPages > 1 ? `<div class="history-reprocess-pages"><button type="button" data-reprocess-page="${Math.max(1,state.detailPage-1)}" ${state.detailPage <= 1 || state.detailLoading ? 'disabled' : ''}>Detalhes anteriores</button><span>Página ${number(state.detailPage)} de ${number(detail.totalPages)}</span><button type="button" data-reprocess-page="${state.detailPage+1}" ${state.detailPage >= detail.totalPages || state.detailLoading ? 'disabled' : ''}>Próximos detalhes</button></div>` : ''}
       </details></section>`;
     root.querySelector('details').ontoggle = event => {state.open = event.currentTarget.open;};
@@ -128,12 +129,12 @@ export function mountSimulationReprocess(root, user, onComplete) {
         if (controller.signal.aborted) throw new DOMException('Atualização pausada.', 'AbortError');
         data = await request('POST', controller, 1, retryFailed); retryFailed = false; if (sequence !== state.sequence) return;
         state.refreshNeeded = true; accept(data);
-        const progress = JSON.stringify([data.total, data.inventoryComplete, data.counts]);
+        const progress = JSON.stringify([data.total, data.inventoryComplete, data.counts, data.ledgerReviewsRemaining, data.deferredUntil]);
         if (progress === lastProgress) unchanged++; else {unchanged = 0; lastProgressAt = Date.now();} lastProgress = progress;
         if (data.hasMore) {
-          const leaseUntil = Date.parse(data.leaseExpiresAt || '');
+          const leaseUntil = Math.max(Date.parse(data.leaseExpiresAt || '') || 0, Date.parse(data.deferredUntil || '') || 0);
           const activeLease = Number.isFinite(leaseUntil) && Date.now() <= leaseUntil + 5000;
-          if (unchanged >= 10 && (!activeLease || Date.now() - lastProgressAt > 300000)) throw new Error('A atualização não avançou nas últimas tentativas. Tente novamente para retomar o mesmo lote.');
+          if (unchanged >= 10 && (!activeLease || Date.now() - lastProgressAt > DRE_LEASE_MS + 15_000)) throw new Error('A atualização não avançou nas últimas tentativas. Tente novamente para retomar o mesmo lote.');
           await waitForNext(data.retryAfterMs, controller.signal);
         }
       } while (data.hasMore);

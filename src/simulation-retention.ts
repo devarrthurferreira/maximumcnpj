@@ -52,7 +52,7 @@ export async function retainLatestAnalysisSimulation(actor:LookupActor,input:Ret
       'A análise mudou durante a limpeza.',409,'ANALYSIS_CONFLICT');
     // Normalize batch completions before deleting any obsolete child, independently of snapshot iteration order.
     await(await collection('simulationReprocessItems')).updateMany(scope({originalId:{$in:ids}}),{$set:{childId:currentId,status:'OK',code:'UPDATED',
-      message:'Última DRE salva disponível; a versão anterior foi removida.',updatedAt:new Date()},$unset:{processingOwner:''}});
+      message:'Última DRE salva disponível; a versão anterior foi removida.',updatedAt:new Date()},$unset:{processingOwner:'',completeLedgerReview:''}});
   }
   let removed=0;
   for(const row of candidates){

@@ -7,12 +7,17 @@
   "outputDirectory": "public",
   "functions": {
     "api/index.ts": { "maxDuration": 60 },
+    "api/dre.ts": { "maxDuration": 300 },
     "api/reports.py": { "maxDuration": 60, "excludeFiles": "{node_modules/**,public/**,docs/**,tests/**,dist/**,.git/**}" },
     "api/simples.py": { "maxDuration": 300, "excludeFiles": "{node_modules/**,public/**,docs/**,tests/**,dist/**,.git/**,**/opencv_python.libs/**}" }
   },
   "rewrites": [
     { "source": "/api/reports", "destination": "/api/reports" },
     { "source": "/api/simples", "destination": "/api/simples" },
+    { "source": "/api/v4/analyses/:id([a-f0-9-]{36})", "destination": "/api/dre" },
+    { "source": "/api/v4/analyses/:id([a-f0-9-]{36})/:operation(generate|prepare-dre)", "destination": "/api/dre" },
+    { "source": "/api/v4/simulations/:id([a-f0-9-]{36})/refresh", "destination": "/api/dre" },
+    { "source": "/api/v4/simulations/reprocess", "destination": "/api/dre" },
     { "source": "/api/:path*", "destination": "/api" }
   ],
   "redirects": [

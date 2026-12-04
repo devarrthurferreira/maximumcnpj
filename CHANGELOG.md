@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.63.2] - 2026-12-04
+
+- Corrige para Pendente o status de itens de lote anteriormente concluídos com uma DRE incompleta. Preserva os valores e o acesso à DRE recalculada.
+- Amplia o prazo de processamento de DREs grandes e mantém as validações do Fiscal e do Contábil.
+- Atualiza a dependência transitiva `cross-spawn` para 7.1.2. A auditoria de dependências registrou zero vulnerabilidades de gravidade alta.
+
 ## [0.63.1] - 2026-12-04
 
 - O lote automático verifica a conclusão original e atual do Fiscal e do Contábil antes de substituir a DRE. Preserva as DREs parciais ou com dados provisórios.

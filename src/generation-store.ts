@@ -215,15 +215,15 @@ export async function createGeneration(actor: LookupActor, input: any) {
 }
 
 /** Serializes attachments without requiring MongoDB replica-set transactions. */
-export async function withGeneration<T>(id: string, action: (generation: Doc, owner: string) => Promise<T>): Promise<T> {
-  return withGenerationLease(id, action);
+export async function withGeneration<T>(id: string, action: (generation: Doc, owner: string) => Promise<T>, leaseMs = 120_000): Promise<T> {
+  return withGenerationLease(id, action, false, leaseMs);
 }
 
-async function withGenerationLease<T>(id: string, action: (generation: Doc, owner: string) => Promise<T>, deleting = false): Promise<T> {
+async function withGenerationLease<T>(id: string, action: (generation: Doc, owner: string) => Promise<T>, deleting = false, leaseMs = 120_000): Promise<T> {
   const c = await generations(), owner = randomUUID(), now = new Date();
   if (!deleting) await record(id);
   const generation = await c.findOneAndUpdate(scope({_id: id, $or: [{leaseUntil: {$exists: false}}, {leaseUntil: {$lt: now}}]}),
-    {$set: {leaseOwner: owner, leaseUntil: new Date(Date.now() + 120000)}}, {returnDocument: 'after'});
+    {$set: {leaseOwner: owner, leaseUntil: new Date(Date.now() + leaseMs)}}, {returnDocument: 'after'});
   need(generation, 'Geração ocupada. Tente novamente em instantes.', 409, 'GENERATION_BUSY');
   try {
     if (!deleting) await assertGenerationNotDeleted(id);

@@ -1,3 +1,4 @@
+import {DRE_LEASE_MS} from '../public/dre-request-timing.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {collection, scope, audit} from './store.ts';
@@ -18,7 +19,7 @@ import {buildMonthlyDre} from '../public/simulator-calendar.js';
 import {resolveDifalApplication, upgradeDifalPolicy} from '../public/simulator-engine.js';
 import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
 import {requiresSimplesReference} from '../public/regime-selection.js';
-import {promoteReprocessedAnalysis,prepareAnalysisDre,generateAnalysis} from './analysis-store.ts';
+import {promoteReprocessedAnalysis,prepareAnalysisDre,generateAnalysis,ANALYSIS_CONFLICT_MESSAGE} from './analysis-store.ts';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 import {incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
 import {DIFAL_VERSION} from './difal.ts';
@@ -212,19 +213,52 @@ export function planReprocessing(original: any, source: any, workspaceId: string
   return {alreadyCurrent, input, context: {version: REPROCESS_VERSION, originalId: original._id, source, rbt12Extraction, rbt12Manual, serviceRevenueMigration}};
 }
 
+const COMPLETE_LEDGER_REVIEW=1;
+const LEDGER_REVIEW_PAGE_SIZE=40;
+
+/** Older batches also marked partial results as updated. Only repair their ledger entries. */
+async function reviewCompletedItems(batchId:string){
+  const items=await collection('simulationReprocessItems');
+  const filter=scope({batchId,status:'OK',completeLedgerReview:{$ne:COMPLETE_LEDGER_REVIEW}});
+  const rows=await items.find(filter).sort({originalId:1}).limit(LEDGER_REVIEW_PAGE_SIZE)
+    .project<Doc>({_id:1,originalId:1,childId:1}).toArray();
+  if(!rows.length)return;
+  const resultIds=[...new Set(rows.flatMap(row=>row.childId?[row.childId,row.originalId]:[row.originalId]))];
+  const live=await(await collection('simulations')).find(scope({_id:{$in:resultIds},deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}}))
+    .project<Doc>(partialSnapshotFields).toArray();
+  const incomplete=new Set(live.filter(incompleteSnapshot).map(snapshot=>snapshot._id));
+  const available=new Set(live.map(snapshot=>snapshot._id));
+  await items.bulkWrite(rows.map(row=>{
+    const partial=incomplete.has(row.childId??row.originalId);
+    const message=(row.childId?'Versão recalculada':'Versão salva')+
+      ' com dados parciais do Fiscal ou do Contábil. Requer conferência. A versão vinculada continua disponível para consulta.';
+    return {updateOne:{
+      filter:{...filter,_id:row._id,originalId:row.originalId,childId:row.childId??null},
+      update:{$set:{completeLedgerReview:COMPLETE_LEDGER_REVIEW,...(partial?{status:'PENDING',code:'REPROCESS_INCOMPLETE',message,
+        originalAvailable:available.has(row.originalId),updatedAt:new Date()}:{})}}
+    }};
+  }),{ordered:false});
+}
+
 async function status(page:number, retryAfterMs:number, batchId:string) {
   const batch = await (await collection('simulationReprocessBatches')).findOne(scope({_id:batchId}));
   const c = await collection('simulationReprocessItems');
   const filter = scope({batchId});
-  const groups = await c.aggregate([{$match:filter}, {$group:{_id:'$status',count:{$sum:1}}}]).toArray();
+  const groups = await c.aggregate([{$match:filter}, {$group:{_id:'$status',count:{$sum:1},nextAttempt:{$min:{$ifNull:['$retryAt',new Date(0)]}},
+    unreviewed:{$sum:{$cond:[{$ne:[{$ifNull:['$completeLedgerReview',0]},COMPLETE_LEDGER_REVIEW]},1,0]}}}}]).toArray();
+  const ledgerReviewsRemaining=batchId===batchKey('complete')?(groups.find(group=>group._id==='OK')?.unreviewed??0):0;
   const counts = {queued:0,processing:0,ok:0,pending:0,failed:0};
   for (const group of groups) if (Object.hasOwn(counts, String(group._id).toLowerCase())) counts[String(group._id).toLowerCase() as keyof typeof counts] = group.count;
   const total = Object.values(counts).reduce((sum,value)=>sum+value,0);
   const retryableFailed = await c.countDocuments({...filter,status:'FAILED',attempts:{$lt:3}});
-  const items = await c.find(filter).project({_id:0,originalId:1,childId:1,status:1,code:1,message:1,company:1,title:1,updatedAt:1}).sort({updatedAt:-1,originalId:1}).skip((page-1)*PAGE_SIZE).limit(PAGE_SIZE).toArray();
-  const hasMore = !!batch && (!batch.inventoryComplete || counts.queued > 0 || counts.processing > 0);
+  const items = await c.find(filter).project({_id:0,originalId:1,originalAvailable:1,childId:1,status:1,code:1,message:1,company:1,title:1,updatedAt:1}).sort({updatedAt:-1,originalId:1}).skip((page-1)*PAGE_SIZE).limit(PAGE_SIZE).toArray();
+  const hasMore = !!batch && (!batch.inventoryComplete || counts.queued > 0 || counts.processing > 0 || ledgerReviewsRemaining > 0);
+  const nextAttempt=groups.find(group=>group._id==='QUEUED')?.nextAttempt;
+  const remainingMs=nextAttempt instanceof Date?nextAttempt.getTime()-Date.now():0;
+  const deferredUntil=batch?.inventoryComplete&&!ledgerReviewsRemaining&&remainingMs>0?nextAttempt:null;
+  const pollAfterMs=deferredUntil?Math.min(10000,remainingMs+100):1200;
   return {version:REPROCESS_VERSION,modelVersion:MODEL_VERSION,startedAt:batch?.startedAt || null,updatedAt:batch?.updatedAt || null,leaseExpiresAt:batch?.leaseUntil || null,retryableFailed,
-    total,counts,inventoryComplete:batch?.inventoryComplete === true,hasMore,retryAfterMs:hasMore ? retryAfterMs || 1200 : 0,
+    total,counts,ledgerReviewsRemaining,deferredUntil,inventoryComplete:batch?.inventoryComplete === true,hasMore,retryAfterMs:hasMore ? retryAfterMs || pollAfterMs : 0,
     items,page,pageSize:PAGE_SIZE,totalPages:Math.ceil(total/PAGE_SIZE)};
 }
 export async function simulationReprocessingStatus(page=1,mode:BatchMode='complete') { return status(page,0,batchKey(mode)); }
@@ -422,21 +456,45 @@ export async function refreshSimulation(actor: LookupActor, simulationId: string
   return {simulation,updated:simulation._id!==original._id,originalId:original._id};
 }
 
+class ReprocessLeaseBusy extends AppError{
+  readonly until:Date;
+  constructor(until:Date){
+    super(409,'REPROCESS_BUSY','Outro processamento está usando os dados desta análise.');
+    this.until=until;
+  }
+}
 /** Only the company workflow checks both sectors and publishes under the analysis and source leases. */
 async function reprocessCompleteAnalysis(actor:LookupActor,originalId:string){
   const original=await getSimulation(originalId);
   pending(!incompleteSnapshot(original),'REPROCESS_INCOMPLETE',partialSnapshotMessage);
   const analysis=await(await collection('analyses')).findOne(scope({clientId:original.clientId,activated:true,
     ...(original.analysisId?{_id:original.analysisId}:{}),'currentSimulation.id':originalId,deletionStartedAt:{$exists:false}}),
-    {projection:{revision:1,'fiscal.status':1,'accounting.status':1}});
+    {projection:{revision:1,leaseUntil:1,'fiscal.status':1,'fiscal.data.generationId':1,'fiscal.confirmation':1,'accounting.status':1}});
   pending(analysis&&analysis.fiscal?.status==='COMPLETE'&&analysis.accounting?.status==='COMPLETE',
     'REPROCESS_INCOMPLETE','DRE preservada. A conclusão dos setores Fiscal e Contábil desta empresa precisa estar confirmada.');
   const evidence=original.analysisEvidence;
   const sameSectorRevision=original.analysisId===analysis._id&&original.analysisRevision===analysis.revision;
   pending((evidence?.fiscal?.confirmedAt&&evidence?.accounting?.confirmedAt)||sameSectorRevision,
     'REPROCESS_INCOMPLETE','DRE preservada. O histórico não comprova a conclusão original dos dois setores.');
-  const generated=await generateAnalysis(actor,analysis._id,{expectedRevision:analysis.revision,requestId:randomUUID()},
-    {summary:true,completeReplacementOf:originalId});
+  if(analysis.leaseUntil>Date.now())throw new ReprocessLeaseBusy(analysis.leaseUntil);
+  let generated;
+  try{
+    generated=await generateAnalysis(actor,analysis._id,{expectedRevision:analysis.revision,requestId:randomUUID()},
+      {summary:true,completeReplacementOf:originalId});
+  }catch(error){
+    if(!(error instanceof AppError))throw error;
+    const held={leaseUntil:{$gt:new Date()}},options={projection:{leaseUntil:1}};
+    let busy;
+    if(error.code==='ANALYSIS_CONFLICT')busy=await(await collection('analyses')).findOne(scope({_id:analysis._id,
+      revision:analysis.revision,'currentSimulation.id':originalId,...held}),options);
+    if(error.code==='GENERATION_BUSY')busy=await(await collection('generations')).findOne(scope({_id:analysis.fiscal.data?.generationId,...held}),options);
+    if(error.code==='JOB_BUSY'){
+      const fiscal=analysis.fiscal.confirmation;
+      if(fiscal)busy=await(await collection('lookupJobs')).findOne(scope({_id:{$in:[fiscal.purchaseJobId,fiscal.salesJobId]},...held}),options);
+    }
+    if(busy)throw new ReprocessLeaseBusy(busy.leaseUntil);
+    throw error;
+  }
   const childId=generated.simulation._id;
   return childId===originalId?{childId:null,status:'OK',code:'ALREADY_CURRENT',message:'A última DRE já corresponde aos dados completos e à regra atual.'}:
     {childId,status:'OK',code:'UPDATED',message:'DRE atualizada com os dados completos dos setores Fiscal e Contábil.'};
@@ -452,7 +510,7 @@ export async function reprocessSimulations(actor: LookupActor,input:unknown,mode
   catch(error:any) { if(error.code!==11000)throw error; }
   const owner = randomUUID();
   const batch = await batches.findOneAndUpdate(scope({_id:batchId,$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]}),
-    {$set:{leaseOwner:owner,leaseUntil:new Date(Date.now()+90000)}},{returnDocument:'after'});
+    {$set:{leaseOwner:owner,leaseUntil:new Date(Date.now()+DRE_LEASE_MS)}},{returnDocument:'after'});
   if(!batch)return status(1,10000,batchId);
   const items = await collection('simulationReprocessItems'), start = Date.now();
   try {
@@ -469,10 +527,17 @@ export async function reprocessSimulations(actor: LookupActor,input:unknown,mode
     // through the complete-only workflow, keeping every previous completion and receipt.
     if(mode==='complete')await items.updateMany(scope({batchId,status:'PENDING',code:'ANALYSIS_RESULT_CHANGED',completeSectorsChecked:{$ne:true}}),
       {$set:{status:'QUEUED',code:'QUEUED',completeSectorsChecked:true,message:'Conferindo a DRE e os setores atuais.',updatedAt:new Date()}});
+    // Earlier workers could not distinguish an occupied analysis lease from an edit.
+    // Revalidate this legacy conflict once under all normal complete-replacement checks.
+    if(mode==='complete')await items.updateMany(scope({batchId,status:'PENDING',code:'ANALYSIS_CONFLICT',message:ANALYSIS_CONFLICT_MESSAGE,
+      completeConflictChecked:{$ne:true}}),{$set:{status:'QUEUED',code:'QUEUED',completeConflictChecked:true,
+      message:'Conferindo os setores após um conflito de atualização.',updatedAt:new Date()}});
     if((input as any)?.retryFailed === true)await items.updateMany(scope({batchId,status:'FAILED',attempts:{$lt:3}}),{$set:{status:'QUEUED',code:'QUEUED',message:'Nova tentativa solicitada para falha de processamento.',updatedAt:new Date()}});
     if(!batch.inventoryComplete)await inventory(batch,mode);
+    if(mode==='complete')await reviewCompletedItems(batchId);
     for(let count=0;count<3 && Date.now()-start<22000;count++) {
-      const item = await items.findOneAndUpdate(scope({batchId,status:'QUEUED'}),{$set:{status:'PROCESSING',processingOwner:owner,updatedAt:new Date()},$inc:{attempts:1}},{sort:{originalId:1},returnDocument:'after'});
+      const item = await items.findOneAndUpdate(scope({batchId,status:'QUEUED',$or:[{retryAt:{$exists:false}},{retryAt:{$lte:new Date()}}]}),
+        {$set:{status:'PROCESSING',processingOwner:owner,updatedAt:new Date()},$unset:{retryAt:''},$inc:{attempts:1}},{sort:{originalId:1},returnDocument:'after'});
       if(!item)break;
       let outcome;
       try { outcome = mode==='complete'?await reprocessCompleteAnalysis(actor,item.originalId):await reprocessItem(actor,item.originalId); }
@@ -480,8 +545,12 @@ export async function reprocessSimulations(actor: LookupActor,input:unknown,mode
         const expected = typeof error?.status === 'number' && error.status < 500;
         outcome = {childId:null,status:expected?'PENDING':'FAILED',code:expected?error.code || 'REPROCESS_PENDING':'REPROCESS_FAILED',
           message:expected?error.message:'Não foi possível concluir este recálculo. O histórico original foi preservado.'};
+        if(mode==='complete'&&error instanceof ReprocessLeaseBusy&&(item.leaseRetries??0)<2){
+          outcome={...outcome,status:'QUEUED',retryAt:new Date(error.until.getTime()+100),leaseRetries:(item.leaseRetries??0)+1,
+            message:'Aguardando o processamento em andamento para conferir novamente os setores desta DRE.'};
+        }else if(mode==='complete'&&error.code==='ANALYSIS_CONFLICT')outcome={...outcome,completeConflictChecked:true};
       }
-      await items.updateOne(scope({_id:item._id,status:'PROCESSING',processingOwner:owner}),{$set:{...outcome,updatedAt:new Date()},$unset:{processingOwner:''}});
+      await items.updateOne(scope({_id:item._id,status:'PROCESSING',processingOwner:owner}),{$set:{...outcome,...(mode==='complete'&&outcome.status==='OK'?{completeLedgerReview:COMPLETE_LEDGER_REVIEW}:{}),updatedAt:new Date()},$unset:{processingOwner:''}});
       await audit(actor._id,'simulation.reprocess.'+outcome.status.toLowerCase(),item.originalId);
     }
     await batches.updateOne(scope({_id:batchId,leaseOwner:owner}),{$set:{updatedAt:new Date()}});

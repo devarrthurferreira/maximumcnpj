@@ -1,4 +1,8 @@
-# Maximum CNPJ · v0.63.1
+# Maximum CNPJ · v0.63.2
+
+Em **Conferir pendências e versões**, o lote corrige para **Pendente** o status de uma atualização anterior quando identifica que a DRE recalculada estava incompleta. O link da DRE já gerada continua disponível para consultar os valores salvos.
+
+## v0.63.1
 
 O lote automático de **DREs salvas** atualiza somente a última DRE da empresa quando a geração original e os dados atuais confirmam a conclusão do Fiscal e do Contábil. As DREs com pendências ou com dados provisórios continuam salvas para conferência.
 
