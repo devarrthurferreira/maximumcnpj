@@ -20,6 +20,7 @@ import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
 import {requiresSimplesReference} from '../public/regime-selection.js';
 import {promoteReprocessedAnalysis,prepareAnalysisDre,generateAnalysis} from './analysis-store.ts';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
+import {incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
 import {DIFAL_VERSION} from './difal.ts';
 import {OPERATION_CATALOG_VERSION} from './operation-catalog.ts';
 
@@ -28,8 +29,9 @@ export {REPROCESS_VERSION};
 export const SERVICE_REVENUE_MIGRATION_REVISION = 'LEGACY_ADDITIONAL_SERVICES_V1';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const PAGE_SIZE = 100;
-const key = () => 'simulation-reprocessing:' + digest(JSON.stringify([scope().workspaceId, REPROCESS_VERSION]));
-const itemId = (originalId: string) => key() + ':' + originalId;
+type BatchMode = 'complete'|'historical';
+const batchKey = (mode:BatchMode) => 'simulation-reprocessing:' + digest(JSON.stringify(
+  mode==='complete'?[scope().workspaceId,REPROCESS_VERSION]:[scope().workspaceId,REPROCESS_VERSION,mode]));
 export function reprocessedSimulationId(workspaceId: string, originalId: string, periodPolicy?:string) {
   const value = digest(JSON.stringify([workspaceId, originalId, REPROCESS_VERSION, periodPolicy===JAN_SEP_POLICY?JAN_SEP_MODEL_VERSION:MODEL_VERSION]));
   return `${value.slice(0,8)}-${value.slice(8,12)}-5${value.slice(13,16)}-a${value.slice(17,20)}-${value.slice(20,32)}`;
@@ -210,10 +212,10 @@ export function planReprocessing(original: any, source: any, workspaceId: string
   return {alreadyCurrent, input, context: {version: REPROCESS_VERSION, originalId: original._id, source, rbt12Extraction, rbt12Manual, serviceRevenueMigration}};
 }
 
-async function status(page = 1, retryAfterMs = 0) {
-  const batch = await (await collection('simulationReprocessBatches')).findOne(scope({_id:key()}));
+async function status(page:number, retryAfterMs:number, batchId:string) {
+  const batch = await (await collection('simulationReprocessBatches')).findOne(scope({_id:batchId}));
   const c = await collection('simulationReprocessItems');
-  const filter = scope({batchId:key()});
+  const filter = scope({batchId});
   const groups = await c.aggregate([{$match:filter}, {$group:{_id:'$status',count:{$sum:1}}}]).toArray();
   const counts = {queued:0,processing:0,ok:0,pending:0,failed:0};
   for (const group of groups) if (Object.hasOwn(counts, String(group._id).toLowerCase())) counts[String(group._id).toLowerCase() as keyof typeof counts] = group.count;
@@ -225,11 +227,14 @@ async function status(page = 1, retryAfterMs = 0) {
     total,counts,inventoryComplete:batch?.inventoryComplete === true,hasMore,retryAfterMs:hasMore ? retryAfterMs || 1200 : 0,
     items,page,pageSize:PAGE_SIZE,totalPages:Math.ceil(total/PAGE_SIZE)};
 }
-export async function simulationReprocessingStatus(page = 1) { return status(page); }
+export async function simulationReprocessingStatus(page=1,mode:BatchMode='complete') { return status(page,0,batchKey(mode)); }
 
-async function inventory(batch: Doc) {
+const partialSnapshotMessage='DRE incompleta preservada. A atualização automática exige Fiscal e Contábil completos.';
+
+async function inventory(batch: Doc,mode:BatchMode) {
+  const batchId=batch._id;
   const simulations=await collection('simulations');
-  const projection={_id:1,title:1,company:1,clientId:1,generationId:1,createdAt:1,parentSimulationId:1,reprocessing:1};
+  const projection={_id:1,title:1,company:1,clientId:1,generationId:1,createdAt:1,parentSimulationId:1,reprocessing:1,...partialSnapshotFields};
   const live={deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'},'source.sourceKind':{$ne:'ACCOUNTING_ONLY'},createdAt:{$lte:batch.startedAt}};
   const automatic=(record:Doc)=>typeof record.reprocessing?.version==='string'&&UUID.test(record.parentSimulationId||'')&&
     record.parentSimulationId===record.reprocessing.originalId&&record.parentSimulationId!==record._id;
@@ -294,17 +299,18 @@ async function inventory(batch: Doc) {
     .sort((a,b)=>Number(currentIds.has(b._id))-Number(currentIds.has(a._id))||new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime()||b._id.localeCompare(a._id))[0]}))
     .filter((entry):entry is {familyId:string;record:Doc}=>!!entry.record);
   if(selected.length)await(await collection('simulationReprocessItems')).bulkWrite(selected.map(({familyId,record})=>({updateOne:{
-    filter:scope({_id:itemId('family:'+familyId)}),update:{$setOnInsert:{...scope(),_id:itemId('family:'+familyId),familyId,batchId:key(),originalId:record._id,
-      childId:null,status:'QUEUED',code:'QUEUED',message:'Aguardando recálculo.',title:record.title,company:record.company,updatedAt:new Date()}},upsert:true}})),{ordered:false});
+    filter:scope({_id:batchId+':family:'+familyId}),update:{$setOnInsert:{...scope(),_id:batchId+':family:'+familyId,familyId,batchId,originalId:record._id,
+      childId:null,...(mode==='complete'&&incompleteSnapshot(record)?{status:'PENDING',code:'REPROCESS_INCOMPLETE',message:partialSnapshotMessage}:
+        {status:'QUEUED',code:'QUEUED',message:'Aguardando recálculo.'}),title:record.title,company:record.company,updatedAt:new Date()}},upsert:true}})),{ordered:false});
   if(selected.length) {
     const ids=selected.map(({record})=>record._id);
     const live=await (await collection('simulations')).find(scope({_id:{$in:ids},deletedAt:{$exists:false}})).project({_id:1}).toArray();
     const liveIds=new Set(live.map(record=>record._id)),removed=ids.filter(id=>!liveIds.has(id));
     // Deletion may win between inventory read and upsert. Do not retain its copied
     // company/title in the batch; a later deletion also purges these items itself.
-    if(removed.length)await (await collection('simulationReprocessItems')).deleteMany(scope({batchId:key(),originalId:{$in:removed}}));
+    if(removed.length)await (await collection('simulationReprocessItems')).deleteMany(scope({batchId,originalId:{$in:removed}}));
   }
-  await (await collection('simulationReprocessBatches')).updateOne(scope({_id:key(),leaseOwner:batch.leaseOwner}),{$set:{
+  await (await collection('simulationReprocessBatches')).updateOne(scope({_id:batchId,leaseOwner:batch.leaseOwner}),{$set:{
     ...(records.length ? {cursor:records.at(-1)!._id} : {}),inventoryComplete:records.length<500,updatedAt:new Date()}});
 }
 
@@ -416,35 +422,60 @@ export async function refreshSimulation(actor: LookupActor, simulationId: string
   return {simulation,updated:simulation._id!==original._id,originalId:original._id};
 }
 
-export async function reprocessSimulations(actor: LookupActor, input: unknown) {
+/** Only the company workflow checks both sectors and publishes under the analysis and source leases. */
+async function reprocessCompleteAnalysis(actor:LookupActor,originalId:string){
+  const original=await getSimulation(originalId);
+  pending(!incompleteSnapshot(original),'REPROCESS_INCOMPLETE',partialSnapshotMessage);
+  const analysis=await(await collection('analyses')).findOne(scope({clientId:original.clientId,activated:true,
+    ...(original.analysisId?{_id:original.analysisId}:{}),'currentSimulation.id':originalId,deletionStartedAt:{$exists:false}}),
+    {projection:{revision:1,'fiscal.status':1,'accounting.status':1}});
+  pending(analysis&&analysis.fiscal?.status==='COMPLETE'&&analysis.accounting?.status==='COMPLETE',
+    'REPROCESS_INCOMPLETE','DRE preservada. A conclusão dos setores Fiscal e Contábil desta empresa precisa estar confirmada.');
+  const evidence=original.analysisEvidence;
+  const sameSectorRevision=original.analysisId===analysis._id&&original.analysisRevision===analysis.revision;
+  pending((evidence?.fiscal?.confirmedAt&&evidence?.accounting?.confirmedAt)||sameSectorRevision,
+    'REPROCESS_INCOMPLETE','DRE preservada. O histórico não comprova a conclusão original dos dois setores.');
+  const generated=await generateAnalysis(actor,analysis._id,{expectedRevision:analysis.revision,requestId:randomUUID()},
+    {summary:true,completeReplacementOf:originalId});
+  const childId=generated.simulation._id;
+  return childId===originalId?{childId:null,status:'OK',code:'ALREADY_CURRENT',message:'A última DRE já corresponde aos dados completos e à regra atual.'}:
+    {childId,status:'OK',code:'UPDATED',message:'DRE atualizada com os dados completos dos setores Fiscal e Contábil.'};
+}
+
+export async function reprocessSimulations(actor: LookupActor,input:unknown,mode:BatchMode='complete') {
+  const batchId=batchKey(mode);
   write(actor);
   need(input == null || (typeof input === 'object' && !Array.isArray(input) && Object.keys(input).every(key=>key==='retryFailed') &&
     (!Object.hasOwn(input,'retryFailed') || (input as any).retryFailed === true)), 'O recálculo usa somente os históricos armazenados; não envie valores ou identificadores.');
   const batches = await collection('simulationReprocessBatches'), now = new Date();
-  try { await batches.updateOne(scope({_id:key()}),{$setOnInsert:{...scope(),_id:key(),version:REPROCESS_VERSION,startedAt:now,updatedAt:now,inventoryComplete:false}}, {upsert:true}); }
+  try { await batches.updateOne(scope({_id:batchId}),{$setOnInsert:{...scope(),_id:batchId,version:REPROCESS_VERSION,startedAt:now,updatedAt:now,inventoryComplete:false}}, {upsert:true}); }
   catch(error:any) { if(error.code!==11000)throw error; }
   const owner = randomUUID();
-  const batch = await batches.findOneAndUpdate(scope({_id:key(),$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]}),
+  const batch = await batches.findOneAndUpdate(scope({_id:batchId,$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lt:now}}]}),
     {$set:{leaseOwner:owner,leaseUntil:new Date(Date.now()+90000)}},{returnDocument:'after'});
-  if(!batch)return status(1,10000);
+  if(!batch)return status(1,10000,batchId);
   const items = await collection('simulationReprocessItems'), start = Date.now();
   try {
     await items.createIndex({workspaceId:1,batchId:1,status:1,originalId:1});
     // Only the workspace lease owner can claim work. Recover interrupted requests after lease expiry.
-    await items.updateMany(scope({batchId:key(),status:'PROCESSING'}),{$set:{status:'QUEUED',code:'QUEUED',message:'Retomando recálculo interrompido.',updatedAt:new Date()}});
+    await items.updateMany(scope({batchId,status:'PROCESSING'}),{$set:{status:'QUEUED',code:'QUEUED',message:'Retomando recálculo interrompido.',updatedAt:new Date()}});
     // Revisit only the obsolete ambiguity gate, once for this documented policy.
     // Keep batch/child IDs stable; completed, deleted and other pending items stay untouched.
-    await items.updateMany(scope({batchId:key(),status:'PENDING',code:'SERVICE_REVENUE_AMBIGUOUS',
+    await items.updateMany(scope({batchId,status:'PENDING',code:'SERVICE_REVENUE_AMBIGUOUS',
       serviceRevenueMigrationRevision:{$ne:SERVICE_REVENUE_MIGRATION_REVISION}}),{$set:{status:'QUEUED',code:'QUEUED',
       serviceRevenueMigrationRevision:SERVICE_REVENUE_MIGRATION_REVISION,
       message:'Retomando a separação dos serviços com a regra documentada do formulário original.',updatedAt:new Date()}});
-    if((input as any)?.retryFailed === true)await items.updateMany(scope({batchId:key(),status:'FAILED',attempts:{$lt:3}}),{$set:{status:'QUEUED',code:'QUEUED',message:'Nova tentativa solicitada para falha de processamento.',updatedAt:new Date()}});
-    if(!batch.inventoryComplete)await inventory(batch);
+    // Old batches stopped on a changed sector revision. Recheck that pending reason once
+    // through the complete-only workflow, keeping every previous completion and receipt.
+    if(mode==='complete')await items.updateMany(scope({batchId,status:'PENDING',code:'ANALYSIS_RESULT_CHANGED',completeSectorsChecked:{$ne:true}}),
+      {$set:{status:'QUEUED',code:'QUEUED',completeSectorsChecked:true,message:'Conferindo a DRE e os setores atuais.',updatedAt:new Date()}});
+    if((input as any)?.retryFailed === true)await items.updateMany(scope({batchId,status:'FAILED',attempts:{$lt:3}}),{$set:{status:'QUEUED',code:'QUEUED',message:'Nova tentativa solicitada para falha de processamento.',updatedAt:new Date()}});
+    if(!batch.inventoryComplete)await inventory(batch,mode);
     for(let count=0;count<3 && Date.now()-start<22000;count++) {
-      const item = await items.findOneAndUpdate(scope({batchId:key(),status:'QUEUED'}),{$set:{status:'PROCESSING',processingOwner:owner,updatedAt:new Date()},$inc:{attempts:1}},{sort:{originalId:1},returnDocument:'after'});
+      const item = await items.findOneAndUpdate(scope({batchId,status:'QUEUED'}),{$set:{status:'PROCESSING',processingOwner:owner,updatedAt:new Date()},$inc:{attempts:1}},{sort:{originalId:1},returnDocument:'after'});
       if(!item)break;
       let outcome;
-      try { outcome = await reprocessItem(actor,item.originalId); }
+      try { outcome = mode==='complete'?await reprocessCompleteAnalysis(actor,item.originalId):await reprocessItem(actor,item.originalId); }
       catch(error:any) {
         const expected = typeof error?.status === 'number' && error.status < 500;
         outcome = {childId:null,status:expected?'PENDING':'FAILED',code:expected?error.code || 'REPROCESS_PENDING':'REPROCESS_FAILED',
@@ -453,7 +484,7 @@ export async function reprocessSimulations(actor: LookupActor, input: unknown) {
       await items.updateOne(scope({_id:item._id,status:'PROCESSING',processingOwner:owner}),{$set:{...outcome,updatedAt:new Date()},$unset:{processingOwner:''}});
       await audit(actor._id,'simulation.reprocess.'+outcome.status.toLowerCase(),item.originalId);
     }
-    await batches.updateOne(scope({_id:key(),leaseOwner:owner}),{$set:{updatedAt:new Date()}});
-  } finally { await batches.updateOne(scope({_id:key(),leaseOwner:owner}),{$unset:{leaseOwner:'',leaseUntil:''}}); }
-  return status();
+    await batches.updateOne(scope({_id:batchId,leaseOwner:owner}),{$set:{updatedAt:new Date()}});
+  } finally { await batches.updateOne(scope({_id:batchId,leaseOwner:owner}),{$unset:{leaseOwner:'',leaseUntil:''}}); }
+  return status(1,0,batchId);
 }

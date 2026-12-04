@@ -2,6 +2,7 @@ import {ACCOUNTING_FIELDS,accountingForYear} from './analysis-contract.ts';
 import type {AccountingData} from './analysis-contract.ts';
 import {analysisMonthsForYear,isAnalysisMonth,JAN_SEP_POLICY} from '../public/analysis-period.js';
 import type {AnalysisPeriod} from '../public/analysis-period.js';
+import type {Doc} from './store.ts';
 
 export type MissingSector='fiscal'|'accounting';
 export type PartialAnalysis={allowed:boolean;missingSectors:MissingSector[];fiscalDataUsed?:true};
@@ -35,4 +36,15 @@ export function partialAnalysisData(missingSectors:MissingSector[],options:{fisc
       ' Confira os setores pendentes e gere novamente após a conclusão.'};
   const missing=missingSectors[0]==='fiscal'?'Fiscal':'Contábil';
   return {status:'INCOMPLETE' as const,missingSectors:[...missingSectors],warning:`DRE gerada sem o setor ${missing} concluído, com confirmação do usuário. Os valores desse setor foram considerados zero apenas para esta simulação e não representam dados confirmados. Complete o setor ${missing} e gere novamente.`};
+}
+
+// Old DREs may have recorded the pending sector only in the source, warnings or publication evidence.
+export const partialSnapshotFields={partialData:1,'source.partialData':1,'source.sourceKind':1,'source.warnings':1,
+  'analysisEvidence.missingSectors':1,'analysisEvidence.fiscal.status':1,'result.warnings.code':1};
+export function incompleteSnapshot(record:Doc):boolean{
+  return record.source?.sourceKind==='ACCOUNTING_ONLY'||[record.partialData,record.source?.partialData].some(
+    mark=>mark?.status==='INCOMPLETE'||mark?.missingSectors?.length>0||mark?.fiscalDataUsed===true)||
+    record.analysisEvidence?.missingSectors?.length>0||record.analysisEvidence?.fiscal?.status==='PENDING_CONFIRMATION'||
+    record.source?.warnings?.some((warning:unknown)=>typeof warning==='string'&&warning.startsWith('Contábil sem valores completos em '))||
+    record.result?.warnings?.some((warning:{code?:string})=>['analysis-partial-sectors','partial-fiscal-coverage'].includes(warning?.code??''))===true;
 }

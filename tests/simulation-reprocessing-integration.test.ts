@@ -11,7 +11,7 @@ import {importCatalog} from '../src/lookup-catalog.ts';
 import {createGeneration, attachGenerationPurchase, attachGenerationSale} from '../src/generation-store.ts';
 import {uploadLookup, finalizeLookup, processLookup} from '../src/lookup-jobs.ts';
 import {createSimulation, getSimulation, deleteSimulation} from '../src/simulation-history.ts';
-import {reprocessSimulations, simulationReprocessingStatus, reprocessedSimulationId, refreshSimulation, REPROCESS_VERSION, SERVICE_REVENUE_MIGRATION_REVISION} from '../src/simulation-reprocessing.ts';
+import {reprocessSimulations as runBatch, simulationReprocessingStatus as readBatch, reprocessedSimulationId, refreshSimulation, REPROCESS_VERSION, SERVICE_REVENUE_MIGRATION_REVISION} from '../src/simulation-reprocessing.ts';
 import {DIFAL_CPF_CNPJ_VERSION, DIFAL_CPF_ONLY_VERSION, DIFAL_VERSION, summarizeDifal} from '../src/difal.ts';
 import {currentSalesDocumentDifal} from '../src/purchase-store.ts';
 import {annualizeReports, projectScenario} from '../public/simulator-projection.js';
@@ -30,6 +30,10 @@ const currentPolicy = (value:any) => {
 const actor = {_id:'reprocess-admin',role:'admin',name:'Administradora sintética',email:'admin@example.test'};
 const operator = {...actor,_id:'reprocess-operator',role:'operator',name:'Operador sintético',email:'operator@example.test'};
 const viewer = {...actor,_id:'reprocess-viewer',role:'viewer',email:'viewer@example.test'};
+// These scenarios exercise replay of frozen historical documents. The public
+// batch separately checks both live sectors before generating a replacement.
+const reprocessSimulations = (user:typeof actor,input:unknown) => runBatch(user,input,'historical');
+const simulationReprocessingStatus = () => readBatch(1,'historical');
 const code = (expected:string) => (error:any) => error.code === expected;
 const id = (index:number) => `70000000-0000-4000-8000-${String(index).padStart(12,'0')}`;
 
@@ -559,16 +563,16 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
   await t.test('tenant, payload, sessão, origem e permissão são verificados no endpoint real',async()=>{
    switchWorkspace('http');const input=await fixture(),original=await save(input,40);
    for(const bad of [[],false,{source:{}},{simulationId:original._id},{retryFailed:false},{retryFailed:'true'},{result:{}},{serviceRevenueMigrationRevision:SERVICE_REVENUE_MIGRATION_REVISION}])
-    await assert.rejects(reprocessSimulations(actor,bad),code('VALIDATION'));
-   await assert.rejects(reprocessSimulations(viewer,{}),code('FORBIDDEN'));
+    await assert.rejects(runBatch(actor,bad),code('VALIDATION'));
+   await assert.rejects(runBatch(viewer,{}),code('FORBIDDEN'));
    for(const bad of [[],false,{source:{}},{simulationId:original._id},{result:{}},{amountCents:0}])
     await assert.rejects(refreshSimulation(actor,original._id,bad),code('VALIDATION'));
    await assert.rejects(refreshSimulation(viewer,original._id,{}),code('FORBIDDEN'));
-   assert.equal((await simulationReprocessingStatus()).total,0);
-   switchWorkspace('outside');assert.equal((await reprocessSimulations(actor,{})).total,0);
+   assert.equal((await readBatch()).total,0);
+   switchWorkspace('outside');assert.equal((await runBatch(actor,{})).total,0);
    await assert.rejects(refreshSimulation(actor,original._id,{}),code('NOT_FOUND'));
    assert.equal(await (await collection('simulations')).countDocuments(scope()),0);
-   switchWorkspace('http');assert.equal((await simulationReprocessingStatus()).total,0,'O lote de outro workspace não aparece.');
+   switchWorkspace('http');assert.equal((await readBatch()).total,0,'O lote de outro workspace não aparece.');
    server=http.createServer(handler);await new Promise<void>(resolve=>server!.listen(0,'127.0.0.1',resolve));
    const base=`http://127.0.0.1:${(server.address() as any).port}`;process.env.APP_ORIGIN=base;
    const session=async(user:typeof actor)=>{
@@ -599,7 +603,11 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.equal((await fetch(url,{method:'POST',headers:{...operatorHeaders,Origin:'https://evil.example'},body:'{}'})).status,403);
    assert.equal((await fetch(url,{method:'POST',headers:operatorHeaders,body:'{"source":{}}'})).status,400);
    const processed=await fetch(url,{method:'POST',headers:operatorHeaders,body:'{}'});assert.equal(processed.status,200);
-   assert.equal((await processed.json()).counts.ok,1);
+   const status=await processed.json();
+   assert.equal(status.counts.ok,0);
+   assert.equal(status.items[0].originalId,original._id);
+   assert.equal(status.items[0].status,'PENDING');
+   assert.equal(status.items[0].code,'REPROCESS_INCOMPLETE');
    assert.equal((await getSimulation(reprocessedSimulationId(scope().workspaceId,original._id))).createdBy.id,operator._id);
    await (await collection('users')).updateOne(scope({_id:operator._id}),{$set:{active:false}});
    assert.equal((await fetch(url,{method:'POST',headers:operatorHeaders,body:'{}'})).status,401);

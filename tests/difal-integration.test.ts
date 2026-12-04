@@ -197,7 +197,7 @@ test('5102 histórico V1: todas as competências, prefill atual, nova DRE, expor
       createdAt:new Date('2026-10-21T12:00:00Z'),
       reprocessing:{version:'SERVICES_DIFAL_2026_10_V1',originalId:simulationId}};
     await simulations.insertOne(oldChild);
-    const result=await reprocessSimulations(actor,{});
+    const result=await reprocessSimulations(actor,{},'historical');
     assert.equal(result.version,REPROCESS_VERSION); assert.equal(result.total,1); assert.equal(result.counts.ok,1);
     assert.equal(result.items[0].originalId,oldChild._id,'A família usa a revisão histórica mais recente.');
     const child=await getSimulation(reprocessedSimulationId(scope().workspaceId,oldChild._id));
@@ -209,7 +209,7 @@ test('5102 histórico V1: todas as competências, prefill atual, nova DRE, expor
       assert(Math.abs(regime.dre.difal - expectedDifal) < 1e-9, `${regime.id}: DIFAL de saída está desativado em todos os regimes.`);
     }
     assert.deepEqual(child.draft,original.draft); assert.deepEqual(child.rbt12Manual,original.rbt12Manual);
-    await reprocessSimulations(actor,{}); assert.equal(await simulations.countDocuments(scope()),3);
+    await reprocessSimulations(actor,{},'historical'); assert.equal(await simulations.countDocuments(scope()),3);
     assert.deepEqual(await simulations.findOne(scope({_id:simulationId})),original);
     assert.deepEqual(await simulations.findOne(scope({_id:oldChild._id})),oldChild);
     assert.deepEqual(await (await collection('lookupJobs')).findOne(scope({_id:sales._id})),oldJob);

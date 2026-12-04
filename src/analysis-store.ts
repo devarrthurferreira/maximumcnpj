@@ -19,7 +19,7 @@ import type {DifalPolicy} from '../public/simulator-engine.js';
 import {ANALYSIS_VERSION,ANALYSIS_GROUPS,ACCOUNTING_FIELDS,analysisObject,analysisId,analysisRevision,
   analysisYear,analysisSelection,analysisDifalPolicy,defaultFiscalData,effectiveAnalysisDifalPolicy,parseFiscalData,parseAccountingData,accountingForYear} from './analysis-contract.ts';
 import type {AnalysisConfig,AccountingData,FiscalData,AnalysisIssue} from './analysis-contract.ts';
-import {accountingOnlyPeriod,partialAnalysisAvailability} from './analysis-partial.ts';
+import {accountingOnlyPeriod,partialAnalysisAvailability,incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
 import type {MissingSector,PartialAnalysis} from './analysis-partial.ts';
 import {retainLatestAnalysisSimulation} from './simulation-retention.ts';
 import {analysisDeletion,analysisDeletionStarted,assertAnalysisNotDeleted,companyHasAnalysisDeletion,reserveAnalysisDeletion} from './analysis-deletion.ts';
@@ -520,7 +520,7 @@ async function generatedSimulation(id:string,options:AnalysisReadOptions){
   let snapshot;try{snapshot=await getSimulation(id);}catch(error){if(error instanceof AppError&&error.code==='NOT_FOUND')throw new AppError(409,'ANALYSIS_VERSION_SUPERSEDED','Esta versão foi substituída. Abra a última DRE salva da empresa.');throw error;}
   return options.summary?{_id:snapshot._id,analysisId:snapshot.analysisId,createdAt:snapshot.createdAt,modelVersion:snapshot.modelVersion}:snapshot;
 }
-export async function generateAnalysis(actor:LookupActor,id:string,input:unknown,options:AnalysisReadOptions={}){
+export async function generateAnalysis(actor:LookupActor,id:string,input:unknown,options:AnalysisReadOptions & {completeReplacementOf?:string}={}){
   write(actor);analysisObject(input,['requestId','expectedRevision'],['confirmedMissingSectors']);
   if(input.confirmedMissingSectors!==undefined)need(Array.isArray(input.confirmedMissingSectors)&&input.confirmedMissingSectors.length<=2&&new Set(input.confirmedMissingSectors).size===input.confirmedMissingSectors.length&&input.confirmedMissingSectors.every((sector:unknown)=>sector==='fiscal'||sector==='accounting'),'Confirme somente os setores pendentes desta análise.',400,'ANALYSIS_PARTIAL_CONFIRMATION');
   const requestId=analysisId(input.requestId),expected=analysisRevision(input.expectedRevision);
@@ -536,6 +536,15 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
   }
   return withAnalysis(id,async(item,owner)=>{
     const prepared=await readiness(item),missingSectors=prepared.ready?[]:prepared.partial.missingSectors,fiscalDataUsed=prepared.partial.fiscalDataUsed===true;
+    // The automatic batch can only publish a complete replacement of this exact current DRE.
+    // The lease and source fingerprints below protect that decision through publication.
+    if(options.completeReplacementOf){
+      need(item.currentSimulation?.id===options.completeReplacementOf,'Outra DRE já foi publicada para esta empresa.',409,'ANALYSIS_RESULT_CHANGED');
+      need(prepared.ready,'DRE preservada. '+prepared.issues.map(issue=>issue.message).join(' '),409,'REPROCESS_INCOMPLETE');
+      const period=prepared.analysisPeriod;
+      const missingReports=[...new Set([...(period?.purchasesMissingMonths||[]),...(period?.salesMissingMonths||[])])];
+      need(!missingReports.length,'DRE preservada. Confira a cobertura de entradas e saídas nas competências '+missingReports.join(', ')+'.',409,'REPROCESS_INCOMPLETE');
+    }
     need(prepared.ready||prepared.partial.allowed,prepared.issues.map(issue=>issue.message).join(' '),422,'ANALYSIS_NOT_READY');
     need(!missingSectors.length||isDeepStrictEqual(input.confirmedMissingSectors,missingSectors),'Confirme que deseja gerar a DRE com pendências no '+missingSectors.map(sector=>sector==='fiscal'?'Fiscal':'Contábil').join(' e no ')+'.',422,'ANALYSIS_NOT_READY');
     need(!prepared.ready||!input.confirmedMissingSectors?.length,'Os dois setores estão concluídos. Atualize os dados antes de gerar.',409,'ANALYSIS_CONFLICT');
@@ -546,11 +555,17 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     if(!accountingOnly&&!missingSectors.includes('accounting')){
       const expenses=accountingForYear(item.accounting.data,source.analysisPeriod?.sourceYear).months;
       const unfilled=source.monthlyReports!.filter(row=>!expenses.some(expense=>expense.sourceMonth===row.sourceMonth&&ACCOUNTING_FIELDS.every(key=>expense[key]!==null))).map(row=>row.sourceMonth);
+      if(options.completeReplacementOf)need(!unfilled.length,'DRE preservada. Complete o Contábil nas competências '+unfilled.join(', ')+'.',409,'REPROCESS_INCOMPLETE');
       if(unfilled.length)source.warnings.push(`Contábil sem valores completos em ${unfilled.join(', ')}. As competências fiscais foram mantidas; campos de despesas ou receitas financeiras ausentes usam zero provisório, não confirmação de ausência de movimento. Confira o Contábil.`);
     }
     if(item.currentSimulation?.id===simulationId){
       await saveGenerationRequest(id,requestKey,{requestId,revision:expected,simulationId,createdAt:new Date(),createdBy:author(actor)});
       return {analysis:await visible(item,options,prepared),simulation:await generatedSimulation(simulationId,options),reused:true};
+    }
+    if(options.completeReplacementOf){
+      const retained=await(await collection('simulations')).find(scope({clientId:item.clientId,deletedAt:{$exists:false}}))
+        .project<Doc>(partialSnapshotFields).toArray();
+      need(!retained.some(incompleteSnapshot),'DRE preservada. A publicação substituiria uma DRE incompleta desta empresa.',409,'REPROCESS_INCOMPLETE');
     }
     if(accountingOnly)return generateAccountingOnly(actor,item,owner,expected,requestId,requestKey,simulationId,source,prepared,options);
     const sources=[source.purchases.jobId,source.sales.jobId].sort();

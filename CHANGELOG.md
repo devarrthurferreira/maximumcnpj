@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.63.1] - 2026-12-04
+
+- O lote automático verifica a conclusão original e atual do Fiscal e do Contábil antes de substituir a DRE. Preserva as DREs parciais ou com dados provisórios.
+
 ## [0.63.0] - 2026-12-04
 
 - Atualiza a referência simulada para CBS de 11,20% e IBS de 0,10% e identifica a redução de saída escolhida pelo Fiscal.

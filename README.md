@@ -1,4 +1,8 @@
-# Maximum CNPJ · v0.63.0
+# Maximum CNPJ · v0.63.1
+
+O lote automático de **DREs salvas** atualiza somente a última DRE da empresa quando a geração original e os dados atuais confirmam a conclusão do Fiscal e do Contábil. As DREs com pendências ou com dados provisórios continuam salvas para conferência.
+
+## v0.63.0
 
 Na DRE, o campo **Redução de CBS/IBS** define as alíquotas efetivas de saída a partir de CBS de **11,20%** e IBS de **0,10%**. São premissas dos cenários Maximum de 2027/2028. Com redução de 60%, por exemplo, ficam em 4,48% e 0,04%. Os percentuais dos créditos de fornecedores seguem o grupo de compras.
 

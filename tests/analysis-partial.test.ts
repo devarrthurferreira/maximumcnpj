@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {accountingOnlyPeriod,partialAnalysisAvailability,partialAnalysisData} from '../src/analysis-partial.ts';
+import {accountingOnlyPeriod,partialAnalysisAvailability,partialAnalysisData,incompleteSnapshot} from '../src/analysis-partial.ts';
 import {assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 
 const row=(sourceMonth:string)=>({sourceMonth,salariesCents:10000,rentCents:0,cardExpensesCents:0,benefitsCents:0,adminExpensesCents:0,financialExpensesCents:0,financialIncomeCents:0});
@@ -45,4 +45,19 @@ test('Fiscal legível pendente de reconfirmação usa a fonte atual, inclusive s
   assert.doesNotMatch(current.warning,/consideradas zero|considerados zero/);
   const both=partialAnalysisData(['fiscal','accounting'],{fiscalDataUsed:true})!;
   assert.match(both.warning,/Contábil não foi concluído/);assert.match(both.warning,/despesas foram consideradas zero/);
+});
+
+test('o recálculo reconhece a incompletude nas diferentes versões salvas da DRE',()=>{
+  const marks=[
+    {partialData:{status:'INCOMPLETE'}},
+    {source:{sourceKind:'ACCOUNTING_ONLY'}},
+    {source:{partialData:{missingSectors:['accounting']}}},
+    {analysisEvidence:{missingSectors:['fiscal']}},
+    {analysisEvidence:{fiscal:{status:'PENDING_CONFIRMATION'}}},
+    {result:{warnings:[{code:'analysis-partial-sectors'}]}},
+    {result:{warnings:[{code:'partial-fiscal-coverage'}]}},
+    {source:{warnings:['Contábil sem valores completos em 2026-03.']}}
+  ];
+  for(const mark of marks)assert.equal(incompleteSnapshot({_id:'original',...mark}),true,JSON.stringify(mark));
+  assert.equal(incompleteSnapshot({_id:'original',result:{warnings:[{code:'model-period'}]}}),false);
 });
