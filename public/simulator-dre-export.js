@@ -1,5 +1,5 @@
 /** Exports the presentation already prepared for the screen; never runs the calculator. */
-import {unifiedDreRows,dreDifalNotes,dreReportCoverage,dreRegimeStatuses,dreReportMemory,dreHybridDasBase} from './simulator-dre.js';
+import {unifiedDreRows,dreDifalNotes,dreReportCoverage,dreRegimeStatuses,dreReportMemory} from './simulator-dre.js';
 import {buildDreExecutiveSummary,readDreValue} from './simulator-dre-summary.js';
 import {filterDreVisibleRegimes} from './simulator-dre-visibility.js';
 import {regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
@@ -106,8 +106,6 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     textLine(['Critério da DRE',presentation.statement.note]);
     if(taxRows.length){
       textLine(['Critério do bloco Impostos',presentation.taxStatement.note]);
-      const hybridBase=dreHybridDasBase(presentation);
-      if(hybridBase)lines.push([textCell('Base do DAS do Simples Híbrido no período'),numberCell(hybridBase.value),textCell(hybridBase.formula)].join(';'));
       if(presentation.regimes.some(regime=>regime.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)
         textLine(['Base de IRPJ e CSLL no Lucro Presumido',presentation.taxStatement.presumedRevenueNote]);
     }

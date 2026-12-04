@@ -18,10 +18,13 @@ WIDTH = RIGHT - LEFT
 BURGUNDY, INK, MUTED = '#750207', '#24272C', '#62666D'
 
 FORMATION_TITLE = 'OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA'
-FORMATION_BODY = ('Para manter o valor final de venda, a simulação reduz proporcionalmente o preço dos produtos e '
-                  'inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente. Assim, a composição da receita '
-                  'é alterada e eventuais diferenças tributárias impactam margens e resultado.')
-FORMATION_FORMULA = 'Fórmula gerencial: novo valor do produto = preço final atual ÷ (1 + alíquota CBS + alíquota IBS).'
+FORMATION_BODY = ('Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final '
+                  'cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas '
+                  'efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens '
+                  'e o resultado da DRE.')
+FORMATION_FORMULA = ('Valor do produto antes de CBS e IBS = preço final ÷ '
+                     '(1 + alíquota efetiva de CBS + alíquota efetiva de IBS).')
+FORMATION_EXAMPLE = 'Exemplo com alíquotas cheias: R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00.'
 
 
 def render_final_pdf(model, letterhead):
@@ -73,14 +76,25 @@ def render_final_pdf(model, letterhead):
 
     def table(top, definitions, *, taxes=False, body_height=None):
         # Measure every label. The table never paginates and never clips rows.
-        header_height = 30
+        header_height = 28
+        padding = 8
+        value_width = column_width - 2 * padding
+        font_size = 8.5 if taxes else 7.5
+
+        def cell(item, x, y, width, height):
+            _, text_height = item.wrap(width, PAGE_H)
+            item.drawOn(pdf, x, y - (height + text_height) / 2)
+
         rows = []
         for key, label in definitions:
-            style = ParagraphStyle('measure', fontName=BOLD if key in SUBTOTALS else FONT,
-                                   fontSize=8.5 if taxes else 7.5, leading=10.5 if taxes else 9.2)
-            _, height = Paragraph(escape(label), style).wrap(label_width - 14, PAGE_H)
-            rows.append((key, label, max(22 if taxes else 15, height + (8 if taxes else 5)), 18 if taxes and key == 'grossAfterCosts' else 0))
-        total_height = header_height + sum(height + gap for _, _, height, gap in rows)
+            inset = padding if key in SUBTOTALS else 14
+            label_color = '#FFFFFF' if key == 'netProfit' else INK
+            label_text = styled_text(label, font_size, key in SUBTOTALS, label_color)
+            _, text_height = label_text.wrap(label_width - inset - padding, PAGE_H)
+            height = max(22 if taxes else 15, text_height + (8 if taxes else 5))
+            gap = 18 if taxes and key == 'grossAfterCosts' else 0
+            rows.append((key, label_text, inset, height, gap))
+        total_height = header_height + sum(height + gap for _, _, _, height, gap in rows)
         # Long company names and unusual values stay inside their assigned page.
         scale = min(1, body_height / total_height) if body_height else 1
         if scale < .74:
@@ -90,19 +104,20 @@ def render_final_pdf(model, letterhead):
         pdf.scale(1, scale)
         pdf.setFillColor(colors.HexColor(BURGUNDY))
         pdf.rect(0, -header_height, WIDTH, header_height, stroke=0, fill=1)
-        paragraph('Impostos e indicadores' if taxes else 'Valores em R$', 8, -7, label_width - 16, 8, True, '#FFFFFF')
+        cell(styled_text('Impostos e indicadores' if taxes else 'Valores em R$', 8, True, '#FFFFFF'),
+             padding, 0, label_width - 2 * padding, header_height)
         for index, regime in enumerate(regimes):
-            paragraph(regime['name'], label_width + index * column_width + 5, -5,
-                      column_width - 10, 7.5, True, '#FFFFFF', 2)
+            cell(styled_text(regime['name'], 7.5, True, '#FFFFFF', 2),
+                 label_width + index * column_width + padding, 0, value_width, header_height)
         cursor = -header_height
-        for index, (key, label, height, gap) in enumerate(rows):
+        for index, (key, label_text, inset, height, gap) in enumerate(rows):
             cursor -= gap
             subtotal = key in SUBTOTALS
             background = '#175348' if key == 'netProfit' else '#F2E8E9' if subtotal else '#F7F8FA' if index % 2 == 0 else '#FFFFFF'
             pdf.setFillColor(colors.HexColor(background))
             pdf.rect(0, cursor - height, WIDTH, height, stroke=0, fill=1)
             color = '#FFFFFF' if key == 'netProfit' else INK
-            paragraph(label, 8 if subtotal else 14, cursor - (5 if taxes else 3), label_width - 22, 8.5 if taxes else 7.5, subtotal, color)
+            cell(label_text, inset, cursor, label_width - inset - padding, height)
             for number, regime in enumerate(regimes):
                 value = model.tax_value(regime, key) if taxes else model.value(regime, key)
                 displayed = '—' if not finite(value) else percentage(value, 2) if key in PERCENT_ROWS else money(value, False)
@@ -111,10 +126,9 @@ def render_final_pdf(model, letterhead):
                     pdf.rect(label_width + number * column_width, cursor - height, column_width, height, stroke=0, fill=1)
                 amount_color = color if key == 'netProfit' else '#A12434' if finite(value) and value < 0 else INK
                 font = BOLD if subtotal else FONT
-                size = min(8.5 if taxes else 7.7, (column_width - 12) / max(stringWidth(displayed, font, 1), 1))
-                pdf.setFont(font, size)
-                pdf.setFillColor(colors.HexColor(amount_color))
-                pdf.drawRightString(label_width + (number + 1) * column_width - 6, cursor - (height + size) / 2 + 1, displayed)
+                size = min(font_size, value_width / max(stringWidth(displayed, font, 1), 1))
+                cell(styled_text(displayed, size, subtotal, amount_color, 2),
+                     label_width + number * column_width + padding, cursor, value_width, height)
             cursor -= height
         pdf.restoreState()
         return top - total_height * scale
@@ -130,16 +144,11 @@ def render_final_pdf(model, letterhead):
         if finite(rates['reduction']):
             rate_text += ' · ' + ('Sem redução' if rates['reduction'] == 0 else 'Redução de ' + percentage(rates['reduction'], 0))
         top -= paragraph(rate_text, LEFT, top, WIDTH, 8, color=MUTED) + 8
-    hybrid_base = next((entry for entry in model.memory() if entry.get('id') == 'hybrid.dasBase'
-                        and entry.get('unit') == 'currency' and finite(entry.get('value')) and entry['value'] >= 0
-                        and entry.get('formula')), None)
-    if hybrid_base:
-        formula = f"A base do DAS do Simples Híbrido no período foi de {money(hybrid_base['value'])}. {hybrid_base['formula']}"
-        top -= paragraph(formula, LEFT, top, WIDTH, 7, color=MUTED) + 4
     fiscal_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') in ('icms-anticipation-partial', 'partial-fiscal-coverage', 'rbt12-partial-coverage')), None)
-    captions = [styled_text('D = Débito; C = Crédito. Tributos líquidos dos créditos utilizados. '
-                            'Percentuais sobre a receita bruta de serviços e vendas; sem receita positiva, '
-                            'não se aplica. — indica valor indisponível.', 6.8, color=MUTED)]
+    captions = [styled_text('As linhas ICMS (D - C) e CBS/IBS (D - C) mostram os débitos sobre as saídas '
+                            'menos os créditos utilizados. Os percentuais usam a receita bruta de vendas e serviços '
+                            'do período. O travessão (—) indica valor indisponível ou percentual sem receita positiva.',
+                            7.2, color=MUTED)]
     if fiscal_warning:
         captions.append(styled_text('Estimativa parcial: há pendências de UF, cobertura fiscal ou RBT12. '
                                     'Confira os documentos na análise.', 6.3, color=BURGUNDY))
@@ -153,15 +162,17 @@ def render_final_pdf(model, letterhead):
     if pending:
         captions.append(styled_text(' | '.join(pending), 6.3, color=BURGUNDY))
 
-    formation_note = Table([[[
-        styled_text(FORMATION_TITLE, 8.5, True, BURGUNDY),
-        styled_text(FORMATION_BODY, 7.5),
-        styled_text(FORMATION_FORMULA, 7.5),
-    ]]], colWidths=[WIDTH], style=TableStyle([
+    formation_note = Table([
+        [styled_text(FORMATION_TITLE, 9, True, BURGUNDY)],
+        [styled_text(FORMATION_BODY, 8)],
+        [styled_text(FORMATION_FORMULA, 8, True)],
+        [styled_text(FORMATION_EXAMPLE, 8)],
+    ], colWidths=[WIDTH], style=TableStyle([
         ('BOX', (0, 0), (-1, -1), .55, colors.HexColor('#E2D9DA')),
         ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#FCF9F9')),
-        ('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-        ('LEFTPADDING', (0, 0), (-1, -1), 8), ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+        ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (0, 0), 8), ('BOTTOMPADDING', (0, -1), (0, -1), 8),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10), ('RIGHTPADDING', (0, 0), (-1, -1), 10),
     ]))
     _, box_height = formation_note.wrap(WIDTH, PAGE_H)
     caption_heights = [caption.wrap(WIDTH, PAGE_H)[1] for caption in captions]
@@ -175,10 +186,19 @@ def render_final_pdf(model, letterhead):
     pdf.bookmarkPage('dre')
     pdf.addOutlineEntry('DRE - Consolidado', 'dre', 0)
     top = header(2, 'Demonstração do Resultado · DRE - Consolidado')
-    top = table(top, definitions, body_height=top - BOTTOM - 64)
-    paragraph('Receita bruta = serviços + vendas utilizados no cenário, com devoluções já tratadas na origem. '
-              'Deduções negativas e créditos utilizados positivos. Resultado financeiro = receitas menos despesas financeiras. '
-              'INSS representa os encargos de folha capturados, sem discriminação das parcelas. IRPJ e CSLL são finais. — indica indisponível.', LEFT, top - 10, WIDTH, 6.8, color=MUTED)
+    statement_notes = [
+        styled_text('A receita bruta reúne as vendas e os serviços do período, com as devoluções já consideradas '
+                    'na origem. As deduções reduzem a receita. Os créditos utilizados reduzem o custo das compras.', 7.2, color=MUTED),
+        styled_text('O resultado financeiro corresponde às receitas financeiras menos as despesas financeiras. '
+                    'O INSS reúne os encargos de folha registrados na simulação. O resultado líquido já considera '
+                    'o IRPJ e a CSLL do período. O travessão (—) indica valor indisponível.', 7.2, color=MUTED),
+    ]
+    note_heights = [note.wrap(WIDTH, PAGE_H)[1] for note in statement_notes]
+    table_bottom = BOTTOM + sum(note_heights) + 4 + 10
+    cursor = table(top, definitions, body_height=top - table_bottom) - 10
+    for note, height in zip(statement_notes, note_heights):
+        note.drawOn(pdf, LEFT, cursor - height)
+        cursor -= height + 4
     pdf.showPage()
     pdf.save()
     return stream.getvalue()

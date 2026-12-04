@@ -1,4 +1,4 @@
-import {unifiedDreRows,dreDifalNotes,dreReportCoverage,dreRegimeStatuses,dreReportMemory,dreHybridDasBase} from './simulator-dre.js';
+import {unifiedDreRows,dreDifalNotes,dreReportCoverage,dreRegimeStatuses,dreReportMemory} from './simulator-dre.js';
 import {readDreValue,buildDreSummary,buildDreExecutiveSummary,buildDreEvolution} from './simulator-dre-summary.js';
 import {requiresSimplesReference} from './regime-selection.js';
 import {renderCommercialComposition} from './simulator-commercial-view.js';
@@ -130,19 +130,13 @@ function irpjReconciliation({presentation,columns,showPercent}){
 }
 function finalReconciliations(options){return options.presentation.taxStatement?revenueReconciliation(options):irpjReconciliation(options)+revenueReconciliation(options)+icmsReconciliation(options);}
 
-function hybridDasPeriodNote(presentation){
-  const base=dreHybridDasBase(presentation);
-  return base?`A base do DAS do Simples Híbrido no período foi de ${money(base.value)}. ${base.formula}`:'';
-}
 function consumptionBaseDetails(presentation,columns,showPercent){
   const row=presentation.taxStatement?.consumptionBase;
   if(!row||!columns.some(column=>column.id!=='pure'))return '';
   const notes=['Receita ÷ (1 + CBS efetiva + IBS efetivo), menos ICMS sobre vendas e ISS sobre serviços. A base mínima é zero.'];
   if(columns.some(column=>column.id==='hybrid'))notes.push('No Híbrido, a exclusão usa a parcela de ICMS e ISS no DAS ou o débito externo, conforme a opção do cenário.');
   if(columns.some(column=>column.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)notes.push(presentation.taxStatement.presumedRevenueNote);
-  const hybridNote=columns.some(column=>column.id==='hybrid')&&columns.every(column=>column.mode==='annual')
-    ? hybridDasPeriodNote(presentation) : '';
-  return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row],label:'Base gerencial de CBS/IBS por regime'})}</section>${hybridNote?`<p>${esc(hybridNote)}</p>`:''}`;
+  return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row],label:'Base gerencial de CBS/IBS por regime'})}</section>`;
 }
 /** A separate sibling statement; amounts and signs come directly from captured presentation rows. */
 function taxStatement({presentation,columns,showPercent=false,sourceMonth=null,screen=false,year=null,controls=''}){
@@ -316,11 +310,12 @@ function finalPrintDocument(presentation,company,year){
     <section class="dre-final-page">
       ${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}
       ${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}
-      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${esc(hybridDasPeriodNote(presentation))} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
+      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
       <aside class="dre-revenue-formation">
         <h3>Observações sobre a formação da receita</h3>
-        <p>Para manter o valor final de venda, a simulação reduz proporcionalmente o preço dos produtos e inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente. Assim, a composição da receita é alterada e eventuais diferenças tributárias impactam margens e resultado.</p>
-        <p>Fórmula gerencial: novo valor do produto = preço final atual ÷ (1 + alíquota CBS + alíquota IBS).</p>
+        <p>Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens e o resultado da DRE.</p>
+        <p>Valor do produto antes de CBS e IBS = preço final ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS).</p>
+        <p>Exemplo com alíquotas cheias: R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00.</p>
       </aside>
       <footer>1 / 2</footer>
     </section>

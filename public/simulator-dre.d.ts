@@ -37,5 +37,4 @@ export function capturedDreRows(presentation:DrePresentation):DrePresentationRow
 export function dreDifalNotes(presentation:DrePresentation,options?:{sourceMonth?:string|null}):string[];
 export function dreReportCoverage(presentation:DrePresentation):{actual:boolean;sourceMonths:string[];count:number|null;completeYear:boolean;completePeriod?:boolean;label:string;detail:string};
 export function dreRegimeStatuses(presentation:DrePresentation,options?:{sourceMonth?:string|null}):Array<{id:string;name:string;available:boolean;status:string;months:Array<{available:boolean;status:string;months:string[]}>}>;
-export function dreHybridDasBase(presentation:DrePresentation):{value:number;formula:string}|null;
 export function dreReportMemory(presentation:DrePresentation,options?:{includeDre?:boolean}):NonNullable<DrePresentation['report']>['memory'];

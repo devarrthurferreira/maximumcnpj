@@ -134,11 +134,11 @@ test('DRE única conserva composição, escolhas, exportação e impressão anua
   const saved=fixture();saved.result.regimes[0].dre.netProfit=123456.78;saved.result.regimes[0].annualProfit=123456.78;
   await open(page,saved);
   await expect(page.locator('.dre-complete > .dre-table-wrap > table')).toHaveCount(1);await expect(page.locator('.dre-complete > .dre-table-wrap > table > tbody')).toHaveCount(1);
-  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(53);
+  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(52);
   await expect(page.locator('[data-revenue-reconciliation="dre"] table')).toHaveCount(1);await expect(page.locator('[data-revenue-reconciliation="dre"] [data-dre-row]')).toHaveCount(5);
   await expect(page.locator('[data-revenue-reconciliation="dre"] [data-revenue-unavailable]')).toContainText('projeção histórica');
   await expect(page.locator('.dre-complete details,.dre-section-row')).toHaveCount(0);
-  const keys=await page.locator('.dre-complete [data-dre-row]').evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.dreRow));expect(new Set(keys).size).toBe(keys.length);expect(keys[keys.indexOf('sales')+1]).toBe('salesOptantCents');expect(keys.indexOf('grossMargin')).toBeGreaterThan(keys.indexOf('netProfit'));const icmsIndex=keys.indexOf('icms.debit');expect(keys.slice(icmsIndex-5,icmsIndex)).toEqual(['revenueSourceGross','revenueSalesReturns','revenueAfterReturns','revenueManualAdjustment','revenueUsed']);expect(keys.slice(icmsIndex,icmsIndex+2)).toEqual(['icms.debit','icms.potential']);expect(keys.slice(-3)).toEqual(['icms.used','icms.due','icms.balance']);
+  const keys=await page.locator('.dre-complete [data-dre-row]').evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.dreRow));expect(new Set(keys).size).toBe(keys.length);expect(keys[keys.indexOf('sales')+1]).toBe('salesOptantCents');expect(keys).not.toContain('grossMargin');const icmsIndex=keys.indexOf('icms.debit');expect(keys.slice(icmsIndex-5,icmsIndex)).toEqual(['revenueSourceGross','revenueSalesReturns','revenueAfterReturns','revenueManualAdjustment','revenueUsed']);expect(keys.slice(icmsIndex,icmsIndex+2)).toEqual(['icms.debit','icms.potential']);expect(keys.slice(-3)).toEqual(['icms.used','icms.due','icms.balance']);
   await expect(page.locator('.dre-footnotes')).toContainText('Saldo informativo');
   await expect(page.locator('.dre-complete [data-dre-row="netProfit"] td').first()).toContainText('123.456,78');
   await expect(page.locator('[data-dre-summary="result"]')).toContainText('123.456,78');

@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.66.2] - 2026-12-04
+
+- Retira a linha de margem bruta percentual e a nota sobre a base do DAS Híbrido da apresentação da DRE. O lucro bruto continua disponível em reais.
+- Amplia a explicação sobre a formação da receita na primeira página e ajusta o espaçamento do relatório.
+
 ## [0.66.1] - 2026-12-04
 
 - Inclui a observação sobre a formação da receita na primeira página do PDF e da impressão da DRE de janeiro a setembro e retira a nota sobre a base gerencial de CBS/IBS.

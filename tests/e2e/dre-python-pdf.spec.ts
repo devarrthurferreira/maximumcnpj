@@ -113,17 +113,22 @@ test('PDF Python de duas páginas mantém snapshot, timbrado e regimes seleciona
       expect(pdfPage.images).toBeGreaterThan(0);
       expect(pdfPage.vectors).toBeGreaterThan(10);
       expect(pdfPage.text).not.toContain('Base gerencial de CBS/IBS');
+      expect(pdfPage.text).not.toContain('Margem bruta (%)');
+      expect(pdfPage.text).not.toContain('A base do DAS do Simples Híbrido no período');
       expect(pdfPage.text).not.toContain('os percentuais de presunção');
     }
     const [taxes,statement]=pages;
     const title='OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA';
     expect(taxes.text).toContain('Impostos e indicadores');
     expect(taxes.text.split(title)).toHaveLength(2);
-    expect(taxes.text).toContain('inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente');
-    expect(taxes.text).toContain('novo valor do produto = preço final atual ÷ (1 + alíquota CBS + alíquota IBS)');
+    expect(taxes.text).toContain('a simulação mantém o preço final cobrado do cliente');
+    expect(taxes.text).toContain('preço final ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS)');
+    expect(taxes.text).toContain('R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00');
+    expect(taxes.text).toContain('Lucro bruto');
     expect(statement.text).toContain('DRE - Consolidado');
     expect(statement.text).not.toContain(title);
-    expect(statement.text).not.toContain('novo valor do produto');
+    expect(statement.text).not.toContain('Exemplo com alíquotas cheias');
+    expect(statement.text).toContain('Lucro bruto');
     for(const regime of snapshot.result.regimes){
       if(regimeIds.includes(regime.id)){
         expect(statement.text).toContain(regime.name);

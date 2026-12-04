@@ -51,10 +51,9 @@ test('final statement reconciles gross debits, used credits, EBITDA and final ta
     near(get('ebitda'),get('grossAfterCosts')+get('operatingExpensesWithPayroll'));
     near(get('resultBeforeIncomeTaxes'),get('ebitda')+get('financialResult'));
     near(get('netProfit'),get('resultBeforeIncomeTaxes')+get('irpj')+get('csll'));
-    for(const [key,numerator] of [['contributionMargin','grossAfterCosts'],['ebitdaMargin','ebitda']]){
-      const row=p.taxStatement.rows.find(row=>row.key===key),value=month===null?row.values[regime.id]:row.monthlyValues[regime.id][month];
-      near(value,get(numerator)/get('revenue'));
-    }
+    const ebitdaMargin=p.taxStatement.rows.find(row=>row.key==='ebitdaMargin');
+    const margin=month===null?ebitdaMargin.values[regime.id]:ebitdaMargin.monthlyValues[regime.id][month];
+    near(margin,get('ebitda')/get('revenue'));
   }
 });
 test('screen order is taxes with regime controls and detailed DRE; print stays on two consolidated pages',()=>{
@@ -94,7 +93,7 @@ test('DRE, impressão e CSV exibem os novos nomes também ao abrir uma versão s
   const options={presentation,calendar:saved.monthlyDre,year:saved.year,company:saved.company};
   for(const document of [renderAnnualDre(options),renderDrePrintDocument(options),buildDreCsv(options)]){
     assert.match(document,/Lucro bruto/);
-    assert.match(document,/Margem bruta \(%\)/);
+    assert.doesNotMatch(document,/Margem bruta/i);
     assert.match(document,/Outras despesas/);
     assert.doesNotMatch(document,/Margem de contribuição|despesas operacionais/i);
   }
@@ -113,7 +112,7 @@ test('DRE, impressão e CSV exibem os novos nomes também ao abrir uma versão s
     assert(!renderDrePrintDocument(document).includes(note));
   }
 });
-test('DRE, impressão e CSV exibem a base capturada do DAS apenas para o Híbrido visível',()=>{
+test('DRE e impressão omitem a nota sobre a base do DAS Híbrido e a memória preserva o valor',()=>{
   const saved=drePdfFixture(),capture=saved.result.memory.find(item=>item.id==='hybrid.dasBase');
   assert.match(capture.formula,/receita após devoluções ÷ \(1 \+ CBS efetiva \+ IBS efetivo\)/);
   const options={calendar:saved.monthlyDre,year:saved.year,company:saved.company};
@@ -122,12 +121,18 @@ test('DRE, impressão e CSV exibem a base capturada do DAS apenas para o Híbrid
     const params={...options,presentation,visibleRegimeIds};
     return [renderAnnualDre(params),renderDrePrintDocument(params),buildDreCsv(params)];
   };
-  const value=capture.value.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const value=capture.value.toLocaleString('pt-BR',{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
   const [screen,printed,csv]=documents(['hybrid']);
-  for(const text of [screen,printed,csv])assert(text.includes(capture.formula));
-  for(const text of [screen,printed])assert(text.includes('A base do DAS do Simples Híbrido no período foi de R$ '+value));
-  assert(csv.includes('"Base do DAS do Simples Híbrido no período";'+value.replaceAll('.','')+';'));
-  for(const text of documents(['pure']))assert(!text.includes('DAS do Simples Híbrido no período'));
+  for(const text of [screen,printed]){
+    assert(!text.includes('A base do DAS do Simples Híbrido no período'));
+    assert(!text.includes(capture.formula));
+    assert(text.includes('Simples Híbrido'));
+  }
+  assert(csv.includes(capture.formula));
+  assert(!csv.includes('Base do DAS do Simples Híbrido no período'));
+  const memoryRow=csv.split('\r\n').find(line=>line.includes(capture.formula));
+  assert(memoryRow?.includes(value));
+  for(const text of documents(['pure']))assert(!text.includes(capture.formula));
   saved.result.memory=saved.result.memory.filter(item=>item.id!==capture.id);
   for(const text of documents(['hybrid']))assert(!text.includes('DAS do Simples Híbrido no período'));
 });

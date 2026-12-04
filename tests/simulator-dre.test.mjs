@@ -178,6 +178,7 @@ test('mês Simples disponível continua consultável quando outra competência i
 
 test('subtotais conciliam uma única vez CMV, pessoal, créditos, DIFAL e tributos sobre o lucro',()=>{
  const input=fixture(),p=buildDrePresentation(input);
+ assert.equal(find(p,'grossMargin'),undefined);
  for(const r of input.result.regimes){const d=r.dre;
   near(find(p,'revenueDeductions').values[r.id],d.netRevenue-d.revenue);
   near(find(p,'cmvNetCredits').values[r.id],d.cmv+d.cbsUsed+d.ibsUsed);
@@ -185,7 +186,7 @@ test('subtotais conciliam uma única vez CMV, pessoal, créditos, DIFAL e tribut
   near(find(p,'incomeTaxes').values[r.id],d.irpj+d.csll);
   near(find(p,'totalTaxes').values[r.id],r.totalTaxes);
   near(find(p,'cmvBurden').values[r.id],-d.cmv/d.revenue);
-  near(find(p,'grossMargin').values[r.id],d.grossProfit/d.revenue);
+  near(find(p,'grossProfit').values[r.id],d.grossProfit);
   assert.equal(find(p,'netMargin').values[r.id],r.margin);
   assert.equal(find(p,'taxBurden').values[r.id],r.taxBurden);
  }

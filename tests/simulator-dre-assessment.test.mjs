@@ -24,7 +24,7 @@ test('DRE separa o quadro Impostos e preserva todos os componentes capturados pa
   assert.equal(p.taxStatement.version,'DRE_TAX_STATEMENT_V1');assert.equal(p.taxStatement.label,'Impostos');
   assert.deepEqual(p.statement.sections.map(section=>section.key),['revenue','deductions','costs','expenses','profit']);
   assert.deepEqual(p.statement.sections[0].rows.slice(0,3).map(row=>row.label),['Receita bruta','Receitas de serviços','Receita de vendas']);
-  assert.deepEqual(p.taxStatement.rows.map(row=>row.key),[...taxComponentKeys,'totalTaxes','taxBurden','grossAfterCosts','contributionMargin','ebitda','ebitdaMargin','netProfit','netMargin']);
+  assert.deepEqual(p.taxStatement.rows.map(row=>row.key),[...taxComponentKeys,'totalTaxes','taxBurden','grossAfterCosts','ebitda','ebitdaMargin','netProfit','netMargin']);
   assert.deepEqual(p.statement.sections.at(-1).rows.map(row=>row.key),['ebitda','financialResult','resultBeforeIncomeTaxes','irpj','csll','netProfit']);
 
   assert.equal(new Set(keys).size,keys.length);

@@ -1,4 +1,8 @@
-# Maximum CNPJ · v0.66.1
+# Maximum CNPJ · v0.66.2
+
+A DRE apresenta o lucro bruto em reais. A linha de margem bruta percentual e a nota com a base do DAS Híbrido do período foram retiradas do demonstrativo. O quadro **Observações sobre a formação da receita** na página 1 do PDF e da impressão explica o preço antes de CBS e IBS, com a fórmula e um exemplo numérico.
+
+## v0.66.1
 
 A primeira página da DRE de janeiro a setembro traz o quadro **Observações sobre a formação da receita** abaixo dos impostos e indicadores, no PDF e na impressão. A nota sobre a base gerencial de CBS/IBS foi retirada desse demonstrativo. O relatório usa os valores da emissão salva.
 

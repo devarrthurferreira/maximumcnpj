@@ -116,7 +116,7 @@ class DreModelTests(unittest.TestCase):
             tax_keys = [key for key, _ in view.tax_rows()]
             self.assertEqual(len(tax_keys), len(set(tax_keys)))
             self.assertEqual(tax_keys[:8], ['das', 'icmsNet', 'cbsIbsNet', 'irpj', 'csll', 'icmsAnticipation', 'difal', 'payroll'])
-            self.assertEqual(tax_keys[-8:], ['totalTaxes', 'taxBurden', 'grossAfterCosts', 'contributionMargin', 'ebitda', 'ebitdaMargin', 'netProfit', 'netMargin'])
+            self.assertEqual(tax_keys[-7:], ['totalTaxes', 'taxBurden', 'grossAfterCosts', 'ebitda', 'ebitdaMargin', 'netProfit', 'netMargin'])
             for regime in view.regimes:
                 for index in (None, *range(len(view.months))):
                     frame = view.frame(regime, index)

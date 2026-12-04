@@ -55,10 +55,10 @@ TAX_STATEMENT_ROWS = (
     ('irpj', 'IRPJ'), ('csll', 'CSLL'), ('icmsAnticipation', 'Antecipação de ICMS'), ('difal', 'DIFAL'),
     ('payroll', 'INSS'), ('iss', 'ISS fora do DAS'), ('totalTaxes', 'Total'),
     ('taxBurden', '% sobre a receita'), ('grossAfterCosts', 'Lucro bruto'),
-    ('contributionMargin', 'Margem bruta (%)'), ('ebitda', 'Resultado operacional (EBITDA)'),
+    ('ebitda', 'Resultado operacional (EBITDA)'),
     ('ebitdaMargin', 'EBITDA (%)'), ('netProfit', 'Resultado líquido'), ('netMargin', 'Resultado líquido (%)'),
 )
-TAX_COMPONENT_KEYS = frozenset(key for key, _ in TAX_STATEMENT_ROWS if key not in ('totalTaxes', 'taxBurden', 'netProfit', 'netMargin', 'grossAfterCosts', 'contributionMargin', 'ebitda', 'ebitdaMargin'))
+TAX_COMPONENT_KEYS = frozenset(key for key, _ in TAX_STATEMENT_ROWS if key not in ('totalTaxes', 'taxBurden', 'netProfit', 'netMargin', 'grossAfterCosts', 'ebitda', 'ebitdaMargin'))
 PERCENT_ROWS = {'taxBurden', 'netMargin', 'contributionMargin', 'ebitdaMargin'}
 SUBTOTALS = {'revenue', 'netRevenue', 'cmv', 'grossProfit', 'personnel', 'preTax', 'netProfit',
             'revenueTaxes', 'netRevenueAfterTaxes', 'costsWithAnticipation', 'grossAfterCosts',

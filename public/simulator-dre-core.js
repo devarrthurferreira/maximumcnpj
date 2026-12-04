@@ -77,13 +77,6 @@ export function dreRegimeStatuses(presentation,{sourceMonth=null}={}) {
   });
 }
 
-export function dreHybridDasBase(presentation) {
-  if(!presentation.regimes.some(regime=>regime.id==='hybrid'&&regime.available))return null;
-  const entry=unique(presentation.report?.memory,'id','hybrid.dasBase');
-  return entry?.unit==='currency'&&finite(entry.value)&&entry.value>=0&&typeof entry.formula==='string'&&entry.formula
-    ? {value:entry.value,formula:entry.formula} : null;
-}
-
 /** Historical unsupported Simples calculations are never promoted to confirmed payable amounts. */
 export function dreReportMemory(presentation,{includeDre=false}={}) {
   const ids=(presentation?.regimes||[]).map(regime=>regime.id);
@@ -426,7 +419,6 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
   };
   const indicator=(key,label,compute,options={})=>row(key,label,'indicator',compute,{unit:'percent',informative:true,notes:['Percentual sobre a receita utilizada no mesmo cenário e período. O fechamento separa devoluções e ajustes quando há evidência capturada.'],...options});
   const indicators=[
-    indicator('grossMargin','Margem bruta sobre receita utilizada',ratio('grossProfit')),
     indicator('preTaxMargin','Margem antes de IRPJ/CSLL sobre receita utilizada',ratio('preTax')),
     indicator('netMargin','Margem líquida',ratio('netProfit',{stored:'margin'})),
     indicator('taxBurden','Tributos e encargos sobre receita utilizada',ratio(taxes,{stored:'taxBurden'})),
@@ -574,13 +566,11 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       if(expected&&!close(value,f.get(expected)))return missing('Este subtotal não concilia com a versão salva.');
       return good(value);
     },{sourceRefs:['result.regimes[].dre']});
-    const finalRatio=(key,label,numerator)=>indicator(key,label,ratio(f=>currency(get(f,numerator))));
     const grossProfit=finalRow('grossAfterCosts','Lucro bruto','subtotal','grossProfit');
     const ebitda=finalRow('ebitda','Resultado operacional (EBITDA)','subtotal','ebitda');
-    const grossMargin=finalRatio('contributionMargin','Margem bruta (%)','grossAfterCosts');
-    const ebitdaMargin=finalRatio('ebitdaMargin','EBITDA (%)','ebitda');
+    const ebitdaMargin=indicator('ebitdaMargin','EBITDA (%)',ratio(f=>currency(get(f,'ebitda'))));
     taxStatement.rows=taxStatement.rows.filter(item=>!['netProfit','netMargin'].includes(item.key));
-    taxStatement.rows.push({...grossProfit,breakBefore:true},grossMargin,
+    taxStatement.rows.push({...grossProfit,breakBefore:true},
       ebitda,ebitdaMargin,display('netProfit','Resultado líquido',{kind:'subtotal'}),display('netMargin','Resultado líquido (%)'));
     taxStatement.note='D = Débito; C = Crédito. Impostos líquidos dos créditos utilizados. Percentuais: valor do indicador ÷ Receita bruta (serviços + vendas) do mesmo período e regime. Sem receita positiva, o percentual não se aplica.';
     statement={version:'DRE_STATEMENT_V1',layout:'FINAL_TWO_PAGES_V1',taxRates,

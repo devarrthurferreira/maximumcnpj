@@ -121,17 +121,22 @@ class DrePdfTests(unittest.TestCase):
             note_title = 'OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA'
             first_page = normalized(document[0].get_text())
             self.assertEqual(first_page.count(note_title), 1)
-            self.assertIn('Para manter o valor final de venda, a simulação reduz proporcionalmente o preço dos produtos '
-                          'e inclui IBS e CBS por fora, sem aumentar o total cobrado do cliente. Assim, a composição da '
-                          'receita é alterada e eventuais diferenças tributárias impactam margens e resultado.', first_page)
-            self.assertIn('Fórmula gerencial: novo valor do produto = preço final atual ÷ '
-                          '(1 + alíquota CBS + alíquota IBS).', first_page)
+            self.assertIn('a simulação mantém o preço final cobrado do cliente', first_page)
+            self.assertIn('utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário', first_page)
+            self.assertIn('Valor do produto antes de CBS e IBS = preço final ÷ '
+                          '(1 + alíquota efetiva de CBS + alíquota efetiva de IBS).', first_page)
+            self.assertIn('Exemplo com alíquotas cheias: R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00.', first_page)
             self.assertNotIn(note_title, document[1].get_text())
             heading = document[0].search_for(note_title)[0]
             last_indicator = document[0].search_for('Resultado líquido (%)')[-1]
             self.assertLess(last_indicator.y1, heading.y0)
-            formula_end = document[0].search_for('alíquota IBS).')[-1]
-            self.assertLess(formula_end.y1, document[0].search_for('1 / 2')[0].y0)
+            body = document[0].search_for('Nos cenários em que')[0]
+            formula = document[0].search_for('Valor do produto antes de CBS e IBS =')[0]
+            example = document[0].search_for('Exemplo com alíquotas cheias')[0]
+            self.assertEqual(len({round(rect.x0, 1) for rect in (heading, body, formula, example)}), 1)
+            self.assertLess(heading.y1, body.y0)
+            self.assertLess(formula.y1, example.y0)
+            self.assertLess(example.y1, document[0].search_for('1 / 2')[0].y0)
             self.assertIn('DRE - Consolidado', document[1].get_text())
             self.assertIn('Receitas de serviços', document[1].get_text())
             self.assertIn('Receita de vendas', document[1].get_text())
@@ -143,11 +148,10 @@ class DrePdfTests(unittest.TestCase):
             self.assertIn('INSS', document[1].get_text())
             burden = document[0].search_for('% sobre a receita')[0]
             gross_profit = document[0].search_for('Lucro bruto')[0]
-            self.assertIn('Margem bruta (%)', document[0].get_text())
             self.assertIn('Lucro bruto', document[1].get_text())
             self.assertIn('Outras despesas', document[1].get_text())
             for page in document:
-                self.assertNotRegex(normalized(page.get_text()).lower(), 'margem de contribuição|despesas operacionais')
+                self.assertNotRegex(normalized(page.get_text()).lower(), 'margem bruta|margem de contribuição|despesas operacionais')
             self.assertGreaterEqual(gross_profit.y0 - burden.y1, 15,
                                     'A linha em branco deve separar a carga tributária dos indicadores.')
             self.assertNotIn('Memória de cálculo', normalized(' '.join(page.get_text() for page in document)))
@@ -163,6 +167,12 @@ class DrePdfTests(unittest.TestCase):
                 with pymupdf.open(stream=content, filetype='pdf') as document:
                     statement, taxes = normalized(document[1].get_text()), normalized(document[0].get_text())
                     view = model(saved)
+                    pure = next(regime for regime in view.regimes if regime['id'] == 'pure')
+                    for page, value in ((document[0], view.tax_value(pure, 'das')),
+                                        (document[1], view.value(pure, 'revenue'))):
+                        heading = page.search_for('Simples Puro')[0]
+                        first_value = page.search_for(amount(value))[0]
+                        self.assertAlmostEqual(heading.x1, first_value.x1, delta=.15)
                     for _, rows in view.sections():
                         for key, label in rows:
                             self.assertIn(label, statement)
@@ -170,7 +180,7 @@ class DrePdfTests(unittest.TestCase):
                                 self.assertIn(amount(view.value(regime, key)), statement, (regime['id'], key))
                     for regime in view.regimes:
                         self.assertIn(amount(regime['totalTaxes']), taxes)
-                        for key in ('taxBurden', 'contributionMargin', 'ebitdaMargin', 'netMargin'):
+                        for key in ('taxBurden', 'ebitdaMargin', 'netMargin'):
                             self.assertIn(f"{view.tax_value(regime, key) * 100:.2f}".replace('.', ',') + '%', taxes)
                     self.assertNotIn('Total de impostos', statement)
                     self.assertIn('Total', taxes)
@@ -213,18 +223,19 @@ class DrePdfTests(unittest.TestCase):
                         else:
                             self.assertNotIn(regime['name'], text)
 
-    def test_hybrid_das_base_uses_saved_amount_and_formula(self):
-        saved = copy.deepcopy(fixture())
+    def test_hybrid_das_base_note_is_omitted_without_changing_the_saved_das(self):
+        saved = fixture()
+        hybrid = next(regime for regime in saved['result']['regimes'] if regime['id'] == 'hybrid')
         capture = next(row for row in saved['result']['memory'] if row['id'] == 'hybrid.dasBase')
-        def page_text(regimes):
-            with pymupdf.open(stream=render(saved, regime_ids=regimes), filetype='pdf') as document:
-                self.assertEqual(document.page_count, 2)
-                return normalized(document[0].get_text())
-        prefix = 'A base do DAS do Simples Híbrido no período foi de'
-        self.assertIn(f"{prefix} R$ {amount(capture['value'])}. {capture['formula']}", page_text(['hybrid']))
-        self.assertNotIn(prefix, page_text(['pure']))
-        saved['result']['memory'].remove(capture)
-        self.assertNotIn(prefix, page_text(['hybrid']))
+        before = copy.deepcopy(saved)
+        with pymupdf.open(stream=render(saved, regime_ids=['hybrid']), filetype='pdf') as document:
+            for page in document:
+                text = normalized(page.get_text())
+                self.assertNotIn('A base do DAS do Simples Híbrido no período foi de', text)
+                self.assertNotIn(capture['formula'], text)
+            self.assertIn('Simples ' + amount(abs(hybrid['dre']['das'])), normalized(document[0].get_text()))
+            self.assertIn('Simples ' + amount(hybrid['dre']['das']), normalized(document[1].get_text()))
+        self.assertEqual(saved, before)
 
     def test_reduced_cbs_ibs_rate_is_taken_from_the_saved_calculation(self):
         script = """
@@ -310,6 +321,7 @@ process.stdout.write(JSON.stringify(s));
         with pymupdf.open(stream=render(saved), filetype='pdf') as document:
             self.assertGreater(document.page_count, 2)
             text = normalized(' '.join(page.get_text() for page in document))
+            self.assertNotIn('Margem bruta (%)', text)
             self.assertIn('Projeção anual salva', text)
             self.assertIn('não movimentos históricos individuais', text)
         self.assertEqual(saved, before)

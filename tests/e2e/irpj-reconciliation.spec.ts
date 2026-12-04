@@ -52,7 +52,7 @@ test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e o
   await expect(panel.locator('.dre-irpj-table tbody tr')).toHaveCount(9);
   await taxes.locator('.dre-tax-details > summary').click();
   expect(await table.locator('[data-tax-row]').evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.taxRow)))
-    .toEqual(['das','icmsNet','cbsIbsNet','irpj','csll','icmsAnticipation','difal','payroll','totalTaxes','taxBurden','grossAfterCosts','contributionMargin','ebitda','ebitdaMargin','netProfit','netMargin']);
+    .toEqual(['das','icmsNet','cbsIbsNet','irpj','csll','icmsAnticipation','difal','payroll','totalTaxes','taxBurden','grossAfterCosts','ebitda','ebitdaMargin','netProfit','netMargin']);
   await expect(table.locator('[data-dre-row="icmsAnticipation"] td')).toHaveText(['—','—','—','—']);
   await expect(table.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','R$ 14.452,77','R$ 3.000,00']);
   await expect(dre.locator('[data-dre-row="irpj"] td')).toHaveText(['R$ 0,00','R$ 0,00','-R$ 14.452,77','-R$ 3.000,00']);

@@ -434,10 +434,10 @@
   body.dre-print-only .dre-final-print{font-family:Arial,sans-serif!important}
   .dre-final-print .dre-final-page{width:210mm;height:297mm;box-sizing:border-box;position:relative;isolation:isolate;padding:30mm 12mm 28mm;break-after:page;page-break-after:always}
   .dre-final-print .dre-final-page:first-child{display:flex;flex-direction:column;padding-bottom:33mm}
-  .dre-final-print .dre-revenue-formation{margin-top:auto;break-inside:avoid;padding:8px 10px;border:1px solid #e5d8da;background:#fcf9f9;color:#3c3335}
-  .dre-final-print .dre-revenue-formation h3{margin:0 0 4px;color:#750207;font-size:11px;text-transform:uppercase}
+  .dre-final-print .dre-revenue-formation{margin-top:auto;break-inside:avoid;padding:9px 12px;text-align:left;border:1px solid #e5d8da;background:#fcf9f9;color:#3c3335}
+  .dre-final-print .dre-revenue-formation h3{margin:0 0 6px;line-height:1.25;color:#750207;font-size:11px;text-transform:uppercase}
   .dre-final-print .dre-revenue-formation p{margin:0;font-size:10px;line-height:1.35}
-  .dre-final-print .dre-revenue-formation p+p{margin-top:4px}
+  .dre-final-print .dre-revenue-formation p+p{margin-top:5px}
   .dre-final-print .dre-print-letterhead{position:absolute;inset:0;width:100%;height:100%;z-index:-1;object-fit:fill}
   .dre-final-print .dre-final-page:last-child{break-after:auto;page-break-after:auto}
   .dre-final-print .dre-final-identification h1{font-size:17px!important;color:#750207;margin:0 0 6px}

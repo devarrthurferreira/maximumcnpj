@@ -86,6 +86,8 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   expect(order).toBe(true);
   await expect(page.locator('#dre-summary')).toHaveCount(0);
   await expect(tax.locator('[data-dre-visible-regime]')).toHaveCount(4);
+  await expect(tax).not.toContainText('A base do DAS do Simples Híbrido no período');
+  await expect(tax).not.toContainText('Margem bruta');
   for(const section of [tax,dre])await expect(section.locator('> .dre-table-wrap thead th')).toHaveCount(5);
   await expect(tax.locator('[data-tax-row="taxBurden"] + .dre-indicator-spacer + [data-tax-row="grossAfterCosts"]')).toHaveCount(1);
   expect(await tax.locator('.dre-indicator-spacer').evaluate(row=>row.getBoundingClientRect().height)).toBeGreaterThanOrEqual(16);
@@ -126,9 +128,13 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   await expect(pages.first()).toContainText('Impostos e indicadores');
   const revenueNote=pages.first().locator('.dre-revenue-formation');
   await expect(revenueNote.locator('h3')).toHaveText('Observações sobre a formação da receita');
-  await expect(revenueNote).toContainText('preço final atual ÷ (1 + alíquota CBS + alíquota IBS)');
+  await expect(revenueNote).toContainText('alíquotas efetivas de venda, já consideradas as reduções do cenário');
+  await expect(revenueNote).toContainText('preço final ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS)');
+  await expect(revenueNote).toContainText('R$ 111,30 ÷ (1 + 11,20% + 0,10%) = R$ 100,00');
   await expect(pages.last().locator('.dre-revenue-formation')).toHaveCount(0);
   await expect(printed).not.toContainText('os percentuais de presunção');
+  await expect(printed).not.toContainText('A base do DAS do Simples Híbrido no período');
+  await expect(printed).not.toContainText('Margem bruta');
   await expect(pages.first().locator('[data-dre-combined-rate]')).toContainText('11,30%');
   await expect(pages.first()).not.toContainText('Resumo dos resultados');
   await expect(pages.first().locator('[data-tax-row="taxBurden"] + .dre-indicator-spacer + [data-tax-row="grossAfterCosts"]')).toHaveCount(1);
