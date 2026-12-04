@@ -175,6 +175,8 @@ class DreDataTests(unittest.TestCase):
             lambda s: s['result']['regimes'][0]['dre'].__setitem__('revenue', True),
             lambda s: s['result']['regimes'][0]['dre'].__setitem__('sales', float('inf')),
             lambda s: s['result']['regimes'][0]['dre'].pop('rent'),
+            lambda s: s['result']['regimes'][0]['dre'].pop('ibsGenerated'),
+            lambda s: s['result']['regimes'][1]['dre'].__setitem__('cbsGenerated', s['result']['regimes'][1]['dre']['cbsGenerated'] + .01),
             lambda s: s['result']['regimes'][0].__setitem__('margin', .999),
             lambda s: s['result']['regimes'].append(copy.deepcopy(s['result']['regimes'][0])),
             lambda s: s['result']['regimes'][0].__setitem__('available', 'true'),

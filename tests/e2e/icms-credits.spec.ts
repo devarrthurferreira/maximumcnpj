@@ -81,11 +81,12 @@ async function assertAnnual(page:Page){
   await expect(main.locator('[data-dre-row="icmsNet"]')).toHaveCount(0);
   await expect(main.locator('[data-dre-row="revenueTaxes"]')).toHaveCount(1);
   await expect(taxes.locator('[data-dre-row="icmsNet"] td').nth(2)).toHaveText('R$ 264,00');
-  await expect(taxes.locator('[data-dre-row="cbsIbsNet"] td').nth(2)).toHaveText('R$ 86,09');
+  await expect(taxes.locator('[data-dre-row="cbsIbsNet"] td').nth(2)).toHaveText('R$ 90,43');
   await expect(main.locator('[data-dre-row="revenue"] td').nth(2)).toHaveText('R$ 2.700,00');
   await expect(main.locator('[data-dre-row="cmvRegular"] td').nth(2)).toHaveText('-R$ 1.400,00');
   await expect(main.locator('[data-dre-row="icmsDebit"] td').nth(2)).toHaveText('-R$ 378,00');
   await expect(main.locator('[data-dre-row="icmsCredit"] td').nth(2)).toHaveText('R$ 114,00');
+  await expect(main.locator('[data-dre-row="cbsIbsCredit"] td')).toHaveText(['R$ 0,00','R$ 145,32','R$ 145,32','R$ 145,32']);
   for(const [key,,amount] of creditRows){
     const cells=footer.locator(`[data-dre-row="${key}"] td`);
     await expect(cells).toHaveCount(4);
@@ -192,13 +193,14 @@ test('créditos por UF e devoluções conciliam uma vez no navegador, MongoDB, h
   expect(saved.monthlyDre.version).toBe('DRE_CALENDAR_V4');
   expect(saved.result.method).toBe('REPORT_MONTHS_V1');expect(saved.result.annualRevenue).toBe(2700);
   expect(saved.engineInput.months.every((month:any)=>month.input.rates.cbs===.112&&month.input.rates.ibs===.001&&month.input.credits.regular.cbsRate===.112&&month.input.credits.simple.cbsRate===.015)).toBe(true);
-  // Sales base = 2,700 ÷ 1.113 − 378 = 2,047.88; eligible purchase base = 1,400 − 114 = 1,286.
-  expect(saved.result.credits.cbs.debit).toBeCloseTo(229.36,8);
+  // Sales base = (2,700 − 378) ÷ 1.113 = 2,086.25; eligible purchase base = 1,400 − 114 = 1,286.
+  expect(saved.result.credits.cbs.debit).toBeCloseTo(233.66,8);
   expect(saved.result.credits.cbs.used).toBeCloseTo(144.03,8);
-  expect(saved.result.credits.cbs.due).toBeCloseTo(85.33,8);
-  expect(saved.result.credits.ibs.debit).toBeCloseTo(2.05,8);
+  expect(saved.result.credits.cbs.due).toBeCloseTo(89.63,8);
+  expect(saved.result.credits.ibs.debit).toBeCloseTo(2.09,8);
   expect(saved.result.credits.ibs.used).toBeCloseTo(1.29,8);
-  expect(saved.result.credits.cbs.due+saved.result.credits.ibs.due).toBeCloseTo(86.09,8);
+  expect(saved.result.credits.ibs.due).toBeCloseTo(.80,8);
+  expect(saved.result.credits.cbs.due+saved.result.credits.ibs.due).toBeCloseTo(90.43,8);
   expect(saved.source.monthlyReports).toHaveLength(9);expect(saved.result.monthlyResults).toHaveLength(9);
   expect(saved.source.fields).toMatchObject({salesCpfCents:270_000,salesOptantCents:0,salesNonOptantCents:0,purchasesOptantCents:0,purchasesNonOptantCents:140_000,serviceRevenueCents:0});
   expect(saved.source.operationAudit).toMatchObject({grossSalesCents:300_000,salesReturnsCents:30_000,purchaseGoodsCents:80_000,purchaseServicesCents:60_000});
@@ -218,7 +220,7 @@ test('créditos por UF e devoluções conciliam uma vez no navegador, MongoDB, h
   expect(presumed.dre).toMatchObject({revenue:2700,cmv:-1400,icmsNet:-264,icmsUsed:114,icmsBalance:0,difal:0,icmsAnticipation:0});
   expect(pure.dre).toMatchObject({revenue:2700,cmv:-1400,icmsNet:0,icmsUsed:0,icmsBalance:0,difal:0,icmsAnticipation:-36.6});
   expect(presumed.dre.revenue+presumed.dre.cmv+presumed.dre.icmsNet).toBe(1036);
-  const otherTaxes=presumed.dre.das+presumed.dre.cbsDebit+presumed.dre.ibsDebit+presumed.dre.iss+presumed.dre.cbsUsed+presumed.dre.ibsUsed+presumed.dre.irpj+presumed.dre.csll;
+  const otherTaxes=presumed.dre.das+presumed.dre.cbsDebit+presumed.dre.ibsDebit+presumed.dre.iss+presumed.dre.cbsGenerated+presumed.dre.ibsGenerated+presumed.dre.irpj+presumed.dre.csll;
   expect(presumed.dre.netProfit).toBeCloseTo(1036+otherTaxes,8);
   expect(presumed.dre.netProfit).not.toBeCloseTo(1036+otherTaxes+114,2);
   expect(saved.result.monthlyResults[0].result.regimes.find((regime:any)=>regime.id==='presumed').dre).toEqual(presumed.dre);

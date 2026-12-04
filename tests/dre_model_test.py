@@ -104,7 +104,7 @@ class DreModelTests(unittest.TestCase):
             self.assertIsNone(view.ratio(regime, 'totalTaxes'))
 
     def test_separate_taxes_and_one_dre_deduction_reconcile_every_month(self):
-        for variant in ('complete', 'partial', 'loss', 'zero', 'negative-revenue', 'unavailable'):
+        for variant in ('complete', 'partial', 'loss', 'zero', 'negative-revenue', 'purchases-above-revenue', 'unavailable'):
             saved = fixture(variant)
             before = copy.deepcopy(saved)
             view = model(saved)
@@ -137,7 +137,11 @@ class DreModelTests(unittest.TestCase):
                         self.same(view.value(regime, 'taxesDeduction', index), -taxes)
                         self.same(view.tax_value(regime, 'cbsIbsNet', index), -combined)
                         self.same(sum(view.tax_value(regime, key, index) for key in tax_keys if key in TAX_COMPONENT_KEYS), taxes)
-                        self.same(dre['revenue'] + dre['cmv'] + expenses - taxes, dre['netProfit'])
+                        frame_result = saved['result'] if index is None else saved['result']['monthlyResults'][index]['result']
+                        purchase_credit = sum(frame_result['credits'][tax]['potential'] for tax in ('cbs', 'ibs')) if regime['id'] != 'pure' else 0
+                        used = dre['cbsUsed'] + dre['ibsUsed']
+                        self.same(view.value(regime, 'cbsIbsCredit', index), purchase_credit)
+                        self.same(dre['revenue'] + dre['cmv'] + expenses - taxes + (purchase_credit - used), dre['netProfit'])
                         self.same(view.value(regime, 'taxBurden', index), taxes / dre['revenue'] if dre['revenue'] > 0 else None)
                         self.same(view.value(regime, 'netMargin', index), dre['netProfit'] / dre['revenue'] if dre['revenue'] > 0 else None)
             self.assertEqual(saved, before)

@@ -12,7 +12,7 @@ import math
 import re
 
 from .core import require, utcnow
-from .dre_model import captured_credit, reconcile_irpj, uses_quarterly_income_tax
+from .dre_model import captured_credit, reconcile_irpj, uses_generated_purchase_credits, uses_quarterly_income_tax
 
 UUID = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}')
 MONTH = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
@@ -105,10 +105,12 @@ def _regimes(result):
                all(_finite(value) and value >= 0 for value in credit.values()))
         _valid(_close(credit['debit'] - credit['used'], credit['due']) and
                _close(credit['potential'] - credit['used'], credit['balance']))
+    generated = uses_generated_purchase_credits(result)
+    cost_rows = ('cbsGenerated', 'ibsGenerated') if generated else ('cbsUsed', 'ibsUsed')
     for regime in regimes:
         _valid(type(regime.get('available')) is bool and isinstance(regime.get('name'), str) and regime['name'].strip())
         dre = regime.get('dre')
-        _valid(isinstance(dre, dict) and all(key in dre for key in BASE_ROWS))
+        _valid(isinstance(dre, dict) and all(key in dre for key in (*BASE_ROWS, *cost_rows)))
         _valid(all(isinstance(key, str) and _finite(value) for key, value in dre.items()))
         for key in ('annualProfit', 'totalTaxes'):
             _valid(_finite(regime.get(key)))
@@ -123,7 +125,7 @@ def _regimes(result):
             (dre['revenue'], result['annualRevenue']),
             (dre['revenue'] + sum(dre.get(key, 0) for key in ('das', 'cbsDebit', 'ibsDebit', 'icmsNet', 'iss', *OPTIONAL_ROWS)), dre['netRevenue']),
             (dre['cmvSimple'] + dre['cmvRegular'], dre['cmv']),
-            (dre['netRevenue'] + dre['cmv'] + dre['cbsUsed'] + dre['ibsUsed'], dre['grossProfit']),
+            (dre['netRevenue'] + dre['cmv'] + sum(dre[key] for key in cost_rows), dre['grossProfit']),
             (dre['salaries'] + dre['benefits'] + dre['payroll'], dre['personnel']),
             (dre['grossProfit'] + dre['personnel'] + dre['administrative'] + dre['rent'] + dre['cards'] + dre.get('financialResult', 0), dre['preTax']),
             (dre['preTax'] + dre['irpj'] + dre['csll'], dre['netProfit']),
@@ -140,6 +142,13 @@ def _regimes(result):
             _valid(_close(dre['ebitda'] + dre.get('financialResult', 0), dre['preTax']))
         for tax in ('cbs', 'ibs'):
             credit = captured_credit(credits, regime['id'], tax)
+            if generated:
+                potential = 0 if regime['id'] == 'pure' else (credits.get(tax) or {}).get('potential')
+                _valid(_close(dre[tax + 'Generated'], potential))
+                if regime['id'] != 'pure':
+                    if regime['id'] == 'hybrid':
+                        _valid('hybrid' + tax.capitalize() in credits)
+                    _valid(credit is not None and _close(credit['potential'], potential))
             if credit is not None:
                 _valid(_close(dre[tax + 'Used'], 0 if regime['id'] == 'pure' else credit['used']) and
                        _close(dre[tax + 'Debit'], 0 if regime['id'] == 'pure' else -credit['debit']))
@@ -195,6 +204,8 @@ def _calendar(snapshot, regimes, monthly):
             _valid(month.get('sourceMonth') == actual)
     expected_keys = set(BASE_ROWS) | {key for key in (*OPTIONAL_ROWS, 'ebitda', 'financialResult') if any(key in row['dre'] for row in regimes.values())}
     result = snapshot['result']
+    if uses_generated_purchase_credits(result):
+        expected_keys.update(('cbsGenerated', 'ibsGenerated'))
     quarterly_projection = not monthly and uses_quarterly_income_tax(result)
     for item in rows:
         regime = regimes[item['id']]

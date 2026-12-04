@@ -1,4 +1,4 @@
-export const MONTHLY_MODEL_VERSION: '1.28.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1';
+export const MONTHLY_MODEL_VERSION: '1.29.0-quarterly-income-tax-lc239-net-revenue-generated-credits-v1';
 import type {ReportFields} from './simulator-projection.js';
 import type {Rbt12Schedule} from './simulator-rbt12.js';
 import type {AnalysisPeriod} from './analysis-period.js';

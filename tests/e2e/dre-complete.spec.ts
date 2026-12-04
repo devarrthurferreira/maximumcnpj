@@ -26,9 +26,9 @@ async function downloadText(page:any,selector:string){const pending=page.waitFor
 
 test('CBS de 11,2% concilia as bases de cada regime na tela, CSV e impressão',async({page},info)=>{
   const saved=fixture(),rate=.112,rateLabel='11,2%';
-  // R$ 12,500 per month. Presumed/Actual subtract R$ 1,800 ICMS and R$ 125 ISS.
-  // Hybrid subtracts R$ 136 ICMS and R$ 50.25 ISS from its DAS partition.
-  const debit=1042.26*12,hybridDebit=1237*12;
+  // Monthly regular base: (12,500 − 1,800 ICMS) / 1.113 − (2,500 / 1.113 × 5%) = 9,501.35.
+  // In the hybrid DAS, ICMS is 136 / 1.113 and ISS is 50.25 / 1.113, giving a base of 11,075.97.
+  const debit=1064.15*12,hybridDebit=1240.51*12;
   // Eligible suppliers: R$ 1,000 at 1.5% plus R$ (3,500 - 630) at 11.2%.
   const credit=336.44*12;
   expect(saved.engineInput.rates.cbs).toBe(rate);expect(saved.engineInput.credits.regular.cbsRate).toBe(rate);
@@ -42,6 +42,7 @@ test('CBS de 11,2% concilia as bases de cada regime na tela, CSV e impressão',a
   for(let visit=0;visit<2;visit++){
     if(visit)await page.reload();
     await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsDebit"] td').nth(3)).toContainText(money(-debit));
+    await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsGenerated"] td').nth(3)).toContainText(money(credit));
     await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsUsed"] td').nth(3)).toContainText(money(credit));
     await page.locator('[data-simulation-detail="memory"] > summary').click();
     await expect(page.locator('[data-memory-id="rate.cbs"]')).toContainText(rateLabel);
@@ -50,9 +51,10 @@ test('CBS de 11,2% concilia as bases de cada regime na tela, CSV e impressão',a
   }
   await page.locator('#dre-report-period').selectOption('annual');
   const csv=(await downloadText(page,'#export-dre-csv')).text,lines=csv.split('\r\n');
-  const cells=(label:string)=>lines.find(line=>line.startsWith('"DRE";')&&line.includes(label))!.split(';').slice(5,9);
+  const cells=(label:string,scope='DRE')=>lines.find(line=>line.startsWith(`"${scope}";`)&&line.includes(label))!.split(';').slice(5,9);
   expect(cells('Débito de CBS')).toEqual(['0,00',...[-hybridDebit,-debit,-debit].map(value=>value.toFixed(2).replace('.',','))]);
-  expect(cells('Crédito CBS utilizado')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
+  expect(cells('Crédito de CBS gerado nas compras')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
+  expect(cells('Crédito de CBS utilizado na apuração','Detalhamento informativo')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
   expect(lines.find(line=>line.startsWith('"Memória";')&&line.includes('CBS de saída'))!.split(';')[4]).toBe('11,20');
   const exported=JSON.parse((await downloadText(page,'#export-simulation')).text);
   expect(exported.engineInput).toEqual(saved.engineInput);expect(exported.result).toEqual(saved.result);expect(exported.monthlyDre).toEqual(saved.monthlyDre);
@@ -134,12 +136,12 @@ test('DRE única conserva composição, escolhas, exportação e impressão anua
   const saved=fixture();saved.result.regimes[0].dre.netProfit=123456.78;saved.result.regimes[0].annualProfit=123456.78;
   await open(page,saved);
   await expect(page.locator('.dre-complete > .dre-table-wrap > table')).toHaveCount(1);await expect(page.locator('.dre-complete > .dre-table-wrap > table > tbody')).toHaveCount(1);
-  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(52);
+  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(54);
   await expect(page.locator('[data-revenue-reconciliation="dre"] table')).toHaveCount(1);await expect(page.locator('[data-revenue-reconciliation="dre"] [data-dre-row]')).toHaveCount(5);
   await expect(page.locator('[data-revenue-reconciliation="dre"] [data-revenue-unavailable]')).toContainText('projeção histórica');
   await expect(page.locator('.dre-complete details,.dre-section-row')).toHaveCount(0);
   const keys=await page.locator('.dre-complete [data-dre-row]').evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.dreRow));expect(new Set(keys).size).toBe(keys.length);expect(keys[keys.indexOf('sales')+1]).toBe('salesOptantCents');expect(keys).not.toContain('grossMargin');const icmsIndex=keys.indexOf('icms.debit');expect(keys.slice(icmsIndex-5,icmsIndex)).toEqual(['revenueSourceGross','revenueSalesReturns','revenueAfterReturns','revenueManualAdjustment','revenueUsed']);expect(keys.slice(icmsIndex,icmsIndex+2)).toEqual(['icms.debit','icms.potential']);expect(keys.slice(-3)).toEqual(['icms.used','icms.due','icms.balance']);
-  await expect(page.locator('.dre-footnotes')).toContainText('Saldo informativo');
+  await expect(page.locator('.dre-footnotes')).toContainText('Saldo de crédito disponível após o aproveitamento no período.');
   await expect(page.locator('.dre-complete [data-dre-row="netProfit"] td').first()).toContainText('123.456,78');
   await expect(page.locator('[data-dre-summary="result"]')).toContainText('123.456,78');
   await expect(page.locator('.dre-visual-empty')).toContainText('não concilia');await expect(page.locator('.dre-flow-bars')).toHaveCount(0);

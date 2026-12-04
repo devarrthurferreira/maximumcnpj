@@ -575,8 +575,12 @@ class Report:
                 [177] + [(WIDTH - 177) / len(m.regimes)] * len(m.regimes), small=True))
             self.add(self.p('A antecipação é uma obrigação tributária, não um crédito. Este quadro confere o valor já incluído '
                             'uma vez no total de tributos e no resultado; não soma nem compensa novamente.', 'small'))
+        balance_note = ('O saldo de CBS e IBS corresponde aos créditos gerados nas compras que ainda não foram '
+                        'utilizados na apuração. A DRE já reconhece o crédito gerado no custo das compras.'
+                        if m.generated_purchase_credits else
+                        'Saldo credor potencial é informativo: não aumenta o lucro nem representa restituição automática.')
         self.add(self.note('Os créditos são exibidos somente quando aplicáveis ao regime e conciliados com a versão salva. '
-                          'Saldo credor potencial é informativo: não aumenta o lucro nem representa restituição automática.'))
+                           + balance_note))
         icms = m.result.get('credits', {}).get('icms', {})
         # Duplicate memory identifiers cannot silently override one another.
         origins = {}

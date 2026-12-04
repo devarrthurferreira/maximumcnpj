@@ -47,6 +47,31 @@ test('CBS de 11,2% fica capturada em cada competência e soma apenas os meses Ja
  const calendar=buildMonthlyDre(out.result,2027);
  assert.deepEqual(calendar.months.filter(row=>row.sourceMonth).map(row=>row.sourceMonth),['2025-01','2025-04','2025-09']);
 });
+test('o crédito gerado nas compras reduz o CMV dos três regimes mesmo quando os débitos e créditos utilizados são zero',()=>{
+ const rows=[make(1,0,500000,1000000,0),make(2,0,100000,0,0)];
+ const period=selectAnalysisPeriod(buildAnalysisPeriod({startMonth:'2025-01',endMonth:'2025-02',months:2},{startMonth:'2025-01',endMonth:'2025-02',months:2}),rows.map(row=>row.sourceMonth));
+ const out=calculateMonthlySimulation({...draft,cbsIbsPercent:0},rows,rows.map(row=>baselineMonth(row)),'sales',null,period);
+ const {result}=out;
+ const calendar=buildMonthlyDre(result,2027);
+ for(const regime of result.regimes){
+   const pure=regime.id==='pure',dre=regime.dre;
+   // Bases mensais de compras: R$ 4.100 e R$ 820, já excluído o ICMS de 18%.
+   close(dre.cbsGenerated,pure?0:551.04);close(dre.ibsGenerated,pure?0:4.92);
+   close(dre.cbsUsed,0);close(dre.ibsUsed,0);
+   close(dre.grossProfit,dre.netRevenue+dre.cmv+(pure?0:555.96));
+   const captured=calendar.regimes.find(row=>row.id===regime.id).rows;
+   for(const [key,monthly] of [['cbsGenerated',[459.20,91.84]],['ibsGenerated',[4.10,.82]]]){
+     const cells=captured.find(row=>row.key===key);
+     close(cells.annual,dre[key]);cells.months.forEach((value,index)=>close(value,pure?0:monthly[index]));
+   }
+ }
+ const actual=result.regimes.find(row=>row.id==='actual');
+ // R$ 10.000 de serviços − R$ 500 de ISS − R$ 6.000 de compras + R$ 555,96 de crédito gerado.
+ close(actual.dre.preTax,4055.96);close(actual.dre.irpj,-608.39);close(actual.dre.csll,-365.04);
+ close(actual.totalTaxes,500+608.39+365.04);
+ close(result.credits.cbs.balance,551.04);close(result.credits.ibs.balance,4.92);
+});
+
 test('sem RBT12 mantém cada competência, calcula LP/LR e deixa somente o Simples pendente',()=>{
  const rows=[make(1,100000,50000,0,10000),make(2,0,10000,0,0),make(3,-50000,20000,0,0)];
  const inputs=rows.map(row=>baselineMonth(row)),before=structuredClone({rows,inputs});

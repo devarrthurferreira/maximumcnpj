@@ -140,7 +140,7 @@ test('DAS Híbrido limita vendas negativas a zero e preserva débitos locais cob
 
 test('CBS de 11,20% usa o ICMS das vendas no débito e o das compras na base regular do crédito', () => {
   assert.equal(DEFAULT_RATES.cbs, .112);
-  assert.equal(MODEL_VERSION, '1.28.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1');
+  assert.equal(MODEL_VERSION, '1.29.0-quarterly-income-tax-lc239-net-revenue-generated-credits-v1');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;
@@ -343,7 +343,8 @@ test('negative net sales remain in every DRE without negative taxes, refunded cr
   for(const regime of result.regimes){
     assert.equal(regime.available,true);assert.equal(regime.dre.sales,-12000);
     assert.equal(regime.dre.revenue,-12000);assert.equal(regime.dre.cmv,-24000);
-    assert.equal(regime.dre.netProfit,-36000);assert.equal(regime.totalTaxes,0);
+    // Compras geram (2.000 − 360) × 11,30% por mês, com utilização fiscal zero.
+    close(regime.dre.netProfit,regime.id==='pure'?-36000:-33776.16);assert.equal(regime.totalTaxes,0);
     assert.equal(regime.margin,null);assert.equal(regime.taxBurden,null);
     for(const value of Object.values(regime.dre))assert.equal(Number.isFinite(value),true);
   }
@@ -508,6 +509,22 @@ test('supplier subset, eligible bases and excessive combined credits are validat
   excessive.credits.regular.cbsRate = .8;
   excessive.credits.regular.ibsRate = .3;
   assert.equal(taxInputSchema.safeParse(excessive).success, false);
+});
+
+test('mesmas compras geram o mesmo crédito na DRE do Híbrido, Presumido e Real, mesmo com aproveitamentos diferentes',()=>{
+  const input = zero();
+  Object.assign(input,{salesRevenue:10000,regularPurchases:10000,rbt12:120000});
+  input.credits.regular.base = 10000;
+  const result = calculateTax(input);
+  // (10.000 − 1.800 de ICMS das compras) × (11,2% de CBS e 0,1% de IBS).
+  for(const {id,dre} of result.regimes){
+    const pure = id === 'pure';
+    close(dre.cbsGenerated / 12,pure ? 0 : 918.40);
+    close(dre.ibsGenerated / 12,pure ? 0 : 8.20);
+    close(dre.cbsUsed / 12,pure ? 0 : id === 'hybrid' ? 918.40 : 825.16);
+    close(dre.ibsUsed / 12,pure ? 0 : id === 'hybrid' ? 8.20 : 7.37);
+    close(dre.grossProfit,dre.netRevenue + dre.cmv + dre.cbsGenerated + dre.ibsGenerated);
+  }
 });
 
 test('CBS and IBS settle independently and surplus never creates negative tax', () => {
@@ -724,7 +741,7 @@ test('all DRE subtotals reconcile without duplicated CMV, personnel or ICMS cred
       const d = regime.dre;
       close(d.revenue, d.services + d.sales);
       close(d.cmv, d.cmvSimple + d.cmvRegular);
-      close(d.grossProfit, d.netRevenue + d.cmv + d.cbsUsed + d.ibsUsed);
+      close(d.grossProfit, d.netRevenue + d.cmv + d.cbsGenerated + d.ibsGenerated);
       close(d.personnel, d.salaries + d.benefits + d.payroll);
       close(d.preTax, d.grossProfit + d.personnel + d.administrative + d.rent + d.cards);
       close(d.netProfit, d.preTax + d.irpj + d.csll);

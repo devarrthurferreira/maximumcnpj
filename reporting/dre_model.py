@@ -116,6 +116,10 @@ def captured_credit(credits, regime_id, tax):
     return credits.get(tax)
 
 
+def uses_generated_purchase_credits(result):
+    return 'generated-credits' in str(result.get('version', ''))
+
+
 def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
@@ -761,6 +765,7 @@ class DreModel:
         self.options = meta['options']
         self.emitted_at = meta['emittedAt']
         self.result = self.snapshot['result']
+        self.generated_purchase_credits = uses_generated_purchase_credits(self.result)
         selection = (self.result.get('regimeSelection') or {}).get('selected')
         self.regimes = [row for row in self.result['regimes'] if not selection or row['id'] in selection]
         visible = self.options.get('regimeIds')
@@ -876,14 +881,15 @@ class DreModel:
         if key == 'icmsDebit':
             credit = self.value(regime, 'icmsCredit', index)
             return total([self.value(regime, 'icmsNet', index), -credit if finite(credit) else None])
+        cost_credits = ['cbsGenerated', 'ibsGenerated'] if self.generated_purchase_credits else ['cbsUsed', 'ibsUsed']
         combinations = {
             'revenueDeductions': ['das', 'cbsDebit', 'ibsDebit', 'icmsNet', 'iss'] + [key for key in ('difal', 'icmsAnticipation') if key in dre],
-            'netCosts': ['cmv', 'cbsUsed', 'ibsUsed'],
+            'netCosts': ['cmv', *cost_credits],
             'operatingExpenses': ['personnel', 'administrative', 'rent', 'cards'],
             'incomeTaxes': ['irpj', 'csll'],
             'creditsApplied': ['cbsUsed', 'ibsUsed', 'icmsUsed'],
             'cbsIbsNet': ['cbsDebit', 'ibsDebit', 'cbsUsed', 'ibsUsed'],
-            'cbsIbsDebit': ['cbsDebit', 'ibsDebit'], 'cbsIbsCredit': ['cbsUsed', 'ibsUsed'],
+            'cbsIbsDebit': ['cbsDebit', 'ibsDebit'], 'cbsIbsCredit': cost_credits,
             'operatingExpensesBeforePayroll': ['salaries', 'benefits', 'administrative', 'rent', 'cards'],
         }
         if key in combinations:
@@ -906,6 +912,10 @@ class DreModel:
 
     def sections(self):
         for title, rows in STATEMENT_SECTIONS if self.compact_statement else SECTIONS:
+            if self.generated_purchase_credits and not self.compact_statement:
+                generated_rows = {'cbsUsed': ('cbsGenerated', 'Crédito CBS gerado nas compras'),
+                                  'ibsUsed': ('ibsGenerated', 'Crédito IBS gerado nas compras')}
+                rows = [generated_rows.get(key, (key, label)) for key, label in rows]
             yield title, [(key, 'IRPJ do período (provisão/ajuste)' if key == 'irpj' and self.quarterly_income_tax and not self.compact_statement else label) for key, label in rows if
                           (key not in ('difal', 'icmsAnticipation') or any(key in regime.get('dre', {}) for regime in self.result['regimes']))]
 

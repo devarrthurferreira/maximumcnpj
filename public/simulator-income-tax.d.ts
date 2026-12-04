@@ -1,7 +1,7 @@
 export const INCOME_TAX_ASSESSMENT_VERSION: 'INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD: 'QUARTERLY_CUMULATIVE_PROVISION';
 export const PRESUMPTION_INCREASE: 0.20;
-export const INCOME_TAX_MODEL_VERSION: '1.28.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1';
+export const INCOME_TAX_MODEL_VERSION: '1.29.0-quarterly-income-tax-lc239-net-revenue-generated-credits-v1';
 export type ExactAmount = {numerator:string;denominator:string};
 export type IncomeTaxAmounts = {irpjNormalCents:number;irpjAdditionalCents:number;irpjTotalCents:number;csllCents:number};
 export type IncomeTaxMonthInput = {sourceMonth:string;month:number;salesRevenue:number;serviceRevenue:number;presumedSalesRevenue?:number;presumedServiceRevenue?:number;cbsIbsSalesBase?:number;cbsIbsServicesBase?:number;presumedAvailable?:boolean;financialIncome?:number;preTax:number|null;preTaxExact?:ExactAmount;actualAvailable?:boolean;actualReason?:string};
@@ -43,7 +43,7 @@ export type IncomeTaxAssessmentContainer = {
 /** Exact decimal half-up; the returned number is an integer number of cents. */
 export function incomeTaxRoundCents(value:number|string|ExactAmount):number;
 /** Decimal operands captured by the existing model; no income-tax computation. */
-export function incomeTaxPreTaxExact(input:any,icmsDueCents:number|null,consumptionDue:{cbs:number;ibs:number}):ExactAmount;
+export function incomeTaxPreTaxExact(input:any,icmsDueCents:number|null,consumptionNet:{cbs:number;ibs:number}):ExactAmount;
 export function assessQuarterlyIncomeTaxes(input:{year:2027|2028;months:IncomeTaxMonthInput[];rates?:{irSales:number;irServices:number;csSales:number;csServices:number};regimeIds?:Array<'presumed'|'actual'>;basis?:'ACTUAL_REPORT_MONTHS'|'UNIFORM_PROJECTION';annualLossZeroForReal?:boolean}):{
   incomeTaxAssessment:IncomeTaxAssessmentContainer;
   monthlyAssessments:Record<string,IncomeTaxAssessmentContainer>;

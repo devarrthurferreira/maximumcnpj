@@ -256,7 +256,7 @@ function executiveTable(presentation,columns,summaries,showPercent){
 }
 function appliedCredits(presentation,columns){
   if(!presentation.appliedCredits)return '';
-  return `<section class="dre-applied-credits" aria-label="Créditos tributários utilizados"><div><h3>Créditos tributários utilizados</h3><p>Já considerados nos impostos/compras; não somar novamente. São créditos efetivamente utilizados no cálculo, sem promessa de restituição em dinheiro.</p></div><dl>${columns.map(column=>`<div><dt>${esc(column.label)}</dt><dd>${money(readDreValue(presentation.appliedCredits,column))}</dd></div>`).join('')}</dl></section>`;
+  return `<section class="dre-applied-credits" aria-label="Créditos tributários utilizados"><div><h3>Créditos tributários utilizados</h3><p>Valores de CBS, IBS e ICMS que reduziram os impostos a recolher no período (não somar novamente ao resultado).</p></div><dl>${columns.map(column=>`<div><dt>${esc(column.label)}</dt><dd>${money(readDreValue(presentation.appliedCredits,column))}</dd></div>`).join('')}</dl></section>`;
 }
 function compactDifal(presentation){
   const policy=presentation.difalPolicy;
@@ -333,7 +333,7 @@ function renderJanSepDre({presentation,calendar,year,showPercent=false,reportPer
   const controls=`${statementControls(presentation,{visibleRegimeIds:visible})}<div class="dre-toolbar dre-report-toolbar">${percentControl(showPercent)}${reportOptions('annual',true)}</div>`;
   return `${taxStatement({presentation:shown,columns,showPercent,screen:true,year,controls})}
     <section class="card sim-dre dre-complete dre-visual dre-fixed-complete" id="dre-demonstrativo" data-dre-visible-count="${visible.length}" data-dre-period="annual" style="--dre-visible-count:${visible.length};--dre-table-min-width:${260+visible.length*165}px"><div class="dre-heading"><div><span class="eyebrow">DEMONSTRAÇÃO DO RESULTADO</span><h2>DRE - Consolidado</h2><p>${esc(baseLabel)}</p></div></div>
-    <p class="dre-reading-note">Valores em R$. Deduções negativas e créditos utilizados positivos. Percentuais sobre a receita bruta (serviços + vendas) do mesmo período. — indica indisponível. Abra ou recolha os títulos para conferir seus itens.</p>
+    <p class="dre-reading-note">Valores em R$. Deduções negativas e créditos positivos. Percentuais sobre a receita bruta (serviços + vendas) do mesmo período. — indica indisponível. Abra ou recolha os títulos para conferir seus itens.</p>
     ${table({presentation:shown,columns,showPercent,label:'DRE completa por regime',indicatorLabel:'DRE - Consolidado',disclosure:{groups:DRE_GROUPS,expandedGroups:expandedDreGroups}})}
     <p class="dre-reading-note">${esc(shown.statement.note)}</p>${coverageNote(presentation,{compact:true})}</section>
     <details class="card dre-follow-up"><summary>Conferências e evolução do cenário</summary>${finalReconciliations({presentation:shown,columns,showPercent})}

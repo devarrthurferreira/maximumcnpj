@@ -44,6 +44,24 @@ def section_text(document, label, following):
 
 
 class DrePdfTests(unittest.TestCase):
+    def test_pdf_presents_equal_purchase_credits_and_preserves_each_tax_assessment(self):
+        saved = fixture('purchases-above-revenue')
+        credits = saved['result']['credits']
+        generated = sum(credits[tax]['potential'] for tax in ('cbs', 'ibs'))
+        regular = sum(credits[tax]['used'] for tax in ('cbs', 'ibs'))
+        hybrid = sum(credits[tax]['used'] for tax in ('hybridCbs', 'hybridIbs'))
+        self.assertGreater(generated, hybrid)
+        self.assertGreater(hybrid, regular)
+        with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
+            self.assertEqual(len(pdf), 2)
+            dre_text = normalized(pdf[1].get_text())
+            self.assertIn('CBS/IBS Crédito 0,00 ' + ' '.join([amount(generated)] * 3), dre_text)
+            tax_text = normalized(pdf[0].get_text())
+            by_regime = ['0,00']
+            for pair in [('hybridCbs', 'hybridIbs'), ('cbs', 'ibs'), ('cbs', 'ibs')]:
+                by_regime.append(amount(sum(credits[tax]['due'] for tax in pair)))
+            self.assertIn('CBS/IBS (D - C) ' + ' '.join(by_regime), tax_text)
+
     def test_unconfirmed_fiscal_preserves_warning_without_claiming_fiscal_values_are_missing(self):
         for sectors in (['fiscal'], ['fiscal', 'accounting']):
             saved = fixture()

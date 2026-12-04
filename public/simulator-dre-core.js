@@ -207,6 +207,8 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       reasonByRegime,calendarReasonByRegime,monthlyReasonByRegime,notes:[...notes],informative,...(parentKey?{parentKey}:{}),sourceRefs:[...sourceRefs]};
   }
   const baseRows=dreRows({...result,regimes:originals}),labels=new Map(baseRows);
+  const generatedPurchaseCredits=labels.has('cbsGenerated');
+  const purchaseCreditKeys=generatedPurchaseCredits?['cbsGenerated','ibsGenerated']:['cbsUsed','ibsUsed'];
   labels.set('cmvSimple','− Compras e serviços (do Simples)');
   labels.set('cmvRegular','− Compras e serviços (fora do Simples)');
   labels.set('benefits','− Benefícios e Encargos');
@@ -222,7 +224,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
   const sections=[
     {key:'revenue',label:'Receitas',rows:['services','sales','revenue'].map(base)},
     {key:'deductions',label:'Tributos sobre a receita',rows:[...deductions.map(base),subtotal('revenueDeductions','Deduções tributárias da receita',deductions,'netRevenue','revenue'),base('netRevenue')]},
-    {key:'costs',label:'Compras, custos e créditos',rows:[...['cmvSimple','cmvRegular','cmv','cbsUsed','ibsUsed'].map(base),subtotal('cmvNetCredits','Compras/CMV após créditos de CBS e IBS',['cmv','cbsUsed','ibsUsed'],'grossProfit','netRevenue'),base('grossProfit')]},
+    {key:'costs',label:'Compras, custos e créditos',rows:[...['cmvSimple','cmvRegular','cmv',...purchaseCreditKeys].map(base),subtotal('cmvNetCredits','Compras/CMV após créditos de CBS e IBS',['cmv',...purchaseCreditKeys],'grossProfit','netRevenue'),base('grossProfit')]},
     {key:'expenses',label:'Outras despesas',rows:[...['salaries','benefits','payroll','personnel','administrative','rent','cards'].map(base),subtotal('operatingExpenses','Total de outras despesas',['personnel','administrative','rent','cards'],'ebitda','grossProfit'),row('ebitda','Resultado operacional (EBITDA)','subtotal',f=>currency(f.get('ebitda'))),row('financialResult','Despesas/Receitas financeiras','line',f=>currency(f.get('financialResult'))),base('preTax')]},
     {key:'profit',label:'Tributos sobre o lucro e resultado',rows:[base('irpj'),base('csll'),subtotal('incomeTaxes','Total de IRPJ e CSLL',['irpj','csll'],'netProfit','preTax'),base('netProfit')]}
   ];
@@ -281,9 +283,20 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       close(f.get(tax+'Debit'),-credit.debit*f.scale)&&close(f.get(tax+'Used'),credit.used*f.scale);
     return matches?good(credit[field]*f.scale):missing('O crédito não concilia com os valores deste demonstrativo.');
   };}
-  const creditDetails=['cbs','ibs','icms'].map(tax=>({key:tax+'Credits',label:'Apuração de '+tax.toUpperCase(),parentKey:tax==='icms'?'icmsNet':tax+'Debit',
-    rows:[['debit','Débito'],['potential','Crédito potencial'],['used','Crédito utilizado'],['due','Valor líquido a recolher'],['balance','Saldo credor potencial']].filter(([field])=>tax==='icms'||!['potential','used'].includes(field)).map(([field,label])=>detail(tax+'.'+field,label+' de '+tax.toUpperCase(),tax==='icms'?'icmsNet':tax+'Debit',creditCell(tax,field),{
-      notes:[field==='balance'?'Saldo informativo: não compõe o lucro nem representa restituição automática.':tax==='icms'?'Crédito já abatido do ICMS líquido; não somar novamente ao resultado.':'Detalhe da apuração já refletida nas linhas de débitos e créditos da DRE.'],sourceRefs:[`result.credits.${tax}.${field}`,...(tax==='icms'?[]:[`result.credits.${tax==='cbs'?'hybridCbs':'hybridIbs'}.${field}`])]}))}));
+  const creditFields=[['debit','Débito'],['potential','Crédito potencial'],['used','Crédito utilizado'],['due','Valor líquido a recolher'],['balance','Saldo credor potencial']];
+  const creditDetails=['cbs','ibs','icms'].map(tax=>{
+    const parentKey=tax==='icms'?'icmsNet':tax+'Debit';
+    const fields=tax==='icms'?creditFields:creditFields.filter(([field])=>field!=='potential'&&(field!=='used'||generatedPurchaseCredits));
+    const rows=fields.map(([field,label])=>{
+      if(field==='used'&&tax!=='icms'){
+        const key=tax+'Used';
+        return detail(key,`Crédito de ${tax.toUpperCase()} utilizado na apuração`,parentKey,f=>currency(f.get(key)),{sourceRefs:[`result.regimes[].dre.${key}`]});
+      }
+      const note=field==='balance'?'Saldo de crédito disponível após o aproveitamento no período.':tax==='icms'?'Crédito já abatido do ICMS líquido; não somar novamente ao resultado.':'Detalhe da apuração de CBS e IBS no período.';
+      return detail(tax+'.'+field,label+' de '+tax.toUpperCase(),parentKey,creditCell(tax,field),{notes:[note],sourceRefs:[`result.credits.${tax}.${field}`,...(tax==='icms'?[]:[`result.credits.${tax==='cbs'?'hybridCbs':'hybridIbs'}.${field}`])]});
+    });
+    return {key:tax+'Credits',label:'Apuração de '+tax.toUpperCase(),parentKey,rows};
+  });
   // Preserve old snapshots' recorded credit composition. New snapshots put
   // returns in the debit bridge and contain only purchases in the credit.
   const returnsInDebit=Array.isArray(result?.memory)&&result.memory.some(entry=>entry.id==='icms.returnDebitReduction');
@@ -542,8 +555,8 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
         display('netProfit','Resultado',{kind:'subtotal',notes:['Resultado final da DRE, reproduzido para comparação. Não é uma parcela do total de impostos.']}),
         display('netMargin','% sobre a receita',{notes:['Resultado ÷ Receita Total utilizada no mesmo período e regime × 100.']})],
       note:'D = Débito; C = Crédito. Valores devidos são positivos; estornos são negativos. ICMS e CBS/IBS já estão líquidos dos créditos utilizados. Percentuais sobre a Receita Total utilizada no mesmo período e regime. O resultado é o mesmo da DRE.'};
-    // Gross debits on revenue and used credits on purchases must reconcile to
-    // the captured net taxes. Never add potential or unused credit to profit.
+    // The statement uses the purchase-credit basis of the saved model.
+    // Tax settlement above always uses the captured credits actually applied.
     const icmsUsed=f=>{
       const value=f.regime.dre?.icmsUsed;
       return finite(value)&&value>=0?value*f.scale:null;
@@ -552,7 +565,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       icmsDebit:f=>sum([f.get('icmsNet'),finite(icmsUsed(f))?-icmsUsed(f):null]),
       icmsCredit:icmsUsed,
       cbsIbsDebit:f=>sum([f.get('cbsDebit'),f.get('ibsDebit')]),
-      cbsIbsCredit:f=>sum([f.get('cbsUsed'),f.get('ibsUsed')]),
+      cbsIbsCredit:f=>sum(purchaseCreditKeys.map(key=>f.get(key))),
       financialResult:f=>f.get('financialResult'),
       operatingExpensesWithPayroll:f=>sum(['salaries','benefits','payroll','rent','cards','administrative'].map(key=>f.get(key)))
     };
@@ -594,7 +607,9 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
         {key:'profit',label:'Resultado',rows:[ebitda,finalRow('financialResult','Despesas/Receitas financeiras'),
           finalRow('resultBeforeIncomeTaxes','Resultado Antes do IRPJ/CSLL','subtotal','preTax'),
           display('irpj','IRPJ'),display('csll','CSLL'),display('netProfit','Resultado líquido')]}
-      ],note:'Receita bruta = serviços + vendas utilizados no cenário (devoluções já tratadas na origem). Deduções negativas; créditos utilizados positivos. Resultado financeiro = receitas menos despesas financeiras. INSS representa os encargos de folha capturados, sem discriminação das parcelas.'};
+      ],note:'Receita bruta = serviços + vendas utilizados no cenário (devoluções já tratadas na origem). '+
+        (generatedPurchaseCredits?'CBS/IBS Crédito mostra o crédito gerado pelas compras. O bloco Impostos considera o crédito utilizado em cada competência. ':'Deduções negativas; créditos utilizados positivos. ')+
+        'Resultado financeiro = receitas menos despesas financeiras. INSS representa os encargos de folha capturados, sem discriminação das parcelas.'};
   }
   const warnings=structuredClone((Array.isArray(result?.warnings)?result.warnings:[]).filter(item=>
     item.code!=='sales-species-missing'&&(!regimeSelection||regimeWarningApplies(item.code,regimeSelection))));

@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.67.0
+# Maximum CNPJ · v0.68.0
+
+Nas novas DREs, a linha **CBS/IBS Crédito** em **Compras e Serviços** soma o crédito de CBS e IBS gerado pelas compras elegíveis de cada competência. O valor é o mesmo no Simples Híbrido, no Lucro Presumido e no Lucro Real. No Simples Puro, fica zerado. O lucro bruto e os resultados seguintes incorporam esse crédito uma vez.
+
+Na apuração dos impostos, a CBS e o IBS utilizados para compensação continuam limitados ao débito do respectivo tributo em cada regime e competência. A memória de cálculo permite conferir o crédito gerado, o utilizado e o saldo. As emissões anteriores conservam os valores registrados até que a empresa gere uma nova DRE.
+
+## v0.67.0
 
 Na DRE do Simples Híbrido, do Lucro Presumido e do Lucro Real, a linha **CBS/IBS Débito** usa as alíquotas efetivas de saída da competência e o ICMS do próprio regime. O simulador desconta o ICMS das vendas após devoluções antes de dividir por **(1 + CBS efetiva + IBS efetivo)**. No Híbrido, considera a parcela de ICMS incluída no DAS ou o débito externo, conforme o cenário. No Presumido e no Real, considera o débito das vendas antes dos créditos de compras.
 

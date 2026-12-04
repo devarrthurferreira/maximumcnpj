@@ -15,6 +15,7 @@ const oldModels=new Set(['1.24.0-quarterly-income-tax-cbs-ibs-base','1.24.0-quar
 const netPresumptionModels=new Set<string>([
   '1.26.0-quarterly-income-tax-lc239-net-revenue-v1','1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1',
   '1.27.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-v1','1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1',
+  '1.28.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1','1.28.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1',
   MONTHLY_MODEL_VERSION,JAN_SEP_MODEL_VERSION
 ]);
 const batchId=(version:string)=>'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,version]));
@@ -90,6 +91,12 @@ export function presumedBaseEligibility(snapshot:Doc):'eligible'|'outOfScope'|'c
 function unchangedDreLines(before:any,after:any){
   const rows=(result:any)=>[result,...result.monthlyResults.map((row:any)=>row.result)].map(frame=>frame.regimes.map((regime:any)=>{
     const dre={...regime.dre};
+    // Earlier reports recognized the utilized amount in purchases. Compare that
+    // amount with the generated credit recognized by the newer report.
+    if (!frame.version?.includes('generated-credits')) {
+      dre.cbsGenerated = dre.cbsUsed;
+      dre.ibsGenerated = dre.ibsUsed;
+    }
     if(regime.id==='presumed'){
       const {irpj,csll,netProfit}=dre;
       if(![irpj,csll,netProfit].every(Number.isFinite))return null;

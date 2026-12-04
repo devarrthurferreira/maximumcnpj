@@ -16,7 +16,7 @@ const IRPJ_MONTHLY_FORMULAS={
   'presumed.irBasic':'Movimento da provisão normal: base acumulada do trimestre × 15%, em centavos, menos a provisão anterior.',
   'presumed.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
   'presumed.irTotal':'Movimentos do IRPJ normal e adicional da competência.',
-  'actual.preTax':'Resultado operacional da competência − CBS líquido − IBS líquido − ICMS líquido − ISS − encargos LP/LR. DIFAL não se aplica ao Lucro Real.',
+  'actual.preTax':'Receita da competência menos custos, despesas, encargos e débitos das saídas, mais os créditos de CBS e IBS gerados nas compras e o resultado financeiro.',
   'actual.base':'Máximo(0; soma dos resultados com sinal no trimestre); sem ajustes fiscais ou compensações.',
   'actual.irBasic':'Movimento da provisão normal: base positiva acumulada do trimestre × 15%, em centavos, menos a provisão anterior.',
   'actual.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',

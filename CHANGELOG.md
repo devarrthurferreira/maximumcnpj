@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.68.0] - 2026-12-04
+
+- A DRE passa a reconhecer o crédito gerado pelas compras no Simples Híbrido, Lucro Presumido e Lucro Real. A linha CBS/IBS Crédito exibe o mesmo valor nos três regimes, na tela, no CSV, na impressão e no PDF.
+- O resultado do Lucro Real e suas provisões de IRPJ e CSLL consideram o crédito reconhecido. A apuração da CBS e do IBS a recolher continua usando somente os créditos efetivamente compensados em cada competência.
+
 ## [0.67.0] - 2026-12-04
 
 - No Simples Híbrido, Lucro Presumido e Lucro Real, calcula a base de CBS e IBS sobre vendas pela fórmula (vendas após devoluções − ICMS das vendas do regime) ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS).

@@ -89,13 +89,18 @@ test('CBS/IBS consolida apuração mensal sem compensar crédito excedente entre
   const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:180000,values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
   const calculated=calculateMonthlySimulation(draft,reports,reports.map(row=>baselineMonth(row)),'synthetic-credit-period',null,analysisPeriod);
   const p=buildDrePresentation({...calculated,calendar:buildMonthlyDre(calculated.result,2027),source:{monthlyReports:reports}});
+  const firstMonth=calculated.result.monthlyResults[0].result.credits;
+  const generated=firstMonth.cbs.potential+firstMonth.ibs.potential;
+  const purchaseCredit=find(p,'cbsIbsCredit');
+  assert.equal(purchaseCredit.values.pure,0);
   for(const id of ['hybrid','presumed','actual']){
+    near(purchaseCredit.values[id],generated);near(purchaseCredit.calendarAnnualValues[id],generated);
+    near(purchaseCredit.monthlyValues[id][0],generated);near(purchaseCredit.monthlyValues[id][1],0);
     const row=tax(p,'cbsIbsNet'),base=p.taxStatement.consumptionBase.monthlyValues[id][1];
     assert(base>0);
     const due=(Math.round(base*11.2)+Math.round(base*.1))/100;
     near(row.monthlyValues[id][0],0);near(row.monthlyValues[id][1],due);near(row.values[id],due);
-    const unused=calculated.result.monthlyResults[0].result.credits;
-    const balance=id==='hybrid'?unused.hybridCbs.balance+unused.hybridIbs.balance:unused.cbs.balance+unused.ibs.balance;
+    const balance=id==='hybrid'?firstMonth.hybridCbs.balance+firstMonth.hybridIbs.balance:firstMonth.cbs.balance+firstMonth.ibs.balance;
     assert(balance>0);
   }
   assert.equal(tax(p,'cbsIbsNet').values.pure,0);
@@ -120,6 +125,11 @@ test('receita zero ou negativa mantém valores e deixa percentuais indisponívei
   const p=presentation(snapshot);assert.equal(tax(p,'cbsIbsNet').values.actual,null);assert.equal(tax(p,'totalTaxes').values.actual,null);assert.equal(tax(p,'totalTaxes').values.actual,null);
   assert(tax(p,'cbsIbsNet').reasonByRegime.actual);assert(tax(p,'totalTaxes').reasonByRegime.actual);
   assert(Number.isFinite(tax(p,'cbsIbsNet').monthlyValues.actual[0]),'Uma ausência consolidada não apaga uma competência completa.');
+  const missingGenerated=drePdfFixture();
+  for(const row of missingGenerated.result.regimes){delete row.dre.cbsGenerated;delete row.dre.ibsGenerated;}
+  const withoutGenerated=presentation(missingGenerated);
+  assert.equal(find(withoutGenerated,'cbsIbsCredit').values.actual,null);
+  assert(Number.isFinite(tax(withoutGenerated,'cbsIbsNet').values.actual));
 });
 
 test('Impostos inverte somente os componentes devidos e conserva percentuais, razões e células indisponíveis em todos os períodos',()=>{

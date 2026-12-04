@@ -181,9 +181,12 @@ def render_final_pdf(model, letterhead):
     pdf.bookmarkPage('dre')
     pdf.addOutlineEntry('DRE - Consolidado', 'dre', 0)
     top = header(2, 'Demonstração do Resultado · DRE - Consolidado')
+    credit_note = ('Os créditos de CBS e IBS gerados nas compras reduzem o custo. O quadro de impostos considera '
+                   'os créditos utilizados em cada competência.' if model.generated_purchase_credits else
+                   'Os créditos utilizados reduzem o custo das compras.')
     statement_notes = [
         styled_text('A receita bruta reúne as vendas e os serviços do período, com as devoluções já consideradas '
-                    'na origem. As deduções reduzem a receita. Os créditos utilizados reduzem o custo das compras.', 7.2, color=MUTED),
+                    'na origem. As deduções reduzem a receita. ' + credit_note, 7.2, color=MUTED),
         styled_text('O resultado financeiro corresponde às receitas financeiras menos as despesas financeiras. '
                     'O INSS reúne os encargos de folha registrados na simulação. O resultado líquido já considera '
                     'o IRPJ e a CSLL do período. O travessão (—) indica valor indisponível.', 7.2, color=MUTED),

@@ -163,7 +163,7 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     lines.push([textCell('Impostos e encargos totais · indicador'),...summaries.map(summary=>numberCell(summary.taxes))].join(';'));
     lines.push([textCell('Margem líquida · %'),...summaries.map(summary=>numberCell(summary.margin,true))].join(';'));
     lines.push([textCell('Créditos tributários utilizados · informativo'),...regimes.map(regime=>numberCell(readDreValue(presentation.appliedCredits,{id:regime.id,mode:'annual'})))].join(';'));
-    textLine(['Créditos tributários','Já considerados nos impostos/compras; não somar novamente. Não representam restituição em dinheiro.']);
+    textLine(['Créditos tributários','Valores de CBS, IBS e ICMS que reduziram os impostos a recolher no período.']);
     lines.push('');
   }
   const composition=fixed?presentation.commercialComposition:null;
