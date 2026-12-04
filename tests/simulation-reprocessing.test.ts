@@ -51,16 +51,24 @@ test('lote exige receita documentada superior a R$ 5 milhões no ano e isola o t
   const {draft,rows,result}=JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/presumed-net-threshold-v21.json.gz',import.meta.url))).toString());
   const original={year:2027,draft,reportMonths:1,source:{monthlyReports:rows},modelVersion:result.version,result};
   const simulate=(rows:any[])=>calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales').result;
-  const current=simulate(rows),candidate={...original,modelVersion:current.version,result:current};
+  // The final snapshot before the debit-base change (release 0.66.3) uses the same source and draft.
+  const archived=JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/presumed-net-threshold-1.27.json.gz',import.meta.url))).toString());
+  const candidate={...original,modelVersion:archived.version,result:archived};
+  const current=simulate(rows),newDebits={...original,modelVersion:current.version,result:current};
   assert.equal(presumedBaseEligibility(original),'eligible');
   assert.equal(presumedBaseEligibility(candidate),'current');
-  const previousModel='1.26.0-quarterly-income-tax-lc239-net-revenue-v1';
-  const previous={...candidate,modelVersion:previousModel,result:{...current,version:previousModel}};
-  assert.equal(presumedBaseEligibility(previous),'current','O novo DAS do Híbrido não reabre a migração do Lucro Presumido.');
-  assert.equal(presumedTaxChange(previous,candidate),'unknown');
+  assert.equal(presumedBaseEligibility(newDebits),'current');
+  assert.equal(presumedTaxChange(candidate,newDebits),'unknown','Os novos débitos não reabrem o lote V22 para DREs com presunção líquida.');
+  assert.equal(presumedTaxChange(original,newDebits),'unknown','A nova base de débito altera CBS/IBS além do IRPJ e da CSLL.');
+  for(const version of ['1.26.0-quarterly-income-tax-lc239-net-revenue-v1',
+    '1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1']){
+    const issued={...candidate,modelVersion:version,result:{...archived,version}};
+    assert.equal(presumedBaseEligibility(issued),'current');
+    assert.equal(presumedTaxChange(issued,newDebits),'unknown');
+  }
   assert.equal(presumedTaxChange(original,candidate),'changed');
   const exact=structuredClone(rows);exact[0].fields.salesCpfCents--;
-  assert.equal(presumedBaseEligibility({...candidate,source:{monthlyReports:exact},result:simulate(exact)}),'outOfScope');
+  assert.equal(presumedBaseEligibility({...newDebits,source:{monthlyReports:exact},result:simulate(exact)}),'outOfScope');
   assert.equal(presumedBaseEligibility({...original,source:{monthlyReports:exact}}),'unknown','O faturamento deve conciliar com os documentos.');
   for(const frame of [result,result.monthlyResults[0].result]){
     const presumed=frame.regimes.find((regime:any)=>regime.id==='presumed');
@@ -68,9 +76,11 @@ test('lote exige receita documentada superior a R$ 5 milhões no ano e isola o t
     assert.equal(presumedTaxChange(original,candidate),'unknown','A variação do lucro deve corresponder ao IRPJ e à CSLL no mês e no consolidado.');
     presumed.dre.netProfit-=10000;
   }
-  const other=structuredClone(current);
-  other.regimes.find((regime:any)=>regime.id==='actual').dre.csll-=0.01;
-  assert.equal(presumedTaxChange(original,{...candidate,result:other}),'unknown','O lote não pode mudar um centavo em outro regime.');
+  for(const key of ['cbsDebit','ibsDebit','iss','csll']){
+    const other=structuredClone(archived);
+    other.monthlyResults[0].result.regimes.find((regime:any)=>regime.id==='actual').dre[key]-=0.01;
+    assert.equal(presumedTaxChange(original,{...candidate,result:other}),'unknown',`O lote não pode alterar ${key} do Lucro Real no mês.`);
+  }
   // The V22 comparison also protects the DAS cell when an older report includes the hybrid regime.
   const hybridDraft={...draft,rbt12:600000,regimeSelection:{...draft.regimeSelection,selected:['hybrid','presumed','actual']}};
   const hybridResult=calculateMonthlySimulation(hybridDraft,rows,rows.map((row:any)=>baselineMonth(row)),'sales').result;
@@ -90,7 +100,7 @@ test('lote exige receita documentada superior a R$ 5 milhões no ano e isola o t
 test('lote e modelos de receita líquida de IBS/CBS preservam as chaves de revisões anteriores',()=>{
   const workspace='ws',originalId='10000000-0000-4000-8000-000000000005';
   assert.equal(REPROCESS_VERSION,'PRESUMED_NET_REVENUE_2026_12_V22');
-  assert.equal(JAN_SEP_MODEL_VERSION,'1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1');
+  assert.equal(JAN_SEP_MODEL_VERSION,'1.28.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1');
   for(const [revision,model] of [
     ['QUARTERLY_INCOME_TAX_2026_11_V15','1.20.0-quarterly-income-tax-available-months'],
     ['QUARTERLY_INCOME_TAX_2026_11_V16','1.20.1-quarterly-income-tax-available-months-loss-zero'],
@@ -98,7 +108,8 @@ test('lote e modelos de receita líquida de IBS/CBS preservam as chaves de revis
     ['ICMS_NFCE_INTERNA_2026_11_V19','1.23.0-quarterly-income-tax-available-months-nfce-interna'],
     ['CBS_IBS_BASE_2026_12_V20','1.24.0-quarterly-income-tax-available-months-cbs-ibs-base'],
     ['LC239_PRESUMED_INCOME_2026_12_V21','1.25.0-quarterly-income-tax-available-months-lc239-v1'],
-    ['PRESUMED_NET_REVENUE_2026_12_V22','1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1']
+    ['PRESUMED_NET_REVENUE_2026_12_V22','1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1'],
+    ['PRESUMED_NET_REVENUE_2026_12_V22','1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1']
   ]){
     const old=digest(JSON.stringify([workspace,originalId,revision,model]));
     const priorId=`${old.slice(0,8)}-${old.slice(8,12)}-5${old.slice(13,16)}-a${old.slice(17,20)}-${old.slice(20,32)}`;

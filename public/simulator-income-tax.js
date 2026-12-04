@@ -1,8 +1,9 @@
+import {serviceIssOutsideDas} from './simulator-cbs-ibs.js';
 import {rational,decimal,add,sub,mul,div,compare,zero,positive,total,amount,exact,roundedCents} from './simulator-decimal.js';
 /** Quarterly income-tax provisions. No historical snapshot is recalculated here. */
 export const INCOME_TAX_ASSESSMENT_VERSION='INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD='QUARTERLY_CUMULATIVE_PROVISION';
-export const INCOME_TAX_MODEL_VERSION='1.27.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-v1';
+export const INCOME_TAX_MODEL_VERSION='1.28.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1';
 const LIMIT=60000,LC_QUARTER=1250000,LC_ANNUAL=5000000;
 const AMOUNT_KEYS=['irpjNormalCents','irpjAdditionalCents','irpjTotalCents','csllCents'];
 const BASE_KEYS=['salesRevenue','serviceRevenue','revenue','preTax','irpjBaseWithoutIncrease','csllBaseWithoutIncrease','irpjIncrease','csllIncrease','irpjBase','csllBase','irpjAdditionalLimit','irpjBaseWithinLimit','irpjExcessBase'];
@@ -16,7 +17,7 @@ export function incomeTaxPreTaxExact(input,icmsDueCents,consumptionDue){
   const revenue=add(decimal(input.salesRevenue),decimal(input.serviceRevenue));
   const operating=total(['simplePurchases','regularPurchases','salaries','benefits','adminExpenses','rent','cardExpenses'].map(key=>decimal(input[key])));
   const icms=icmsDueCents===null?positive(sub(mul(positive(decimal(input.salesRevenue)),decimal(input.rates.icms)),mul(decimal(input.regularPurchases),decimal(input.rates.icms)))):rational(BigInt(icmsDueCents),100n);
-  return exact(add(sub(sub(revenue,operating),total([decimal(consumptionDue.cbs),decimal(consumptionDue.ibs),icms,mul(decimal(input.serviceRevenue),decimal(input.rates.iss)),mul(decimal(input.salaries),decimal(input.rates.payroll))])),sub(decimal(input.financialIncome??0),decimal(input.financialExpenses??0))));
+  return exact(add(sub(sub(revenue,operating),total([decimal(consumptionDue.cbs),decimal(consumptionDue.ibs),icms,serviceIssOutsideDas(input),mul(decimal(input.salaries),decimal(input.rates.payroll))])),sub(decimal(input.financialIncome??0),decimal(input.financialExpenses??0))));
 }
 const zeroTaxes=()=>Object.fromEntries(AMOUNT_KEYS.map(key=>[key,0]));
 const sumTaxes=values=>Object.fromEntries(AMOUNT_KEYS.map(key=>{

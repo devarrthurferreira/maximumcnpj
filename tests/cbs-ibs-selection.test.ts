@@ -57,7 +57,9 @@ test('todas as reduções aplicam as alíquotas corretas a cada mês',()=>{
       const original=base.result.monthlyResults[index].result.regimes.find((regime:any)=>regime.id==='presumed');
       const revenue=month.values.salesRevenue+month.values.serviceRevenue;
       const cents=(value:number)=>Math.round(value*100)/100;
-      const debitBase=Math.max(0,cents(revenue/(1+combined)-month.result.credits.icms.debit+result.dre.iss));
+      const serviceIss=month.values.serviceRevenue/(1+combined)*input.rates.iss;
+      near(result.dre.iss,-serviceIss);
+      const debitBase=Math.max(0,cents((revenue-month.result.credits.icms.debit)/(1+combined)-serviceIss));
       near(presentation.taxStatement.consumptionBase.monthlyValues.presumed[index],debitBase);
       near(result.dre.cbsDebit,-cents(debitBase*cbs));near(result.dre.ibsDebit,-cents(debitBase*ibs));
       if(percent===0){

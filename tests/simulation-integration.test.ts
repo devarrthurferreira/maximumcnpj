@@ -564,7 +564,12 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
       assert.equal(confirmed.draft.icmsOutside,true);
       assert(confirmed.result.regimes.filter((r:any)=>['pure','hybrid'].includes(r.id)).every((r:any)=>r.available));
       assert(confirmed.engineInput.months.every((row:any)=>row.input.icmsOutside===true));
-      assert(confirmed.result.monthlyResults.every((row:any)=>row.result.regimes.filter((r:any)=>['pure','hybrid'].includes(r.id)).every((r:any)=>r.dre.icmsNet<=0&&r.dre.iss===-250)));
+      for(const row of confirmed.result.monthlyResults){
+        const pure=row.result.regimes.find((r:any)=>r.id==='pure'),hybrid=row.result.regimes.find((r:any)=>r.id==='hybrid');
+        assert(pure.dre.icmsNet<=0&&hybrid.dre.icmsNet<=0);
+        assert.equal(pure.dre.iss,-250);
+        assert(Math.abs(hybrid.dre.iss+250/1.113)<1e-6);
+      }
       assert.deepEqual(await getSimulation(pending._id),pending);
       assert.deepEqual(await getSimulation(confirmed._id),confirmed);
       assert.deepEqual(await createSimulation(operator,outsideInput),confirmed);

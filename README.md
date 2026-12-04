@@ -1,4 +1,12 @@
-# Maximum CNPJ · v0.66.3
+# Maximum CNPJ · v0.67.0
+
+Na DRE do Simples Híbrido, do Lucro Presumido e do Lucro Real, a linha **CBS/IBS Débito** usa as alíquotas efetivas de saída da competência e o ICMS do próprio regime. O simulador desconta o ICMS das vendas após devoluções antes de dividir por **(1 + CBS efetiva + IBS efetivo)**. No Híbrido, considera a parcela de ICMS incluída no DAS ou o débito externo, conforme o cenário. No Presumido e no Real, considera o débito das vendas antes dos créditos de compras.
+
+Para serviços, primeiro divide o preço por esse mesmo fator. O valor do serviço assim apurado é a base do ISS. O simulador calcula o ISS pela alíquota aplicável ao cenário e o desconta depois da divisão para chegar à base de CBS e IBS. Quando o ISS integra o DAS do Híbrido, usa a parcela de ISS da partilha. Em empresas com vendas e serviços, apura cada parcela na atividade correspondente.
+
+Com uma venda de R$ 100.000,00, ICMS de R$ 12.000,00, CBS de 11,20% e IBS de 0,10%, a base é R$ 79.065,59. A CBS é R$ 8.855,35 e o IBS é R$ 79,07. A DRE registra a soma dos dois débitos como dedução de R$ 8.934,42. Com R$ 11.130,00 apenas em serviços e ISS externo de 5%, a base do ISS é R$ 10.000,00, o ISS é R$ 500,00 e a base de CBS/IBS é R$ 9.500,00.
+
+## v0.66.3
 
 No PDF e na impressão da DRE, o quadro **Observações sobre a formação da receita** apresenta o parágrafo explicativo na primeira página.
 

@@ -169,10 +169,10 @@ class DreModelTests(unittest.TestCase):
         self.assertEqual(view.value(regime, 'taxesDeduction', 1), -view.tax_value(regime, 'totalTaxes', 1))
         reversal = model(quarter_fixture(sales=[400000, 0, 100000], rents=[182400, 80000, 70600]))
         actual = next(row for row in reversal.regimes if row['id'] == 'actual')
-        # February reverses R$ 17,312.50 of IRPJ and R$ 7,200 of CSLL.
-        self.assertEqual(reversal.tax_value(actual, 'totalTaxes', 1), -24512.5)
-        self.assertEqual(reversal.value(actual, 'taxesDeduction', 1), 24512.5)
-        self.assertEqual(reversal.value(actual, 'netProfit', 1), -55487.5)
+        # February reverses R$ 17,229.90 of IRPJ and R$ 7,200 of CSLL.
+        self.assertEqual(reversal.tax_value(actual, 'totalTaxes', 1), -24429.90)
+        self.assertEqual(reversal.value(actual, 'taxesDeduction', 1), 24429.90)
+        self.assertEqual(reversal.value(actual, 'netProfit', 1), -55570.10)
         self.assertIsNone(reversal.tax_ratio(actual, 'totalTaxes', 1))
 
     def test_legacy_projection_keeps_detailed_statement_order(self):

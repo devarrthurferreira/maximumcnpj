@@ -520,12 +520,17 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     if(iss&&originals.some(regime=>[iss.values[regime.id],iss.calendarAnnualValues[regime.id],...(iss.monthlyValues[regime.id]||[])].some(value=>value===null||value!==0)))assessedRows.push(display('iss','ISS fora do DAS'));
     const taxRates={cbs,ibs,combined:sum([cbs,ibs]),reduction:commonRate('reduction'),monthly:rateMonths};
     const taxTotal=display('totalTaxes','Total',{kind:'subtotal',notes:['Soma dos tributos e encargos apurados. Valores devidos são positivos e estornos são negativos. Créditos utilizados já foram abatidos; antecipação e INSS entram uma única vez.']});
-    const hasConsumptionBase=result.memory?.some(entry=>['regular.cbsIbsBase','hybrid.cbsIbsBase'].includes(entry.id));
+    const isConsumptionBase=entry=>entry.id==='regular.cbsIbsBase'||entry.id==='hybrid.cbsIbsBase';
+    const hasConsumptionBase=result.memory?.some(isConsumptionBase);
+    // Older consolidations only describe the sum. Their monthly memories record the calculation order.
+    const baseWithFormula=entry=>isConsumptionBase(entry)&&entry.unit==='currency'&&typeof entry.formula==='string'&&entry.formula.trim();
+    const baseFormula=result.monthlyResults?.map(month=>month.result?.memory?.find(baseWithFormula)).find(Boolean)?.formula
+      ?? result.memory?.find(baseWithFormula)?.formula;
     const consumptionBase=hasConsumptionBase?row('cbsIbsBase','Base de cálculo de CBS/IBS','detail',f=>{
       if(f.regime.id==='pure')return missing('CBS e IBS incluídos no DAS.');
       const base=memory((f.regime.id==='hybrid'?'hybrid':'regular')+'.cbsIbsBase',f);
       return currency(base===null?null:base*f.scale);
-    },{informative:true,sourceRefs:['result.memory:hybrid.cbsIbsBase','result.memory:regular.cbsIbsBase']}):undefined;
+    },{informative:true,notes:baseFormula?[baseFormula]:[],sourceRefs:['result.memory:hybrid.cbsIbsBase','result.memory:regular.cbsIbsBase']}):undefined;
     const presumedRevenueNote={
       REVENUE_LESS_CBS_IBS_DEBITS:'No Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a receita de cada atividade após devoluções, menos os débitos de CBS e IBS sobre as vendas e os serviços.',
       CBS_IBS_BY_ACTIVITY:'Nesta versão do Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a base de CBS/IBS de cada atividade.'

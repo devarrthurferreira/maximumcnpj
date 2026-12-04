@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.67.0] - 2026-12-04
+
+- No Simples Híbrido, Lucro Presumido e Lucro Real, calcula a base de CBS e IBS sobre vendas pela fórmula (vendas após devoluções − ICMS das vendas do regime) ÷ (1 + alíquota efetiva de CBS + alíquota efetiva de IBS).
+- Nos três regimes, apura o ISS sobre o valor dos serviços sem CBS e IBS e desconta o ISS depois da divisão. A DRE de cada competência utiliza o imposto correspondente ao regime.
+- Atualiza a memória de cálculo para as novas simulações. A consulta de uma DRE publicada usa a versão salva.
+
 ## [0.66.3] - 2026-12-04
 
 - Retira do quadro de formação da receita a fórmula e o exemplo de preço no PDF e na impressão da DRE.

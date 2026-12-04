@@ -133,7 +133,7 @@ function finalReconciliations(options){return options.presentation.taxStatement?
 function consumptionBaseDetails(presentation,columns,showPercent){
   const row=presentation.taxStatement?.consumptionBase;
   if(!row||!columns.some(column=>column.id!=='pure'))return '';
-  const notes=['Receita ÷ (1 + CBS efetiva + IBS efetivo), menos ICMS sobre vendas e ISS sobre serviços. A base mínima é zero.'];
+  const notes=[...row.notes];
   if(columns.some(column=>column.id==='hybrid'))notes.push('No Híbrido, a exclusão usa a parcela de ICMS e ISS no DAS ou o débito externo, conforme a opção do cenário.');
   if(columns.some(column=>column.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)notes.push(presentation.taxStatement.presumedRevenueNote);
   return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row],label:'Base gerencial de CBS/IBS por regime'})}</section>`;

@@ -135,12 +135,15 @@ class DreDifalZeroTests(unittest.TestCase):
         def migration_changes(old_row, new_row, removed):
             # Debit changes affect net revenue. Credits enter once, at gross profit.
             old, new = old_row['dre'], new_row['dre']
-            # This frozen scenario keeps the same gross revenue, annexes, band and
-            # DAS shares. Only the hybrid DAS now uses revenue / (1 + 11.2% + 0.1%).
-            expected_das = old['das'] / 1.113 if new_row['id'] == 'hybrid' else old['das']
+            # The fixture has full output rates and local taxes inside the DAS for Simples.
+            # The hybrid DAS and the external ISS in the regular regimes now exclude embedded VAT.
+            divisor = 1.113
+            expected_das = old['das'] / divisor if new_row['id'] == 'hybrid' else old['das']
+            expected_iss = old['iss'] / divisor if new_row['id'] in ('presumed', 'actual') else old['iss']
             self.assertAlmostEqual(new['das'], expected_das, places=7)
-            das_change = expected_das - old['das']
-            revenue_change = removed + das_change + sum(new[k] - old[k] for k in ('cbsDebit', 'ibsDebit'))
+            self.assertAlmostEqual(new['iss'], expected_iss, places=7)
+            revenue_change = (removed + (expected_das - old['das']) + (expected_iss - old['iss'])
+                              + sum(new[k] - old[k] for k in ('cbsDebit', 'ibsDebit')))
             profit_change = revenue_change + sum(new[k] - old[k] for k in ('cbsUsed', 'ibsUsed'))
             self.assertAlmostEqual(new['netRevenue'] - old['netRevenue'], revenue_change, places=7)
             for key in ('grossProfit', 'preTax'):

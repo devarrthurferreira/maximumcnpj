@@ -11,9 +11,10 @@ import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
 const oldModels=new Set(['1.24.0-quarterly-income-tax-cbs-ibs-base','1.24.0-quarterly-income-tax-available-months-cbs-ibs-base',
   '1.25.0-quarterly-income-tax-lc239-v1','1.25.0-quarterly-income-tax-available-months-lc239-v1']);
 // The V22 batch considers a saved DRE current as soon as it uses the net-revenue presumption.
-// A subsequent change to the hybrid DAS does not authorize replacing that DRE.
+// Later changes to hybrid DAS or consumption tax debits do not reopen that migration.
 const netPresumptionModels=new Set<string>([
   '1.26.0-quarterly-income-tax-lc239-net-revenue-v1','1.26.0-quarterly-income-tax-available-months-lc239-net-revenue-v1',
+  '1.27.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-v1','1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1',
   MONTHLY_MODEL_VERSION,JAN_SEP_MODEL_VERSION
 ]);
 const batchId=(version:string)=>'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,version]));

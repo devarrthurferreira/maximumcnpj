@@ -112,6 +112,30 @@ test('DRE, impressão e CSV exibem os novos nomes também ao abrir uma versão s
     assert(!renderDrePrintDocument(document).includes(note));
   }
 });
+test('a conferência do débito de CBS e IBS exibe a ordem de cálculo capturada na competência',()=>{
+  const saved=drePdfFixture();
+  const original=saved.result.monthlyResults[0].result.memory.find(entry=>entry.id==='regular.cbsIbsBase').formula;
+  const legacy='Por competência, máximo(0; receita total ÷ (1 + CBS efetiva + IBS efetivo) − ICMS − ISS).';
+  assert.notEqual(original,legacy);
+  const screen=visibleRegimeIds=>renderAnnualDre({
+    presentation:buildDrePresentation({...saved,calendar:saved.monthlyDre}),
+    calendar:saved.monthlyDre,year:saved.year,visibleRegimeIds
+  });
+  for(const regime of ['hybrid','presumed','actual']){
+    assert(screen([regime]).includes(original));
+  }
+  assert(!screen(['pure']).includes(original));
+  for(const entry of saved.result.memory.filter(item=>item.id.endsWith('.cbsIbsBase'))){
+    entry.formula='Soma dos valores calculados separadamente em cada competência importada.';
+  }
+  for(const month of saved.result.monthlyResults){
+    for(const entry of month.result.memory.filter(item=>item.id.endsWith('.cbsIbsBase')))entry.formula=legacy;
+  }
+  const historical=screen(['presumed','actual']);
+  assert(historical.includes(legacy));
+  assert(!historical.includes(original));
+});
+
 test('DRE e impressão omitem a nota sobre a base do DAS Híbrido e a memória preserva o valor',()=>{
   const saved=drePdfFixture(),capture=saved.result.memory.find(item=>item.id==='hybrid.dasBase');
   assert.match(capture.formula,/receita após devoluções ÷ \(1 \+ CBS efetiva \+ IBS efetivo\)/);

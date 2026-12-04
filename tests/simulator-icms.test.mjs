@@ -180,6 +180,15 @@ test('mensal e anual somam créditos por competência e preservam fonte e ajuste
   assert.equal(computed.result.memory.find(row=>row.id==='icms.purchaseCredit').value,228);
   assert.equal(computed.result.memory.find(row=>row.id==='icms.returnDebitReduction').value,84);
   assert.equal(computed.result.monthlyResults[0].result.regimes.find(row=>row.id==='presumed').dre.icmsNet,-264);
+  // Em cada competência, R$ 3.000 de vendas menos R$ 300 de devoluções.
+  // ICMS da saída após devoluções = 420 − 42; crédito de compra de 114 não reduz essa exclusão.
+  for(const month of computed.result.monthlyResults){
+    assert.equal(month.result.memory.find(item=>item.id==='regular.cbsIbsBase').value,2086.25);
+    for(const regime of month.result.regimes.filter(item=>item.id==='presumed'||item.id==='actual')){
+      assert.equal(regime.dre.cbsDebit,-233.66);
+      assert.equal(regime.dre.ibsDebit,-2.09);
+    }
+  }
   assert.deepEqual(reports,before);
   const bad=structuredClone(reports);bad[1].icmsOperations.sourceMonth='2026-03';
   assert.throws(()=>calculateMonthlySimulation(draft(),bad,bad.map(row=>baselineMonth(row)),'sales'),/composição de ICMS/);

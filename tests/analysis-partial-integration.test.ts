@@ -246,7 +246,7 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       assert.deepEqual((await getSimulation(original._id)).result,original.result);
       assert.equal(await(await collection('simulations')).countDocuments(scope({clientId:item.clientId})),1);
     });
-    await t.test('o lote retoma a DRE completa após a liberação da análise e mantém a parcial intacta',async()=>{
+    await t.test('o lote retoma a conferência após a liberação da análise e preserva a DRE com novos débitos e a parcial',async()=>{
       process.env.WORKSPACE_ID='complete_replacement';
       const catalog=await importCatalog(admin,[{code:'99805',name:'DRE completa elegível',uf:'MG'},{code:'99807',name:'DRE parcial preservada',uf:'MG'}]);
       item=(await openAnalysis(actor,{clientId:catalog.items[1].id,year:2027,regimeSelection:selection})).analysis;
@@ -278,28 +278,23 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       await analyses.updateOne(scope({_id:item.id,leaseOwner}),{$unset:{leaseOwner:'',leaseUntil:''}});
       await receipts.updateOne(scope({originalId:original._id,status:'QUEUED'}),{$set:{retryAt:new Date(0)}});
       const batch=await reprocessSimulations(actor,{});
-      assert.deepEqual(batch.counts,{queued:0,processing:0,ok:1,pending:1,failed:0});
+      assert.deepEqual(batch.counts,{queued:0,processing:0,ok:0,pending:2,failed:0});
       const finished=batch.hasMore?await reprocessSimulations(actor,{}):batch;
       assert.equal(finished.hasMore,false);
       assert.deepEqual(finished.counts,batch.counts);
-      const updated=batch.items.find(entry=>entry.originalId===original._id)!;
-      assert.equal(updated.code,'UPDATED');
-      assert.equal(updated.originalAvailable,false);
-      assert.deepEqual(await receipts.findOne(scope({_id:earlier._id})),earlier,'A substituição mantém o recibo original do lote anterior.');
-      assert.deepEqual(batch.impact,{updated:1,unchanged:0,outOfScope:0});
+      const checked=batch.items.find(entry=>entry.originalId===original._id)!;
+      assert.equal(checked.code,'PRESUMED_EVIDENCE_MISSING');
+      assert.equal(checked.childId,null,'O lote V22 não publica os novos débitos de CBS e IBS.');
+      assert.deepEqual(await receipts.findOne(scope({_id:earlier._id})),earlier);
+      assert.equal(batch.impact.updated,0);
       assert.deepEqual(await receipts.findOne(scope({originalId:partial._id})),pending);
       assert.deepEqual(await simulations.findOne(scope({_id:partial._id})),protectedDre);
       assert.deepEqual(await analyses.findOne(scope({_id:partial.analysisId})),protectedAnalysis);
-      const fresh=await getSimulation(updated.childId);
-      assert.notEqual(fresh._id,original._id);
-      assert.equal(fresh.partialData,undefined);
-      assert.equal(fresh.analysisRevision,item.revision);
-      assert.equal((await getAnalysis(item.id)).analysis.currentSimulation!.id,fresh._id);
-      assert.ok(fresh.monthlyInputs.length>0);
-      for(const month of fresh.monthlyInputs)assert.equal(month.values.salaries,123);
-      const tax=(saved:any)=>saved.result.regimes.find((regime:any)=>regime.id==='presumed').dre.irpj;
-      assert.ok(tax(fresh)<tax(original),'A nova base altera o IRPJ do Presumido usando os mesmos documentos e despesas.');
-      assert.equal(await(await collection('simulations')).countDocuments(scope({clientId:item.clientId})),1);
+      assert.equal((await getAnalysis(item.id)).analysis.currentSimulation!.id,original._id);
+      const opened=await refreshSimulation(actor,original._id,{});
+      assert.equal(opened.updated,false);
+      assert.deepEqual(opened.simulation,original);
+      assert.equal(await simulations.countDocuments(scope({clientId:item.clientId})),1);
       assert.deepEqual((await reprocessSimulations(actor,{})).counts,batch.counts);
     });
     await t.test('pendências dos lotes V20 e V21 preservam a original e a filha disponível',async()=>{

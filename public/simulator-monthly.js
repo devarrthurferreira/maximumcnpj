@@ -22,11 +22,12 @@ const IRPJ_MONTHLY_FORMULAS={
   'actual.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
   'actual.irTotal':'Movimentos do IRPJ normal e adicional da competência.'
 };
+const isConsumptionBaseMemory=id=>/^(regular|hybrid)\.cbsIbs(Base|SalesBase|ServicesBase|Icms|Iss)$/.test(id);
 const isCoefficient=id=>id==='presumed.irCoefficient'||id==='presumed.csCoefficient';
 const monthlyMemory=item=>{
   if(item.id==='months')return {...item,value:1,formula:'Uma competência dos relatórios, calculada separadamente com as premissas do modelo.'};
   if(item.unit!=='currency'||fixedMemory(item.id)||['difal.source','difal.monthly','icmsAnticipation.source','icmsAnticipation.base','icmsAnticipation.monthly'].includes(item.id)||/^group\..+\.(purchases|base|icmsExcluded|netBase)$/.test(item.id))return item;
-  if(item.id.startsWith('hybrid.das')||/^(regular|hybrid)\.cbsIbs(Base|SalesBase|ServicesBase|Icms|Iss)$/.test(item.id)||/^presumed\.(sales|service)RevenueAfterDebits$/.test(item.id))return {...item,value:item.value/12};
+  if(item.id.startsWith('hybrid.das')||isConsumptionBaseMemory(item.id)||/^presumed\.(sales|service)RevenueAfterDebits$/.test(item.id))return {...item,value:item.value/12};
   const irpjFormula=item.id==='presumed.irBase'?item.formula.replace(/anuais/g,'da competência'):IRPJ_MONTHLY_FORMULAS[item.id];
   return {...item,value:item.value/12,label:item.label.replace(/anual/g,'da competência'),formula:irpjFormula??`Contribuição da competência: (${item.formula}) ÷ 12, no modelo aplicado somente aos valores deste mês.`};
 };
@@ -238,7 +239,9 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
       const label=item.label.replace(/médio mensal|mensal|anual|da competência/g,'do período');
       if(pending.length)return {...item,label,unit:'text',value:'Conferência necessária',availability:'UNAVAILABLE',
         formula:`O total não está confirmado. ${pending.map(({sourceMonth,result,entry})=>`${sourceMonth}: ${entry?.availability==='UNAVAILABLE'?(entry.formula||result.simplesDiagnostic?.message||'Conferência necessária. '):'Memória de cálculo ausente ou não numérica.'}`).join(' ')}`};
-      const formula=item.id.startsWith('hybrid.das')?'Soma das bases de cada competência. '+item.formula:'Soma dos valores calculados separadamente em cada competência importada.';
+      const aggregation='Soma dos valores calculados separadamente em cada competência importada.';
+      const formula=item.id.startsWith('hybrid.das')?'Soma das bases de cada competência. '+item.formula:
+        isConsumptionBaseMemory(item.id)?aggregation+' '+item.formula:aggregation;
       return {...item,label,formula,value:sum(entries.map(({entry})=>entry.value))};
     });
   for(const regime of regimes){

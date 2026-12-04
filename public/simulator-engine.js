@@ -1,5 +1,5 @@
 import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
-import {consumptionPurchase,consumptionRevenue,localTaxAmount,revenueAfterConsumptionDebits,revenueBeforeConsumption} from './simulator-cbs-ibs.js';
+import {consumptionPurchase,consumptionRevenue,localTaxAmount,revenueAfterConsumptionDebits,revenueBeforeConsumption,serviceIssOutsideDas} from './simulator-cbs-ibs.js';
 import {amount,decimal,exact,mul,positive as positiveDecimal} from './simulator-decimal.js';
 import {parseIcmsOperations,projectIcmsOperations} from './simulator-icms.js';
 import {REGIME_IDS,REGIME_LABELS,parseRegimeSelection,resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
@@ -755,10 +755,12 @@ export function calculateTax(rawInput) {
       }
       add('icms.operationStatus','Apuração de ICMS','Condição da apuração por operações','Natureza, UF e valores vêm dos relatórios conciliados.',p.status,'text');
     }
-    const iss = annual.services * input.rates.iss;
+    const taxExclusive = revenueBeforeConsumption(input);
+    const regularMonthlyIss = serviceIssOutsideDas(input, taxExclusive.services);
+    const regularAnnualIss = amount(regularMonthlyIss) * MONTHS;
+    const pureAnnualIss = annual.services * input.rates.iss;
     const regularPayroll = annual.salaries * input.rates.payroll;
     const simplePayroll = input.extraPayroll * MONTHS;
-    add('iss.annual', 'Tributos e encargos', 'ISS anual fora do DAS', `${currency(annual.services)} de serviços anuais × ${percent(input.rates.iss)}`, iss);
     add('payroll.regular', 'Tributos e encargos', 'Encargos anuais LP/LR', `${currency(annual.salaries)} de salários × ${percent(input.rates.payroll)}`, regularPayroll);
     add('payroll.simple', 'Tributos e encargos', 'Encargos anuais fora do DAS no Simples', `${currency(input.extraPayroll)} informados por mês × ${MONTHS}`, simplePayroll);
     const bandIndex = input.rbt12 > 0 ? TAX_BANDS[input.salesAnnex].findIndex((band)=>input.rbt12 <= band.ceiling) : -1;
@@ -789,7 +791,6 @@ export function calculateTax(rawInput) {
     const icmsRemoved = input.icmsOutside ? taxableSales * salesIcmsEffective : 0;
     const issRemoved = input.icmsOutside ? annual.services * serviceIssEffective : 0;
     const pureDas = salesDas - icmsRemoved + serviceDas - issRemoved;
-    const taxExclusive = revenueBeforeConsumption(input);
     const hybridSales = positiveDecimal(taxExclusive.sales);
     const hybridSalesBase = amount(hybridSales) * MONTHS;
     const hybridServiceBase = amount(taxExclusive.services) * MONTHS;
@@ -809,8 +810,7 @@ export function calculateTax(rawInput) {
     // The hybrid uses the ICMS/ISS actually embedded in its DAS unless local taxes are outside it.
     // Regular regimes exclude the ICMS debit before using purchase credits.
     const monthlyIcms = icmsProjection ? icmsProjection.debitCents / 100 : localTaxAmount(positive(input.salesRevenue), input.rates.icms);
-    const monthlyIss = localTaxAmount(input.serviceRevenue, input.rates.iss);
-    const regularBasis = consumptionRevenue(input, monthlyIcms, monthlyIss, taxExclusive);
+    const regularBasis = consumptionRevenue(input, monthlyIcms, exact(regularMonthlyIss));
     const presumedRevenues = revenueAfterConsumptionDebits(input, regularBasis);
     if (regimeSelection.selected.includes('presumed')) {
       const allocation = 'Cada débito mensal de CBS e IBS das saídas é repartido entre as bases positivas de vendas e serviços. O arredondamento de cada tributo é conciliado nos serviços.';
@@ -818,8 +818,8 @@ export function calculateTax(rawInput) {
       add('presumed.serviceRevenueAfterDebits', 'Lucro Presumido', 'Receita de serviços para a presunção', 'Receita de serviços menos os débitos de CBS e IBS atribuídos aos serviços. ' + allocation, presumedRevenues.presumedServiceRevenue * MONTHS);
     }
     const hybridIcms = input.icmsOutside ? decimal(monthlyIcms) : mul(hybridSales, decimal(salesIcmsEffective));
-    const hybridIss = input.icmsOutside ? decimal(monthlyIss) : mul(taxExclusive.services, decimal(serviceIssEffective));
-    const hybridBasis = consumptionRevenue(input, exact(hybridIcms), exact(hybridIss), taxExclusive);
+    const hybridIss = input.icmsOutside ? regularMonthlyIss : mul(taxExclusive.services, decimal(serviceIssEffective));
+    const hybridBasis = consumptionRevenue(input, exact(hybridIcms), exact(hybridIss));
     const hasRegularRegime = regimeSelection.selected.some(id => id === 'presumed' || id === 'actual');
     credits.cbs = apportion(regularBasis.cbs * MONTHS, cbsPotential);
     credits.ibs = apportion(regularBasis.ibs * MONTHS, ibsPotential);
@@ -828,17 +828,19 @@ export function calculateTax(rawInput) {
       credits.hybridIbs = apportion(hybridBasis.ibs * MONTHS, ibsPotential);
     }
     for (const [id, basis, icmsExcluded, issExcluded, label] of [
-      ['regular', regularBasis, monthlyIcms, monthlyIss, 'Presumido/Real'],
+      ['regular', regularBasis, monthlyIcms, amount(regularMonthlyIss), 'Presumido/Real'],
       ['hybrid', hybridBasis, amount(hybridIcms), amount(hybridIss), 'Simples Híbrido']
     ]) {
       if (id === 'regular' ? !hasRegularRegime : !regimeSelection.selected.includes('hybrid')) continue;
       const section = `Base de CBS/IBS · ${label}`;
-      const localSource = id === 'hybrid' && !input.icmsOutside ? 'parcela da partilha do DAS' : 'débito antes dos créditos';
+      const insideDas = id === 'hybrid' && !input.icmsOutside;
+      const localSource = insideDas ? 'parcela da partilha do DAS' : 'débito antes dos créditos';
+      const issRate = insideDas ? 'alíquota de ISS da partilha do DAS' : 'alíquota de ISS fora do DAS';
       add(`${id}.cbsIbsIcms`, section, 'ICMS excluído da receita', `ICMS das vendas, ${localSource}.`, icmsExcluded * MONTHS);
-      add(`${id}.cbsIbsIss`, section, 'ISS excluído da receita', `ISS dos serviços, ${localSource}.`, issExcluded * MONTHS);
-      add(`${id}.cbsIbsSalesBase`, section, 'Receita ajustada de vendas', 'Vendas após devoluções ÷ (1 + CBS efetiva + IBS efetivo) − ICMS das vendas.', basis.sales * MONTHS);
+      add(`${id}.cbsIbsIss`, section, 'ISS excluído da receita', `Receita de serviços ÷ (1 + CBS efetiva + IBS efetivo) × ${issRate}.`, issExcluded * MONTHS);
+      add(`${id}.cbsIbsSalesBase`, section, 'Receita ajustada de vendas', '(Vendas após devoluções − ICMS das vendas do regime) ÷ (1 + CBS efetiva + IBS efetivo).', basis.sales * MONTHS);
       add(`${id}.cbsIbsServicesBase`, section, 'Receita ajustada de serviços', 'Serviços ÷ (1 + CBS efetiva + IBS efetivo) − ISS dos serviços. Inclui o centavo de conciliação com o total, quando necessário.', basis.services * MONTHS);
-      add(`${id}.cbsIbsBase`, section, 'Base do débito de CBS/IBS', 'Por competência, máximo(0; receita total ÷ (1 + CBS efetiva + IBS efetivo) − ICMS − ISS).', basis.base * MONTHS);
+      add(`${id}.cbsIbsBase`, section, 'Base do débito de CBS/IBS', 'Por competência, máximo(0; (receita total − ICMS das vendas do regime) ÷ (1 + CBS efetiva + IBS efetivo) − ISS dos serviços). O ISS do regime incide sobre os serviços já divididos pelo mesmo fator.', basis.base * MONTHS);
     }
     for (const key of [
         'cbs',
@@ -971,7 +973,7 @@ export function calculateTax(rawInput) {
       'Máximo(0, vendas anuais) × alíquota efetiva do anexo × participação do IPI.', taxableSales * ipiRate);
     // Follow the captured DRE's grouping for the displayed float. The separate
     // rational below supplies the exact decimal base, including half-cent ties.
-    const regularGrossProfit=(revenue-credits.cbs.debit-credits.ibs.debit-credits.icms.due-iss)-cmv+credits.cbs.used+credits.ibs.used;
+    const regularGrossProfit=(revenue-credits.cbs.debit-credits.ibs.debit-credits.icms.due-regularAnnualIss)-cmv+credits.cbs.used+credits.ibs.used;
     const actualPreTax=regularGrossProfit+(-annual.salaries-annual.benefits-regularPayroll)-annual.administrative-annual.rent-annual.cards+annual.financialResult;
     const preTaxExact=incomeTaxPreTaxExact(input,icmsProjection?.dueCents??null,{cbs:Math.round(credits.cbs.due*100/MONTHS)/100,ibs:Math.round(credits.ibs.due*100/MONTHS)/100});
     const incomeTaxes=assessQuarterlyIncomeTaxes({year:input.year,rates:input.rates,basis:'UNIFORM_PROJECTION',
@@ -1121,7 +1123,7 @@ export function calculateTax(rawInput) {
             cbsDebit: isPure ? 0 : -cbs.debit,
             ibsDebit: isPure ? 0 : -ibs.debit,
             icmsNet: outside ? -credits.icms.due : 0,
-            iss: outside ? -iss : 0,
+            iss: outside ? -(isPure ? pureAnnualIss : regularAnnualIss) : 0,
             difal: 0,
             ...(hasAnticipation ? {icmsAnticipation: application.purchaseAnticipation ? -annualAnticipation : 0} : {}),
             netRevenue: 0,
@@ -1164,7 +1166,7 @@ export function calculateTax(rawInput) {
             cbsDebit: isPure ? 'Zero: CBS incluída no DAS' : '−Débito anual de CBS',
             ibsDebit: isPure ? 'Zero: IBS incluído no DAS' : '−Débito anual de IBS',
             icmsNet: outside ? '−(débito ICMS − crédito ICMS utilizado)' : 'Zero: ICMS incluído no DAS; sem crédito externo',
-            iss: outside ? '−Serviços anuais × alíquota de ISS' : 'Zero: ISS incluído no DAS',
+            iss: !outside ? 'Zero: ISS incluído no DAS' : isPure ? '−Serviços anuais × alíquota de ISS' : '−(Serviços anuais ÷ (1 + CBS efetiva + IBS efetivo)) × alíquota de ISS',
             difal: OUTGOING_DIFAL_MESSAGE,
             icmsAnticipation: !isSimple ? 'Zero: antecipação de ICMS aplicada somente ao Simples Puro e Híbrido.' : !application.purchaseAnticipation ? application.message : '−Antecipação mensal das compras interestaduais elegíveis × 12; premissa de 7,32%, deduzida uma única vez e sem crédito adicional.',
             netRevenue: 'Receita utilizada + linhas negativas de DAS, CBS, IBS, ICMS e ISS' + (hasAnticipation ? ' + antecipação de ICMS quando aplicável' : '') + '. DIFAL de saída desativado.',

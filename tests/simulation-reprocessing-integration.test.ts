@@ -351,7 +351,8 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.equal(child.engineInput.months[0].input.credits.regular.cbsRate,.112);
    assert.equal(child.engineInput.months[0].input.credits.simpleRegular.cbsRate,.112);
    assert.equal(child.engineInput.months[0].input.credits.simple.cbsRate,.015);
-   assert.equal(Math.round(child.result.credits.cbs.debit*100),1434); // (160 / 1,113 − 13,20 de ICMS − 2,50 de ISS) × 11,2%.
+   // Base de R$ 129,65 = (160 − 13,20 de ICMS) ÷ 1,113 − (50 ÷ 1,113 × 5% de ISS).
+   assert.equal(Math.round(child.result.credits.cbs.debit*100),1452); // CBS de 11,2% sobre essa base.
    assert.equal(Math.round(child.result.credits.cbs.potential*100),121); // Compras elegíveis de 12,00 menos 1,20 de ICMS do documento.
    assert.match(done.items[0].message,/bases de CBS\/IBS/);
    assert(child.result.regimes.every((regime:any)=>regime.dre.difal===0));

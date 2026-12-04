@@ -5,15 +5,23 @@ export function localTaxAmount(base, rate) {
   return amount(mul(decimal(base), decimal(rate)));
 }
 
-/** The same monthly, unrounded tax-exclusive price feeds the hybrid DAS and the consumption taxes. */
-export function revenueBeforeConsumption(input) {
+/** Extract the price before CBS/IBS. Only the output-debit calculation deducts ICMS from sales. */
+export function revenueBeforeConsumption(input, icms = 0) {
   const divisor = add(decimal(1), add(decimal(input.rates.cbs), decimal(input.rates.ibs)));
-  return {sales:div(decimal(input.salesRevenue), divisor), services:div(decimal(input.serviceRevenue), divisor)};
+  return {
+    sales: div(sub(decimal(input.salesRevenue), decimal(icms)), divisor),
+    services: div(decimal(input.serviceRevenue), divisor)
+  };
 }
 
-/** Subtract local taxes from the tax-exclusive price before calculating the output debits. */
-export function consumptionRevenue(input, icms, iss, revenue = revenueBeforeConsumption(input)) {
-  const sales = sub(revenue.sales, decimal(icms));
+/** ISS outside the DAS in a scenario that charges CBS and IBS separately. */
+export function serviceIssOutsideDas(input, serviceBase = revenueBeforeConsumption(input).services) {
+  return mul(serviceBase, decimal(input.rates.iss));
+}
+
+export function consumptionRevenue(input, icms, iss) {
+  const revenue = revenueBeforeConsumption(input, icms);
+  const sales = revenue.sales;
   const services = sub(revenue.services, decimal(iss));
   // Allocate the cent of rounding to services so the activities reconcile to
   // the single division of total revenue. Preserve returns for the quarter.
