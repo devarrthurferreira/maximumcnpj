@@ -5,7 +5,7 @@ import { calculateDifal, isPendingDifal, normalizeUf, normalizeNatureCode, sales
 import { normalizeCnpj, csvEncode } from './domain.ts';
 import { documentKind } from './lookup-domain.ts';
 import { need } from './security.ts';
-import { classifyOperationNature, normalizeOperationNature, OPERATION_CATALOG_VERSION, type CatalogOperation } from './operation-catalog.ts';
+import { classifyOperationNature, normalizeOperationNature, isIssExemptRentalNature, OPERATION_CATALOG_VERSION, type CatalogOperation } from './operation-catalog.ts';
 import { PURCHASE_SELECTION_VERSION, type PurchaseSelectionSummary } from './purchase-selection.ts';
 
 export const PURCHASE_MODE = 'PURCHASES_V1';
@@ -60,7 +60,7 @@ export function sameReportPeriod(left: any, right: any) {
 }
 export type PurchaseLine = Partial<Omit<PurchaseComponents, 'totalCents'>> & {
   document: string; documentKind: string; cnpj: string; name: string; serviceDate: string | null; quantity: string;
-  totalCents: number; balanceCents?: number; natureCode?: string; description?: string; documentSpecies?: string; operation?: SalesOperation; natureOperation?: CatalogOperation; operationVersion?: typeof OPERATION_CATALOG_VERSION; recipientUf?: string; difal?: DifalResult; anticipation?: AnticipationResult; valid: boolean; kind: 'FORNECEDOR' | 'CLIENTE'; uf: ''; reason: string | null; documentHint: string;
+  totalCents: number; balanceCents?: number; natureCode?: string; issExemptRental?: boolean; description?: string; documentSpecies?: string; operation?: SalesOperation; natureOperation?: CatalogOperation; operationVersion?: typeof OPERATION_CATALOG_VERSION; recipientUf?: string; difal?: DifalResult; anticipation?: AnticipationResult; valid: boolean; kind: 'FORNECEDOR' | 'CLIENTE'; uf: ''; reason: string | null; documentHint: string;
 };
 /** Browser parsing is only a convenience: the server validates the reduced financial payload. */
 export function compactPurchaseLine(input: any, version: PurchaseCalculationVersion = PURCHASE_CALCULATION_VERSION, mode: FinancialMode = PURCHASE_MODE, difalContext?: {issuerUf?: unknown; difalVersion?: unknown; operationVersion?: unknown; anticipationVersion?: unknown}): PurchaseLine {
@@ -89,11 +89,13 @@ export function compactPurchaseLine(input: any, version: PurchaseCalculationVers
     'Versão do catálogo de naturezas desconhecida.', 409, 'OPERATION_VERSION');
   const catalogEnabled = version === 'NET_V2' && (!difalContext || difalContext.operationVersion === OPERATION_CATALOG_VERSION);
   if (catalogEnabled) {
-    const rawNatureCode = String(input.natureCode ?? '').trim(), natureCode = normalizeOperationNature(rawNatureCode), description = String(input.description ?? '').trim();
+    const rawNatureCode = String(input.rawNatureCode ?? input.natureCode ?? '').trim(), natureCode = normalizeOperationNature(rawNatureCode), description = String(input.description ?? '').trim();
+    need(input.natureCode===undefined||normalizeOperationNature(input.natureCode)===natureCode,'Natureza normalizada divergente do relatório.');
     need(rawNatureCode.length <= 80 && description.length <= 2000, 'Natureza/descrição acima do limite.');
     // Only the server's job version selects this contract. Never accept a browser-supplied classification.
     Object.assign(salesFields, {natureCode, description, recipientUf: normalizeUf(input.recipientUf),
-      natureOperation: classifyOperationNature(natureCode), operationVersion: OPERATION_CATALOG_VERSION});
+      natureOperation: classifyOperationNature(natureCode), operationVersion: OPERATION_CATALOG_VERSION,
+      issExemptRental:mode===SALES_MODE&&isIssExemptRentalNature(rawNatureCode)});
   }
   if(mode===PURCHASE_MODE&&difalContext?.anticipationVersion!==undefined){
     need(version==='NET_V2'&&isAnticipationVersion(difalContext.anticipationVersion),'Versão da antecipação de ICMS desconhecida.',409,'ANTICIPATION_VERSION');
