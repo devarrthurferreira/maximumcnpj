@@ -769,6 +769,7 @@ export function calculateTax(rawInput) {
     const rentalMonthly=input.issExemptRentalRevenue??0;
     const taxableServiceMonthly=Math.max(0,input.serviceRevenue-rentalMonthly);
     const pureAnnualIss = taxableServiceMonthly * MONTHS * input.rates.iss;
+    if(rentalMonthly>0)add('iss.rentalExempt','ISS e locações','Locações de bens móveis sem ISS','Naturezas 90005, 90005.001 e 90005.002: ISS não incidente; no Simples, Anexo III deduzida a parcela do ISS (Resolução CGSN 140/2018).',rentalMonthly*MONTHS);
     const regularPayroll = annual.salaries * input.rates.payroll;
     const simplePayroll = input.extraPayroll * MONTHS;
     add('payroll.regular', 'Tributos e encargos', 'Encargos anuais LP/LR', `${currency(annual.salaries)} de salários × ${percent(input.rates.payroll)}`, regularPayroll);
@@ -780,8 +781,11 @@ export function calculateTax(rawInput) {
     const bandIndex = input.rbt12 !== null && input.rbt12 >= 0 ? TAX_BANDS[input.salesAnnex].findIndex((band)=>input.rbt12 <= band.ceiling) : -1;
     const salesBand = bandIndex >= 0 ? TAX_BANDS[input.salesAnnex][bandIndex] : null;
     const serviceBand = bandIndex >= 0 ? TAX_BANDS[input.serviceAnnex][bandIndex] : null;
+    // Rental of movable property uses Anexo III without its ISS share (CGSN 140/2018).
+    const rentalBand = bandIndex >= 0 ? TAX_BANDS[3][bandIndex] : null;
     const salesEffective = salesBand ? positive((rateRbt12 * salesBand.nominal - salesBand.deduction) / rateRbt12) : 0;
     const serviceEffective = serviceBand ? positive((rateRbt12 * serviceBand.nominal - serviceBand.deduction) / rateRbt12) : 0;
+    const rentalEffective = rentalBand ? positive((rateRbt12 * rentalBand.nominal - rentalBand.deduction) / rateRbt12) : 0;
     // RBT12 alone does not establish an ICMS/ISS impediment. When the user has
     // confirmed local taxes inside DAS, supplement the sixth federal band using
     // fifth-band local coefficients (CGSN 140, art. 21). No inferred exclusion.
@@ -792,29 +796,38 @@ export function calculateTax(rawInput) {
     };
     const salesLocalSupplement = localInsideSixth ? fifthLocalRate(input.salesAnnex) : 0;
     const serviceLocalSupplement = localInsideSixth ? Math.min(DAS_ISS_CAP, fifthLocalRate(input.serviceAnnex)) : 0;
+    const rentalLocalSupplement = localInsideSixth ? Math.min(DAS_ISS_CAP, fifthLocalRate(3)) : 0;
     const salesCbsEffective = salesEffective * (salesBand?.cbsShare ?? 0);
     const salesIbsEffective = salesEffective * (salesBand?.ibsShare ?? 0);
     const salesIcmsEffective = salesEffective * (salesBand?.localShare ?? 0) + salesLocalSupplement;
     const serviceIssEffective = Math.min(DAS_ISS_CAP, serviceEffective * (serviceBand?.localShare ?? 0)) + serviceLocalSupplement;
+    const rentalIssEffective = Math.min(DAS_ISS_CAP, rentalEffective * (rentalBand?.localShare ?? 0)) + rentalLocalSupplement;
     const cappedIII = input.serviceAnnex === 3 && bandIndex === 4 && serviceEffective * (serviceBand?.localShare ?? 0) > DAS_ISS_CAP;
     const cappedIV = input.serviceAnnex === 4 && bandIndex === 4 && serviceEffective * (serviceBand?.localShare ?? 0) > DAS_ISS_CAP;
     const serviceCbsEffective = cappedIII ? (serviceEffective - DAS_ISS_CAP) * .232 : cappedIV ? (serviceEffective - DAS_ISS_CAP) * .3627 : serviceEffective * (serviceBand?.cbsShare ?? 0);
     const serviceIbsEffective = cappedIII ? (serviceEffective - DAS_ISS_CAP) * .0026 : cappedIV ? (serviceEffective - DAS_ISS_CAP) * .004 : serviceEffective * (serviceBand?.ibsShare ?? 0);
+    const rentalCapped=bandIndex===4&&rentalEffective*(rentalBand?.localShare??0)>DAS_ISS_CAP;
+    const rentalCbsEffective=rentalCapped?(rentalEffective-DAS_ISS_CAP)*.232:rentalEffective*(rentalBand?.cbsShare??0);
+    const rentalIbsEffective=rentalCapped?(rentalEffective-DAS_ISS_CAP)*.0026:rentalEffective*(rentalBand?.ibsShare??0);
     const salesDas = taxableSales * (salesEffective + salesLocalSupplement);
-    const serviceDas = annual.services * (serviceEffective + serviceLocalSupplement);
+    const rentalAnnual=rentalMonthly*MONTHS;
+    const taxableServiceAnnual=taxableServiceMonthly*MONTHS;
+    const serviceDas = taxableServiceAnnual * (serviceEffective + serviceLocalSupplement) + rentalAnnual * (rentalEffective + rentalLocalSupplement);
     const icmsRemoved = input.icmsOutside ? taxableSales * salesIcmsEffective : 0;
-    const rentalDasIssExclusion = rentalMonthly * MONTHS * serviceIssEffective;
-    const issRemoved = (input.icmsOutside ? taxableServiceMonthly * MONTHS * serviceIssEffective : 0) + rentalDasIssExclusion;
+    const rentalDasIssExclusion = rentalAnnual * rentalIssEffective;
+    const issRemoved = (input.icmsOutside ? taxableServiceAnnual * serviceIssEffective : 0) + rentalDasIssExclusion;
     const pureDas = salesDas - icmsRemoved + serviceDas - issRemoved;
     const hybridSales = positiveDecimal(taxExclusive.sales);
     const hybridSalesBase = amount(hybridSales) * MONTHS;
     const hybridServiceBase = amount(taxExclusive.services) * MONTHS;
     const hybridSalesRate = salesEffective + salesLocalSupplement - salesCbsEffective - salesIbsEffective - (input.icmsOutside ? salesIcmsEffective : 0);
     const hybridServiceRate = serviceEffective + serviceLocalSupplement - serviceCbsEffective - serviceIbsEffective - (input.icmsOutside ? serviceIssEffective : 0);
-    const hybridRentalIssExclusion = input.icmsOutside ? 0 : hybridServiceBase * rentalServiceFraction * serviceIssEffective;
-    const hybridDas = positive(hybridSalesBase * hybridSalesRate + hybridServiceBase * hybridServiceRate - hybridRentalIssExclusion);
-    const cbsRemoved = hybridSalesBase * salesCbsEffective + hybridServiceBase * serviceCbsEffective;
-    const ibsRemoved = hybridSalesBase * salesIbsEffective + hybridServiceBase * serviceIbsEffective;
+    const hybridRentalBase=hybridServiceBase*rentalServiceFraction;
+    const hybridTaxableServiceBase=hybridServiceBase-hybridRentalBase;
+    const hybridRentalRate=rentalEffective+rentalLocalSupplement-rentalCbsEffective-rentalIbsEffective-rentalIssEffective;
+    const hybridDas = positive(hybridSalesBase * hybridSalesRate + hybridTaxableServiceBase * hybridServiceRate + hybridRentalBase * hybridRentalRate);
+    const cbsRemoved = hybridSalesBase * salesCbsEffective + hybridTaxableServiceBase * serviceCbsEffective + hybridRentalBase * rentalCbsEffective;
+    const ibsRemoved = hybridSalesBase * salesIbsEffective + hybridTaxableServiceBase * serviceIbsEffective + hybridRentalBase * rentalIbsEffective;
     const hybridSection = 'DAS do Simples Híbrido';
     add('hybrid.dasSalesBase', hybridSection, 'Base de vendas do DAS Híbrido',
       'Máximo(0, vendas após devoluções) ÷ (1 + CBS efetiva + IBS efetivo).', hybridSalesBase);
@@ -957,7 +970,7 @@ export function calculateTax(rawInput) {
         [
             'issRemoved',
             'ISS retirado do DAS',
-            'Se recolhimento fora do DAS: serviços anuais × ISS efetivo no DAS; caso contrário, zero.',
+            'Locação de bens móveis: Anexo III sem parcela de ISS. Demais serviços: retirada adicional de ISS quando recolhido fora do DAS.',
             issRemoved
         ],
         [
@@ -1187,7 +1200,7 @@ export function calculateTax(rawInput) {
             cbsDebit: isPure ? 'Zero: CBS incluída no DAS' : '−Débito anual de CBS',
             ibsDebit: isPure ? 'Zero: IBS incluído no DAS' : '−Débito anual de IBS',
             icmsNet: outside ? '−(débito ICMS − crédito ICMS utilizado)' : 'Zero: ICMS incluído no DAS; sem crédito externo',
-            iss: !outside ? 'Zero: ISS incluído no DAS' : isPure ? '−Serviços anuais × alíquota de ISS' : '−(Serviços anuais ÷ (1 + CBS efetiva + IBS efetivo)) × alíquota de ISS',
+            iss: !outside ? 'Zero: ISS incluído no DAS' : isPure ? '−(Serviços anuais − locações sem ISS) × alíquota de ISS' : '−((Serviços anuais − locações sem ISS) ÷ (1 + CBS efetiva + IBS efetivo)) × alíquota de ISS',
             difal: OUTGOING_DIFAL_MESSAGE,
             icmsAnticipation: !isSimple ? 'Zero: antecipação de ICMS aplicada somente ao Simples Puro e Híbrido.' : !application.purchaseAnticipation ? application.message : '−Antecipação mensal das compras interestaduais elegíveis × 12; premissa de 7,32%, deduzida uma única vez e sem crédito adicional.',
             netRevenue: 'Receita utilizada + linhas negativas de DAS, CBS, IBS, ICMS e ISS' + (hasAnticipation ? ' + antecipação de ICMS quando aplicável' : '') + '. DIFAL de saída desativado.',
