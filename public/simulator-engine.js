@@ -761,10 +761,10 @@ export function calculateTax(rawInput) {
       add('icms.operationStatus','Apuração de ICMS','Condição da apuração por operações','Natureza, UF e valores vêm dos relatórios conciliados.',p.status,'text');
     }
     const taxExclusive = revenueBeforeConsumption(input);
-    const regularMonthlyIss = serviceIssOutsideDas(input, taxableTaxExclusiveServices);
     // Locação is part of the service revenue displayed in the DRE, but never the ISS base.
     const rentalServiceFraction=input.serviceRevenue>0?(input.issExemptRentalRevenue??0)/input.serviceRevenue:0;
     const taxableTaxExclusiveServices=amount(taxExclusive.services)*(1-rentalServiceFraction);
+    const regularMonthlyIss = serviceIssOutsideDas(input, taxableTaxExclusiveServices);
     const regularAnnualIss = amount(regularMonthlyIss) * MONTHS;
     const rentalMonthly=input.issExemptRentalRevenue??0;
     const taxableServiceMonthly=Math.max(0,input.serviceRevenue-rentalMonthly);
