@@ -192,7 +192,7 @@ export function parsePurchaseMatrix(matrix, headerIndex = 0, options = {}) {
       if (cents > 100000000000) throw new Error('Total calculado acima do limite por linha.');
       if (!Number.isSafeInteger(totalCents + cents)) throw new Error('A soma dos valores excede o limite de precisão.');
       const recipientUf = normalizeUf(raw[9]);
-      const natureFields = catalogEnabled ? {natureCode, description, recipientUf, natureOperation:classifyOperationNature(natureCode), operationVersion:OPERATION_CATALOG_VERSION} : {};
+      const natureFields = catalogEnabled ? {natureCode, rawNatureCode, description, recipientUf, natureOperation:classifyOperationNature(natureCode), operationVersion:OPERATION_CATALOG_VERSION} : {};
       const financial = net ? {grossCents,...adjustments,totalCents:cents} : {totalCents:cents};
       if (net && Object.keys(components).some(field => !Number.isSafeInteger(components[field] + financial[field]))) throw new Error('A soma dos componentes excede o limite de precisão.');
       totalCents += cents;
