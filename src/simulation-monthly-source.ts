@@ -4,7 +4,7 @@ import {need} from './security.ts';
 import {exactCents, exactSignedCents, financialReportingStatus, SALES_MODE, PURCHASE_MODE, reportPeriod} from './purchase-domain.ts';
 import {summarizeDifal, normalizeUf, salesOperation} from './difal.ts';
 import {isAnticipationVersion,summarizeAnticipation} from './icms-anticipation.ts';
-import {OPERATION_CATALOG_VERSION, classifyOperationNature, normalizeOperationNature, type CatalogOperation} from './operation-catalog.ts';
+import {OPERATION_CATALOG_VERSION, classifyOperationNature, normalizeOperationNature, isIssExemptRentalNature, type CatalogOperation} from './operation-catalog.ts';
 import {sameReportCompetences} from './report-competence.ts';
 import {MONTHLY_FIELDS, type MonthlyReport} from '../public/simulator-monthly.js';
 import {summarizeIcmsOperations, type IcmsOperations} from '../public/simulator-icms.js';
@@ -22,6 +22,8 @@ const AUDIT_FIELDS = ['grossSalesCents','serviceSalesCents','salesReturnsCents',
 export type OperationAudit = Record<typeof AUDIT_FIELDS[number], number> & {natures: NatureAudit[]};
 export type OperationMonthlyReport = MonthlyReport & {
   operationVersion: typeof OPERATION_CATALOG_VERSION; operationAudit: OperationAudit;
+  /** Rental revenue, already included in serviceRevenueCents, exempt only from ISS. */
+  issExemptRentalCents?: number;
   anticipation: ReturnType<typeof summarizeAnticipation>;
   icmsOperations: IcmsOperations;
   salesSpecies: {version:'SALES_SPECIES_V1'; nfceLines:number; nfceBaseCents:number; missingLines:number; missingBaseCents:number};
@@ -61,7 +63,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
     return {sourceMonth:date.toISOString().slice(0,7),month:date.getUTCMonth()+1,
       fields:Object.fromEntries(MONTHLY_FIELDS.map(key=>[key,0])) as MonthlyReport['fields'],
       salesLines:0,purchaseLines:0,difal:null,operationVersion:OPERATION_CATALOG_VERSION,
-      operationAudit:emptyAudit(),anticipation:summarizeAnticipation([],purchaseIssuerUf),
+      operationAudit:emptyAudit(),issExemptRentalCents:0,anticipation:summarizeAnticipation([],purchaseIssuerUf),
       salesSpecies:{version:'SALES_SPECIES_V1',nfceLines:0,nfceBaseCents:0,missingLines:0,missingBaseCents:0},
       icmsOperations:summarizeIcmsOperations({sourceMonth:date.toISOString().slice(0,7),purchases:[],sales:[],issuerUf,purchaseIssuerUf})};
   });
@@ -98,6 +100,9 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
           target.fields[field]=exactSignedCents(target.fields[field]+total);
           const auditField=operation==='SERVICO_VENDA'?'serviceSalesCents':'grossSalesCents';
           audit[auditField]=exactCents(audit[auditField]+total);entry.salesCents=exactCents(entry.salesCents+total);
+          if(operation==='SERVICO_VENDA'&&isIssExemptRentalNature(row.natureCode)){
+            target.issExemptRentalCents=exactCents((target.issExemptRentalCents??0)+total);
+          }
         }else{
           audit.excludedSalesCents=exactCents(audit.excludedSalesCents+total);entry.excludedCents=exactCents(entry.excludedCents+total);
           if(operation==='NAO_CLASSIFICADA')audit.unknownSalesLines++;
