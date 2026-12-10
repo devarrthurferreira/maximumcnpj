@@ -995,3 +995,32 @@ test('calculation is deterministic, leaves input untouched and provides finite d
     if (typeof row.value === 'number') assert.ok(Number.isFinite(row.value));
   }
 });
+
+
+test('natureza de locação mantém receita mas retira somente sua parcela de ISS', () => {
+  const base={...structuredClone(EXAMPLE_INPUT),salesRevenue:0,serviceRevenue:10000,rbt12:100000};
+  const ordinary=calculateTax(base);
+  for(const exempt of [2500,10000]){
+    for(const icmsOutside of [false,true]){
+      const standard=calculateTax({...base,icmsOutside});
+      const rental=calculateTax({...base,icmsOutside,issExemptRentalRevenue:exempt});
+      const reg=id=>rental.regimes.find(item=>item.id===id);
+      const before=id=>standard.regimes.find(item=>item.id===id);
+      for(const id of ['pure','hybrid','presumed','actual']){
+        assert.equal(reg(id).dre.revenue,before(id).dre.revenue,'locação permanece na receita');
+        assert.ok(reg(id).dre.iss>=before(id).dre.iss-0.01,'ISS nunca aumenta na locação');
+      }
+      const remaining=(base.serviceRevenue-exempt)/base.serviceRevenue;
+      assert.ok(Math.abs(reg('presumed').dre.iss-before('presumed').dre.iss*remaining)<0.03);
+      assert.ok(Math.abs(reg('actual').dre.iss-before('actual').dre.iss*remaining)<0.03);
+      if(exempt===10000){
+        for(const id of ['pure','hybrid','presumed','actual'])assert.equal(reg(id).dre.iss,0);
+        assert.equal(rental.memory.find(item=>item.id==='regular.cbsIbsIss').value,0);
+        assert.equal(rental.memory.find(item=>item.id==='hybrid.cbsIbsIss').value,0);
+      }
+      assert.ok(reg('pure').dre.das>before('pure').dre.das-1000,'ISS is excluded, not whole rental revenue');
+    }
+  }
+  assert.throws(()=>calculateTax({...base,issExemptRentalRevenue:10001}),/locação|Locação/);
+  assert.equal(ordinary.regimes.find(item=>item.id==='pure').dre.revenue,120000);
+});
