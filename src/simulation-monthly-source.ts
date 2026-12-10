@@ -100,7 +100,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
           target.fields[field]=exactSignedCents(target.fields[field]+total);
           const auditField=operation==='SERVICO_VENDA'?'serviceSalesCents':'grossSalesCents';
           audit[auditField]=exactCents(audit[auditField]+total);entry.salesCents=exactCents(entry.salesCents+total);
-          if(operation==='SERVICO_VENDA'&&isIssExemptRentalNature(row.natureCode)){
+          if(operation==='SERVICO_VENDA'&&(row.issExemptRental===true||isIssExemptRentalNature(row.natureCode))){
             target.issExemptRentalCents=exactCents((target.issExemptRentalCents??0)+total);
           }
         }else{
