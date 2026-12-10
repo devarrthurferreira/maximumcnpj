@@ -456,9 +456,10 @@ function parseTaxInput(input) {
   const hasRevenueContext=input!=null&&Object.hasOwn(input,'revenueContext');
   const hasIcmsOperations=input!=null&&Object.hasOwn(input,'icmsOperations');
   const hasRegimeSelection=input!=null&&Object.hasOwn(input,'regimeSelection');
+  const hasRental=input!=null&&Object.hasOwn(input,'issExemptRentalRevenue');
   const regimeSelection=hasRegimeSelection?parseRegimeSelection(input.regimeSelection):undefined;
   const needsRbt12=requiresSimplesReference(regimeSelection);
-  strictObject(input, [...financial,...TAX_AMOUNT_FIELDS.filter(key=>key!=='rbt12'||needsRbt12||Object.hasOwn(input,'rbt12')), 'year', 'salesAnnex', 'serviceAnnex', 'icmsOutside', 'rates', 'credits', ...(hasDifal ? ['difalMonthly'] : []), ...(hasAnticipation ? ['icmsAnticipation'] : []),...(hasDifalPolicy?['difalPolicy']:[]),...(hasRevenueContext?['revenueContext']:[]),...(hasIcmsOperations?['icmsOperations']:[]),...(hasRegimeSelection?['regimeSelection']:[])]);
+  strictObject(input, [...financial,...TAX_AMOUNT_FIELDS.filter(key=>key!=='rbt12'||needsRbt12||Object.hasOwn(input,'rbt12')), 'year', 'salesAnnex', 'serviceAnnex', 'icmsOutside', 'rates', 'credits', ...(hasDifal ? ['difalMonthly'] : []), ...(hasAnticipation ? ['icmsAnticipation'] : []),...(hasDifalPolicy?['difalPolicy']:[]),...(hasRevenueContext?['revenueContext']:[]),...(hasIcmsOperations?['icmsOperations']:[]),...(hasRegimeSelection?['regimeSelection']:[]),...(hasRental?['issExemptRentalRevenue']:[])]);
   const icmsOperations=hasIcmsOperations?parseIcmsOperations(input.icmsOperations):null;
   const revenueContext=hasRevenueContext?parseRevenueContext(input.revenueContext):null;
   const difalPolicy=hasDifalPolicy?parseDifalPolicy(input.difalPolicy):null;
@@ -474,6 +475,10 @@ function parseTaxInput(input) {
   for (const key of TAX_AMOUNT_FIELDS) if(key!=='rbt12'||needsRbt12||input[key]!=null){
     if(key==='rbt12'&&input[key]===null)continue;
     if(key==='salesRevenue')checkSalesNumber(input[key],[key]);else checkNumber(input[key], VALUE_LIMIT, [key]);
+  }
+  if(hasRental){
+    checkNumber(input.issExemptRentalRevenue,VALUE_LIMIT,['issExemptRentalRevenue']);
+    if(input.issExemptRentalRevenue>input.serviceRevenue)failInput(['issExemptRentalRevenue'],'A locação sem ISS não pode exceder a receita de serviços informada.');
   }
   strictObject(input.rates, RATE_FIELDS, ['rates']);
   for (const key of RATE_FIELDS) checkNumber(input.rates[key], 1, ['rates', key]);
@@ -756,9 +761,14 @@ export function calculateTax(rawInput) {
       add('icms.operationStatus','Apuração de ICMS','Condição da apuração por operações','Natureza, UF e valores vêm dos relatórios conciliados.',p.status,'text');
     }
     const taxExclusive = revenueBeforeConsumption(input);
-    const regularMonthlyIss = serviceIssOutsideDas(input, taxExclusive.services);
+    const regularMonthlyIss = serviceIssOutsideDas(input, taxableTaxExclusiveServices);
+    // Locação is part of the service revenue displayed in the DRE, but never the ISS base.
+    const rentalServiceFraction=input.serviceRevenue>0?(input.issExemptRentalRevenue??0)/input.serviceRevenue:0;
+    const taxableTaxExclusiveServices=amount(taxExclusive.services)*(1-rentalServiceFraction);
     const regularAnnualIss = amount(regularMonthlyIss) * MONTHS;
-    const pureAnnualIss = annual.services * input.rates.iss;
+    const rentalMonthly=input.issExemptRentalRevenue??0;
+    const taxableServiceMonthly=Math.max(0,input.serviceRevenue-rentalMonthly);
+    const pureAnnualIss = taxableServiceMonthly * MONTHS * input.rates.iss;
     const regularPayroll = annual.salaries * input.rates.payroll;
     const simplePayroll = input.extraPayroll * MONTHS;
     add('payroll.regular', 'Tributos e encargos', 'Encargos anuais LP/LR', `${currency(annual.salaries)} de salários × ${percent(input.rates.payroll)}`, regularPayroll);
@@ -793,14 +803,16 @@ export function calculateTax(rawInput) {
     const salesDas = taxableSales * (salesEffective + salesLocalSupplement);
     const serviceDas = annual.services * (serviceEffective + serviceLocalSupplement);
     const icmsRemoved = input.icmsOutside ? taxableSales * salesIcmsEffective : 0;
-    const issRemoved = input.icmsOutside ? annual.services * serviceIssEffective : 0;
+    const rentalDasIssExclusion = rentalMonthly * MONTHS * serviceIssEffective;
+    const issRemoved = (input.icmsOutside ? taxableServiceMonthly * MONTHS * serviceIssEffective : 0) + rentalDasIssExclusion;
     const pureDas = salesDas - icmsRemoved + serviceDas - issRemoved;
     const hybridSales = positiveDecimal(taxExclusive.sales);
     const hybridSalesBase = amount(hybridSales) * MONTHS;
     const hybridServiceBase = amount(taxExclusive.services) * MONTHS;
     const hybridSalesRate = salesEffective + salesLocalSupplement - salesCbsEffective - salesIbsEffective - (input.icmsOutside ? salesIcmsEffective : 0);
     const hybridServiceRate = serviceEffective + serviceLocalSupplement - serviceCbsEffective - serviceIbsEffective - (input.icmsOutside ? serviceIssEffective : 0);
-    const hybridDas = positive(hybridSalesBase * hybridSalesRate + hybridServiceBase * hybridServiceRate);
+    const hybridRentalIssExclusion = input.icmsOutside ? 0 : hybridServiceBase * rentalServiceFraction * serviceIssEffective;
+    const hybridDas = positive(hybridSalesBase * hybridSalesRate + hybridServiceBase * hybridServiceRate - hybridRentalIssExclusion);
     const cbsRemoved = hybridSalesBase * salesCbsEffective + hybridServiceBase * serviceCbsEffective;
     const ibsRemoved = hybridSalesBase * salesIbsEffective + hybridServiceBase * serviceIbsEffective;
     const hybridSection = 'DAS do Simples Híbrido';
@@ -822,7 +834,7 @@ export function calculateTax(rawInput) {
       add('presumed.serviceRevenueAfterDebits', 'Lucro Presumido', 'Receita de serviços para a presunção', 'Receita de serviços menos os débitos de CBS e IBS atribuídos aos serviços. ' + allocation, presumedRevenues.presumedServiceRevenue * MONTHS);
     }
     const hybridIcms = input.icmsOutside ? decimal(monthlyIcms) : mul(hybridSales, decimal(salesIcmsEffective));
-    const hybridIss = input.icmsOutside ? regularMonthlyIss : mul(taxExclusive.services, decimal(serviceIssEffective));
+    const hybridIss = input.icmsOutside ? regularMonthlyIss : mul(decimal(taxableTaxExclusiveServices), decimal(serviceIssEffective));
     const hybridBasis = consumptionRevenue(input, exact(hybridIcms), exact(hybridIss));
     const hasRegularRegime = regimeSelection.selected.some(id => id === 'presumed' || id === 'actual');
     credits.cbs = apportion(regularBasis.cbs * MONTHS, cbsPotential);
@@ -1332,7 +1344,8 @@ export function draftToInput(draft, difalProjection = null, anticipationProjecti
     const hasIcmsOutside=Object.hasOwn(draft,'icmsOutside');
     const hasRegimeSelection=Object.hasOwn(draft,'regimeSelection');
     const hasCbsIbsPercent=Object.hasOwn(draft,'cbsIbsPercent');
-    strictObject(draft, ['year','salesAnnex','serviceAnnex','values',...(explicitRbt12?['rbt12']:[]),...(hasDifalPolicy?['difalPolicy']:[]),...(hasIcmsOutside?['icmsOutside']:[]),...(hasRegimeSelection?['regimeSelection']:[]),...(hasCbsIbsPercent?['cbsIbsPercent']:[])]);
+    const hasRental=Object.hasOwn(draft,'issExemptRentalRevenue');
+    strictObject(draft, ['year','salesAnnex','serviceAnnex','values',...(explicitRbt12?['rbt12']:[]),...(hasDifalPolicy?['difalPolicy']:[]),...(hasIcmsOutside?['icmsOutside']:[]),...(hasRegimeSelection?['regimeSelection']:[]),...(hasCbsIbsPercent?['cbsIbsPercent']:[]),...(hasRental?['issExemptRentalRevenue']:[])]);
     const cbsIbsPercent=hasCbsIbsPercent?parseCbsIbsPercent(draft.cbsIbsPercent):100;
     const regimeSelection=hasRegimeSelection?parseRegimeSelection(draft.regimeSelection):undefined,needsRbt12=requiresSimplesReference(regimeSelection);
     if(hasIcmsOutside&&typeof draft.icmsOutside!=='boolean')failInput(['icmsOutside'],'Informe uma opção válida.');
@@ -1346,6 +1359,10 @@ export function draftToInput(draft, difalProjection = null, anticipationProjecti
       if(key==='salesRevenue')checkSalesNumber(draft.values[key],['values',key]);else checkNumber(draft.values[key], VALUE_LIMIT, ['values', key]);
     }
     const values = draft.values;
+    if(hasRental){
+      checkNumber(draft.issExemptRentalRevenue,VALUE_LIMIT,['issExemptRentalRevenue']);
+      if(draft.issExemptRentalRevenue>values.serviceRevenue)failInput(['issExemptRentalRevenue'],'Locação não pode exceder a receita de serviços.');
+    }
     if(explicitRbt12&&draft.rbt12!==null&&(needsRbt12||draft.rbt12!=null))checkNumber(draft.rbt12, VALUE_LIMIT, ['rbt12']);
     // Only the historical draft without a regime selection keeps its old estimate.
     // Current analyses preserve an omitted reference as null, never as zero.
@@ -1365,7 +1382,7 @@ export function draftToInput(draft, difalProjection = null, anticipationProjecti
       if (Object.hasOwn(anticipationProjection,'ratePercent') && anticipationProjection.ratePercent !== 7.32) throw new TypeError('Percentual da antecipação de ICMS inválido.');
     }
     return taxInputSchema.parse({
-      ...values, year: draft.year, salesAnnex: draft.salesAnnex, serviceAnnex: draft.serviceAnnex,
+      ...values, ...(hasRental?{issExemptRentalRevenue:draft.issExemptRentalRevenue}:{}), year: draft.year, salesAnnex: draft.salesAnnex, serviceAnnex: draft.serviceAnnex,
       ...(hasDifalPolicy?{difalPolicy}:{}),
       ...(hasRegimeSelection?{regimeSelection}:{}),
       ...(revenueContext===null?{}:{revenueContext:parseRevenueContext(revenueContext)}),
