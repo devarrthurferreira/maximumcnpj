@@ -134,7 +134,7 @@ test('Saída desativada conserva receita; entrada com CNPJ exclui CPF, arredonda
 
 test('locação 90005, 90005.001 e 90005.002 não sofre ISS, mas segue na receita de serviços',()=>{
   const purchases=report([row('1102',100)]);
-  const sales=report([row('9000',10000),row('9000',20000,{issExemptRental:true}),row('9000',30000,{issExemptRental:true}),row('9000',40000,{issExemptRental:true})]);
+  const sales=report([row('9000',10000),row('90005',20000),row('90005.001',30000),row('90005.002',40000)]);
   const month=selectOperationMonths(purchases,sales,'MG')![0];
   assert.equal(month.fields.serviceRevenueCents,100000);
   assert.equal(month.issExemptRentalCents,90000);
