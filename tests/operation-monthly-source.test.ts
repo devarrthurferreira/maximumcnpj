@@ -130,3 +130,20 @@ test('Saída desativada conserva receita; entrada com CNPJ exclui CPF, arredonda
   assert.equal(pending.anticipation.pendingLines,4);assert.equal(pending.anticipation.amountCents,0);
   assert.equal(pending.difal.amountCents,0);
 });
+
+
+test('locação 90005, 90005.001 e 90005.002 não sofre ISS, mas segue na receita de serviços',()=>{
+  const purchases=report([row('1102',100)]);
+  const sales=report([row('9000',10000),row('9000',20000,{issExemptRental:true}),row('9000',30000,{issExemptRental:true}),row('9000',40000,{issExemptRental:true})]);
+  const month=selectOperationMonths(purchases,sales,'MG')![0];
+  assert.equal(month.fields.serviceRevenueCents,100000);
+  assert.equal(month.issExemptRentalCents,90000);
+  const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:100000,
+    values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
+  const calc=calculateMonthlySimulation(draft,[month],[baselineMonth(month)],'rental-nature');
+  assert.equal(calc.result.annualRevenue,1000);
+  assert.equal(calc.result.monthlyResults[0].engineInput.issExemptRentalRevenue,900);
+  for(const regime of calc.result.regimes.filter(x=>x.available))assert.equal(regime.dre.services,1000);
+  const tooLow=baselineMonth(month);tooLow.values.serviceRevenue=500;
+  assert.throws(()=>calculateMonthlySimulation(draft,[month],[tooLow],'rental-nature'),/locação/);
+});
