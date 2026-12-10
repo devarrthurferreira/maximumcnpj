@@ -192,7 +192,10 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   const revenueContext={version:REVENUE_CONTEXT_VERSION,method:'ACTUAL_REPORT_MONTHS',revenueCents,sourceMonths:reports.map(row=>row.sourceMonth),
     ...(positiveRevenueCents===revenueCents?{}:{positiveRevenueCents})};
   const monthlyResults=prepared.map(({row,index,groups,values})=>{
-    const d={...draft,...(rbt12Schedule?{rbt12:rbt12Schedule.rows[index].status==='CONFIRMED'?rbt12Schedule.rows[index].rbt12Cents/100:null}:{}),values},difal={version:'DIFAL_DRE_V1',monthlyCents:0,annualCents:0,
+    const rentalCents=row.issExemptRentalCents??0;
+    check(Number.isSafeInteger(rentalCents)&&rentalCents>=0&&rentalCents<=row.fields.serviceRevenueCents,'Receita de locação sem ISS inválida no relatório.');
+    check(asCents(values.serviceRevenue)>=rentalCents,'A receita de serviços ajustada não pode ficar abaixo da locação sem ISS importada.');
+    const d={...draft,...(rentalCents?{issExemptRentalRevenue:rentalCents/100}:{}),...(rbt12Schedule?{rbt12:rbt12Schedule.rows[index].status==='CONFIRMED'?rbt12Schedule.rows[index].rbt12Cents/100:null}:{}),values},difal={version:'DIFAL_DRE_V1',monthlyCents:0,annualCents:0,
       sourceAmountCents:0,reportMonths:1,pendingLines:0};
     const anticipation=row.anticipation?{version:'ICMS_ANTICIPATION_DRE_V1',monthlyCents:row.anticipation.amountCents,annualCents:row.anticipation.amountCents*12,
       sourceAmountCents:row.anticipation.amountCents,sourceBaseCents:row.anticipation.baseCents,reportMonths:1,pendingLines:row.anticipation.pendingLines}:null;
