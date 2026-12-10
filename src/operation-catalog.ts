@@ -25,7 +25,7 @@ export function normalizeOperationNature(value: unknown): string {
 /** Unknown codes remain explicit and are never inferred from product descriptions. */
 /** Strict ISS exclusion for pure movable-property rental nature codes. Never exclude sibling 9000 service codes. */
 export function isIssExemptRentalNature(value: unknown): boolean {
-  return /^90005(?:\\.(?:001|002))?$/.test(String(value ?? '').trim());
+  return /^90005(?:\.(?:001|002))?$/.test(String(value ?? '').trim());
 }
 export function classifyOperationNature(value: unknown): CatalogOperation {
   return operations.get(normalizeOperationNature(value)) ?? 'NAO_CLASSIFICADA';
