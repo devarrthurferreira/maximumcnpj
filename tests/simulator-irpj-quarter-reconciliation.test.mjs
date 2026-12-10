@@ -34,17 +34,17 @@ test('quarterly normal, additional and movement reconcile without summing monthl
   assert.equal(p.irpjReconciliation.version,'IRPJ_RECONCILIATION_V2');
   assert.deepEqual(p.irpjReconciliation.rows.map(item=>item.key),QUARTERLY_IRPJ_RECONCILIATION_KEYS);
   assert.equal(checked.status,'CONFIRMED');assert.equal(checked.closure.available,true);
-  assert.deepEqual(Object.values(checked.values),[81627.20,60000,60000,21627.20,12244.08,2162.72,14406.80,0,14406.80]);
-  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed,[6122.04,12366.12,14406.80]);
-  assert.deepEqual(row(p,'irpjCurrentMovement').monthlyValues.presumed,[6122.04,6244.08,2040.68]);
-  assert.deepEqual(row(p,'irpjBasic').monthlyValues.presumed,[-6122.04,-4897.63,-1224.41]);
-  assert.deepEqual(row(p,'irpjAdditional').monthlyValues.presumed,[0,-1346.45,-816.27]);
-  assert.deepEqual(row(p,'irpj').monthlyValues.presumed,[-6122.04,-6244.08,-2040.68]);
+  assert.deepEqual(Object.values(checked.values),[82102.1328,60000,60000,22102.1328,12315.32,2210.21,14525.53,0,14525.53]);
+  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed,[6157.66,12472.98,14525.53]);
+  assert.deepEqual(row(p,'irpjCurrentMovement').monthlyValues.presumed,[6157.66,6315.32,2052.55]);
+  assert.deepEqual(row(p,'irpjBasic').monthlyValues.presumed,[-6157.66,-4926.13,-1231.53]);
+  assert.deepEqual(row(p,'irpjAdditional').monthlyValues.presumed,[0,-1389.19,-821.02]);
+  assert.deepEqual(row(p,'irpj').monthlyValues.presumed,[-6157.66,-6315.32,-2052.55]);
   assert.match(p.irpjReconciliation.note,/Não some os acumulados mensais/);
   const keys=unifiedDreRows(p).map(item=>item.key);
   assert(keys.includes('irpj'),'O IRPJ está distribuído no resultado da DRE e no quadro de impostos.');
   const taxes=p.taxStatement.rows.filter(item=>item.key==='irpj');assert.equal(taxes.length,1);
-  assert.deepEqual(taxes[0].monthlyValues.presumed,[6122.04,6244.08,2040.68]);assert.equal(taxes[0].values.presumed,14406.80);
+  assert.deepEqual(taxes[0].monthlyValues.presumed,[6157.66,6315.32,2052.55]);assert.equal(taxes[0].values.presumed,14525.53);
   for(const key of ['irpjBasic','irpjAdditional',...QUARTERLY_IRPJ_RECONCILIATION_KEYS])assert.equal(keys.filter(value=>value===key).length,1);
   assert.equal(keys.filter(value=>value==='taxesDeduction').length,0);
   assert.deepEqual(saved,before);
@@ -111,11 +111,11 @@ test('partial quarter uses the full quarterly limit and missing months stay miss
   const saved=irpjQuarterlyFixture({sales:[1000000,100000],rents:[],months:[1,3]}),p=presentation(saved);
   const checked=reconcileIrpj(saved.result,'presumed');
   assert.equal(checked.available,true);assert.equal(checked.status,'PROVISIONAL');assert.equal(checked.closure.taxes,null);
-  assert.equal(checked.values.irpjAdditionalLimit,60000);assert.equal(checked.values.irpjAdditionalAssessed,2067.38);
+  assert.equal(checked.values.irpjAdditionalLimit,60000);assert.equal(checked.values.irpjAdditionalAssessed,2114.32);
   assert.deepEqual(p.months.map(value=>value.sourceMonth),['2025-01','2025-03']);
   assert.equal(row(p,'irpjTaxBase').monthlyValues.presumed.length,2);
   const jan=reconcileIrpj(saved.result,'presumed',{sourceMonth:'2025-01'});
-  assert.equal(jan.values.irpjAdditionalLimit,60000);assert.equal(jan.values.irpjAdditionalAssessed,1333.98);
+  assert.equal(jan.values.irpjAdditionalLimit,60000);assert.equal(jan.values.irpjAdditionalAssessed,1376.65);
   assert.equal(reconcileIrpj(saved.result,'presumed',{sourceMonth:'2025-02'}).available,false);
   assert.match(p.irpjReconciliation.frames.presumed.period.reason,/fechamento incompleto/);
 });
@@ -161,11 +161,11 @@ test('December proves the proportional annual reduction against the saved monthl
 test('uniform projection reads each quarterly movement instead of dividing annual tax by twelve',()=>{
   const seed=irpjQuarterlyFixture(),draft={...seed.draft,values:{...seed.draft.values,serviceRevenue:87500,rent:45150}};
   const result=calculateSimulation(draft),calendar=buildMonthlyDre(result,2027),p=buildDrePresentation({result,draft,calendar});
-  assert.equal(reconcileIrpj(result,'presumed').values.irpjTotalAssessed,51898.12);
-  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-02'}).values.irpjCurrentMovement,3794.90);
-  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-03'}).values.irpjCurrentMovement,5384.72);
-  assert.deepEqual(row(p,'irpj').monthlyValues.presumed.slice(0,3),[-3794.91,-3794.90,-5384.72]);
-  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed.slice(0,3),[3794.91,7589.81,12974.53]);
+  assert.equal(reconcileIrpj(result,'presumed').values.irpjTotalAssessed,52417.20);
+  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-02'}).values.irpjCurrentMovement,3820.86);
+  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-03'}).values.irpjCurrentMovement,5462.58);
+  assert.deepEqual(row(p,'irpj').monthlyValues.presumed.slice(0,3),[-3820.86,-3820.86,-5462.58]);
+  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed.slice(0,3),[3820.86,7641.72,13104.30]);
   assert.notEqual(row(p,'irpj').monthlyValues.presumed[1],row(p,'irpj').values.presumed/12);
 });
 
@@ -275,7 +275,7 @@ test('the independent IRPJ proof rejects an altered CSLL schedule or an omitted 
   const {result} = irpjQuarterlyFixture({sales:[556500,556500,556500],rents:[]});
   const checked = reconcileIrpj(result,'presumed');
   assert.equal(checked.available,true,checked.reason);
-  assert.equal(checked.values.irpjTotalAssessed,26148.50);
+  assert.equal(checked.values.irpjTotalAssessed,26335.55);
   for (const corrupt of [
     r=>{r.incomeTaxAssessment.regimes.presumed.periods[0].lc224.upliftRates.csllByMonth[1].rate=.2;},
     r=>{delete r.incomeTaxAssessment.presumptionIncreasePolicy;}

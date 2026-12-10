@@ -347,13 +347,13 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.notEqual(childId,oldChild._id);assert.equal(child.parentSimulationId,oldChild._id);
    assert.equal(done.items[0].originalId,oldChild._id,'A família usa a revisão automática mais recente.');
    assert.equal(child.reprocessing.version,REPROCESS_VERSION);
-   assert.equal(child.engineInput.months[0].input.rates.cbs,.112);
-   assert.equal(child.engineInput.months[0].input.credits.regular.cbsRate,.112);
-   assert.equal(child.engineInput.months[0].input.credits.simpleRegular.cbsRate,.112);
+   assert.equal(child.engineInput.months[0].input.rates.cbs,.104);
+   assert.equal(child.engineInput.months[0].input.credits.regular.cbsRate,.104);
+   assert.equal(child.engineInput.months[0].input.credits.simpleRegular.cbsRate,.104);
    assert.equal(child.engineInput.months[0].input.credits.simple.cbsRate,.015);
-   // Base de R$ 129,65 = (160 − 13,20 de ICMS) ÷ 1,113 − (50 ÷ 1,113 × 5% de ISS).
-   assert.equal(Math.round(child.result.credits.cbs.debit*100),1452); // CBS de 11,2% sobre essa base.
-   assert.equal(Math.round(child.result.credits.cbs.potential*100),121); // Compras elegíveis de 12,00 menos 1,20 de ICMS do documento.
+   // Base de R$ 130,59 = (160 − 13,20 de ICMS) ÷ 1,105 − (50 ÷ 1,105 × 5% de ISS).
+   assert.equal(Math.round(child.result.credits.cbs.debit*100),1358); // CBS de 10,4% sobre essa base.
+   assert.equal(Math.round(child.result.credits.cbs.potential*100),112); // Compras elegíveis de 12,00 menos 1,20 de ICMS do documento.
    assert.match(done.items[0].message,/bases de CBS\/IBS/);
    assert(child.result.regimes.every((regime:any)=>regime.dre.difal===0));
    assert.deepEqual(await simulations.findOne(scope({_id:original._id})),original);
@@ -391,7 +391,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    const done=await finish();assert.equal(done.total,1);
    assert.equal(done.items[0].originalId,chosen._id);
    const childId=reprocessedSimulationId(scope().workspaceId,chosen._id),child=await getSimulation(childId);
-   assert.equal(child.engineInput.months[0].input.rates.cbs,.112);
+   assert.equal(child.engineInput.months[0].input.rates.cbs,.104);
    assert.equal((await getAnalysis(opened.analysis.id,{summary:true})).analysis.currentSimulation.id,childId);
    assert.equal(await simulations.countDocuments(scope({_id:{$in:frozen.map(old=>old._id)}})),0,'Somente o resultado atual fica armazenado após a publicação.');
    await reprocessSimulations(operator,{});assert.equal((await simulationReprocessingStatus()).total,1);

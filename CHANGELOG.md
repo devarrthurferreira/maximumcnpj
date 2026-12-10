@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.69.0] - 2026-12-10
+
+- Atualiza a referência total de CBS e IBS para 10,50%, com CBS de 10,40% e IBS de 0,10%, nas novas simulações e DREs.
+- Aplica a nova referência às opções de redução de saída e aos créditos dos fornecedores sujeitos às alíquotas regulares. A tela, o CSV, a impressão e o PDF apresentam as taxas capturadas no cenário.
+- Versiona o modelo de cálculo e mantém as DREs anteriores fora de uma nova migração automática pela mudança de alíquota.
+
 ## [0.68.0] - 2026-12-04
 
 - A DRE passa a reconhecer o crédito gerado pelas compras no Simples Híbrido, Lucro Presumido e Lucro Real. A linha CBS/IBS Crédito exibe o mesmo valor nos três regimes, na tela, no CSV, na impressão e no PDF.

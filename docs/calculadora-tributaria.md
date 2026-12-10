@@ -38,6 +38,8 @@ Essas taxas/bases são hipóteses do simulador. Classificar um fornecedor como f
 
 Na v0.64.0, o motor usa as referências de CBS de 11,20% e IBS de 0,10% adotadas na v0.63.0. O acréscimo dos coeficientes do Lucro Presumido para o excedente de R$ 5 milhões anuais segue a vigência de cada tributo no ano do cenário. [Memória de IRPJ e CSLL](irpj-adicional.md).
 
+Desde a v0.69.0, a referência total de CBS e IBS é **10,50%**, sendo CBS de **10,40%** e IBS de **0,10%**. As reduções de saída são aplicadas proporcionalmente aos dois tributos, e os créditos regulares usam essa mesma referência. A mudança vale para novos cálculos; as DREs publicadas mantêm os parâmetros e valores da emissão.
+
 ## Referências e validação
 
 Fontes normativas originais em `TAX_SOURCES`: LC214/2025 consolidada (anexos XVIII–XXII e arts.47/344/347), LC123/2006, LC87/1996, Lei9.249/1995, LC224/2025 e Lei9.718/1998. A integração inicial usava CBS de 9,11%. Na v0.46.0, as simulações passaram a usar 11,3% como premissa solicitada, conforme referência calculada pelo TCU em 28/10/2026, ainda sujeita à fixação pelo Senado. Esse cenário não aplica automaticamente o redutor transitório de 0,1 ponto percentual de 2027/2028. As taxas, inclusive o crédito SN de 1,5%+0,02%, permanecem premissas do modelo, sem homologação como taxas oficiais universais. A memória e os avisos identificam as taxas efetivas de cada cálculo; snapshots antigos preservam seus parâmetros.

@@ -135,7 +135,7 @@ class DrePdfTests(unittest.TestCase):
             self.assertEqual(len(letterheads), 1)
             self.assertNotIn('Resumo dos resultados', document[0].get_text())
             self.assertIn('Impostos e indicadores', document[0].get_text())
-            self.assertIn('CBS/IBS do cenário: 11,30%', document[0].get_text())
+            self.assertIn('CBS/IBS do cenário: 10,50%', document[0].get_text())
             note_title = 'OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA'
             first_page = normalized(document[0].get_text())
             self.assertEqual(first_page.count(note_title), 1)
@@ -265,12 +265,12 @@ s.monthlyDre=buildMonthlyDre(s.result,s.year,s.rbt12Manual,s.reportPeriod);s.mod
 s.annualRevenue=s.result.annualRevenue;s.bestRegimeId=s.result.bestRegimeId;
 process.stdout.write(JSON.stringify(s));
 """
-        for retained, expected in ((100, '11,30% (CBS 11,20% + IBS 0,10%)'),
+        for retained, expected in ((100, '10,50% (CBS 10,40% + IBS 0,10%)'),
                                    (0, '0,00% (CBS 0,00% + IBS 0,00%)'),
-                                   (30, '3,39% (CBS 3,36% + IBS 0,03%)'),
-                                   (40, '4,52% (CBS 4,48% + IBS 0,04%)'),
-                                   (60, '6,78% (CBS 6,72% + IBS 0,06%)'),
-                                   (70, '7,91% (CBS 7,84% + IBS 0,07%)')):
+                                   (30, '3,15% (CBS 3,12% + IBS 0,03%)'),
+                                   (40, '4,20% (CBS 4,16% + IBS 0,04%)'),
+                                   (60, '6,30% (CBS 6,24% + IBS 0,06%)'),
+                                   (70, '7,35% (CBS 7,28% + IBS 0,07%)')):
             with self.subTest(retained=retained):
                 saved = json.loads(subprocess.run(['node', '--input-type=module', '-e', script, str(retained)], cwd=ROOT,
                                                  capture_output=True, text=True, check=True, timeout=30).stdout)

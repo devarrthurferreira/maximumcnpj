@@ -15,7 +15,7 @@ import {REGIME_IDS,REGIME_LABELS,parseRegimeSelection,resolveRegimeSelection,req
 export const CALCULATOR_SOURCE_COMMIT = 'd60e8bc3b2edcc2ebd4ff11cf584689f01d0d381';
 
 export const DEFAULT_RATES = {
-    cbs: 0.112,
+    cbs: 0.104,
     ibs: 0.001,
     icms: 0.18,
     iss: 0.05,
@@ -686,7 +686,7 @@ export function calculateTax(rawInput) {
       input.rates.cbs === Math.round(DEFAULT_RATES.cbs * percent * 1e6) / 1e8 &&
       input.rates.ibs === Math.round(DEFAULT_RATES.ibs * percent * 1e6) / 1e8);
     if (selectedReduction) add('rate.cbsIbsReduction', 'Premissas', 'Redução de CBS/IBS na receita',
-      'Parcela reduzida da referência CBS 11,20% e IBS 0,10%. O divisor e os débitos usam as alíquotas efetivas da seleção.',
+      `Parcela reduzida da referência CBS ${percent(DEFAULT_RATES.cbs)} e IBS ${percent(DEFAULT_RATES.ibs)}. O divisor e os débitos usam as alíquotas efetivas da seleção.`,
       (100 - selectedReduction.percent) / 100, 'percent');
     for (const key of Object.keys(annual))add(`annual.${key}`, 'Valores anuais', DRE_LABELS[key], `${currency(annual[key] / MONTHS)} por mês × ${MONTHS}`, annual[key]);
     add('annual.revenue', 'Valores anuais', 'Receita total anual', 'Receita anual de serviços + receita anual de vendas', revenue);
@@ -1237,7 +1237,7 @@ export function calculateTax(rawInput) {
     const ranked = revenue > 0 ? regimes.filter((item)=>item.available).sort((a, b)=>b.annualProfit - a.annualProfit) : [];
     const bestRegimeId = ranked[0]?.id ?? null;
     const difference = ranked.length > 1 ? ranked[0].annualProfit - ranked[ranked.length - 1].annualProfit : 0;
-    warn('model-period', 'info', 'Cenário de 2027/2028', `O ano selecionado é ${input.year}. As partilhas pertencem a 2027/2028. CBS de ${percent(input.rates.cbs)} e IBS de ${percent(input.rates.ibs)} são premissas deste cenário. A referência da Maximum antes das reduções é CBS 11,20% e IBS 0,10%. As premissas do cenário não confirmam alíquotas oficiais definitivas ou enquadramento fiscal.`);
+    warn('model-period', 'info', 'Cenário de 2027/2028', `O ano selecionado é ${input.year}. As partilhas pertencem a 2027/2028. CBS de ${percent(input.rates.cbs)} e IBS de ${percent(input.rates.ibs)} são premissas deste cenário. A referência da Maximum antes das reduções é CBS ${percent(DEFAULT_RATES.cbs)} e IBS ${percent(DEFAULT_RATES.ibs)}. As premissas do cenário não confirmam alíquotas oficiais definitivas ou enquadramento fiscal.`);
     warn('icms-assumption', 'info',icmsProjection?'ICMS por natureza e UF':'Utilização da alíquota padrão de ICMS',icmsProjection?'Premissa gerencial: 18% nas operações internas e 12% nas interestaduais com UFs confirmadas. Devoluções de venda reduzem o débito; somente compras elegíveis compõem o crédito potencial. Serviços 8000 não geram crédito. A alíquota e a base efetivas da nota precisam de conferência; 12% não é alíquota universal.':`O padrão da simulação é 18% nas vendas e nas compras/CMV de não optantes; o cenário usa ${percent(input.rates.icms)}. A mesma taxa gera débito e crédito potencial somente com ICMS fora do DAS. Não representa alíquota única nacional. Créditos dependem das operações e documentos fiscais.`);
     if(icmsProjection?.salesAdjustmentCents)warn('icms-sales-adjustment','info','Ajuste de receita com a composição de UFs da origem','O ajuste manual altera a base bruta de vendas pela proporção das bases internas e interestaduais importadas, com arredondamento no total da competência. Sem ajuste, conserva o arredondamento por linha. Devoluções e créditos dos documentos permanecem preservados.');
     if(icmsProjection?.grossSalesFloorApplied)warn('icms-sales-base-floor','warning','Base de ICMS limitada a zero','O ajuste manual deixou a base bruta reconstruída de ICMS abaixo de zero. A base de vendas usa zero, com receita e ajuste integralmente preservados na DRE. A análise continua disponível para conferência.');

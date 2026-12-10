@@ -95,8 +95,8 @@ test('devoluções maiores que vendas mantêm receita negativa, mostram débito 
   assert.equal(out.result.annualRevenue,-1500);assert(out.result.regimes.every(row=>row.available));
   const regime=out.result.regimes.find(row=>row.id==='actual');
   assert.equal(regime.dre.revenue,-1500);assert.equal(regime.dre.cmv,-2000);
-  // Compras interestaduais geram (2.000 − 240) × 11,30% mesmo sem débito nas vendas.
-  assert.equal(Math.round(regime.dre.netProfit*100),-330112);
+  // Compras interestaduais geram (2.000 − 240) × 10,50% mesmo sem débito nas vendas.
+  assert.equal(Math.round(regime.dre.netProfit*100),-331520);
   assert.equal(regime.dre.cbsUsed+regime.dre.ibsUsed,0);
   assert.equal(regime.dre.icmsUsed,0);assert.equal(regime.dre.icmsBalance,240);
   assert(out.result.warnings.some(row=>row.code==='icms-return-debit-floor'));
@@ -186,10 +186,10 @@ test('mensal e anual somam créditos por competência e preservam fonte e ajuste
   // Em cada competência, R$ 3.000 de vendas menos R$ 300 de devoluções.
   // ICMS da saída após devoluções = 420 − 42; crédito de compra de 114 não reduz essa exclusão.
   for(const month of computed.result.monthlyResults){
-    assert.equal(month.result.memory.find(item=>item.id==='regular.cbsIbsBase').value,2086.25);
+    assert.equal(month.result.memory.find(item=>item.id==='regular.cbsIbsBase').value,2101.36);
     for(const regime of month.result.regimes.filter(item=>item.id==='presumed'||item.id==='actual')){
-      assert.equal(regime.dre.cbsDebit,-233.66);
-      assert.equal(regime.dre.ibsDebit,-2.09);
+      assert.equal(regime.dre.cbsDebit,-218.54);
+      assert.equal(regime.dre.ibsDebit,-2.10);
     }
   }
   assert.deepEqual(reports,before);

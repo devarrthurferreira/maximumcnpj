@@ -137,11 +137,11 @@ process.stdout.write(JSON.stringify(saved));
         checked = reconcile_irpj(saved['result'], 'presumed')
         self.assertTrue(checked['available'])
         self.assertEqual(checked['status'], 'CONFIRMED')
-        self.assertEqual(list(checked['values'].values()), [81627.2, 60000, 60000, 21627.2, 12244.08, 2162.72, 14406.80, 0, 14406.80])
+        self.assertEqual(list(checked['values'].values()), [82102.1328, 60000, 60000, 22102.1328, 12315.32, 2210.21, 14525.53, 0, 14525.53])
         view = model(saved)
         regime = next(row for row in view.regimes if row['id'] == 'presumed')
-        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [6122.04, 12366.12, 14406.80])
-        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-6122.04, -6244.08, -2040.68])
+        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [6157.66, 12472.98, 14525.53])
+        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-6157.66, -6315.32, -2052.55])
         self.assertAlmostEqual(sum(view.value(regime, 'irpj', index) for index in range(3)), regime['dre']['irpj'])
         self.assertEqual(saved, before)
 
@@ -151,9 +151,9 @@ process.stdout.write(JSON.stringify(saved));
         self.assertTrue(checked['available'], checked['reason'])
         period = result['incomeTaxAssessment']['regimes']['presumed']['periods'][0]
         activities = [(row['presumedSalesRevenue'], row['presumedServiceRevenue']) for row in period['inputs']]
-        self.assertEqual(activities, [(916.75, 903.55), (-300, 934.01)])
-        self.assertEqual(checked['values']['irpjTaxBase'], 637.3592)
-        self.assertEqual(period['provision']['csllCents'], 5958)
+        self.assertEqual(activities, [(922.08, 909.73), (-300, 938.23)])
+        self.assertEqual(checked['values']['irpjTaxBase'], 641.1136)
+        self.assertEqual(period['provision']['csllCents'], 5994)
         for corruption in ('debit', 'allocation', 'netEvidence', 'oldBasis'):
             altered = copy.deepcopy(result)
             first = altered['monthlyResults'][0]['result']
@@ -190,7 +190,7 @@ process.stdout.write(JSON.stringify(saved));
         self.assertFalse(checked['closure']['available'])
         self.assertIsNone(checked['closure']['taxes'])
         self.assertEqual(checked['values']['irpjAdditionalLimit'], 60000)
-        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 2067.38)
+        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 2114.32)
         self.assert_unavailable(reconcile_irpj(saved['result'], 'presumed', source_month='2025-02'))
 
     def test_quarter_rule_does_not_reuse_the_legacy_monthly_excess(self):
@@ -282,8 +282,8 @@ process.stdout.write(JSON.stringify(saved));
         result = quarter_fixture(sales=[556500, 556500, 556500], rents=[])['result']
         checked = reconcile_irpj(result, 'presumed')
         self.assertTrue(checked['available'], checked['reason'])
-        self.assertEqual(checked['values']['irpjTotalAssessed'], 26148.50)
-        self.assertEqual(result['incomeTaxAssessment']['regimes']['presumed']['provision']['csllCents'], 1708330)
+        self.assertEqual(checked['values']['irpjTotalAssessed'], 26335.55)
+        self.assertEqual(result['incomeTaxAssessment']['regimes']['presumed']['provision']['csllCents'], 1718269)
         altered = copy.deepcopy(result)
         altered['incomeTaxAssessment']['regimes']['presumed']['periods'][0]['lc224']['upliftRates']['csllByMonth'][1]['rate'] = .2
         self.assert_unavailable(reconcile_irpj(altered, 'presumed'))

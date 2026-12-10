@@ -173,10 +173,10 @@ class DreModelTests(unittest.TestCase):
         self.assertEqual(view.value(regime, 'taxesDeduction', 1), -view.tax_value(regime, 'totalTaxes', 1))
         reversal = model(quarter_fixture(sales=[400000, 0, 100000], rents=[182400, 80000, 70600]))
         actual = next(row for row in reversal.regimes if row['id'] == 'actual')
-        # February reverses R$ 17,229.90 of IRPJ and R$ 7,200 of CSLL.
-        self.assertEqual(reversal.tax_value(actual, 'totalTaxes', 1), -24429.90)
-        self.assertEqual(reversal.value(actual, 'taxesDeduction', 1), 24429.90)
-        self.assertEqual(reversal.value(actual, 'netProfit', 1), -55570.10)
+        # February reverses R$ 17,443.26 of IRPJ and R$ 7,200 of CSLL.
+        self.assertEqual(reversal.tax_value(actual, 'totalTaxes', 1), -24643.26)
+        self.assertEqual(reversal.value(actual, 'taxesDeduction', 1), 24643.26)
+        self.assertAlmostEqual(reversal.value(actual, 'netProfit', 1), -55356.74, places=7)
         self.assertIsNone(reversal.tax_ratio(actual, 'totalTaxes', 1))
 
     def test_legacy_projection_keeps_detailed_statement_order(self):
@@ -252,9 +252,9 @@ class DreModelTests(unittest.TestCase):
     def test_rates_match_captured_screen_assumptions_and_preserve_absence_and_changes(self):
         saved = fixture()
         baseline = model(saved).tax_rates()
-        self.same(baseline['cbs'], .112)
+        self.same(baseline['cbs'], .104)
         self.same(baseline['ibs'], .001)
-        self.same(baseline['combined'], .113)
+        self.same(baseline['combined'], .105)
         for variant in ('captured', 'missing', 'conflicting', 'different_month', 'duplicated_memory'):
             candidate = copy.deepcopy(saved)
             entry = candidate['result']['monthlyResults'][0]

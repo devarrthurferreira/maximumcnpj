@@ -24,13 +24,13 @@ async function open(page:any,saved:any){
 }
 async function downloadText(page:any,selector:string){const pending=page.waitForEvent('download');await page.locator(selector).click();const download=await pending;const stream=await download.createReadStream();let text='';for await(const chunk of stream!)text+=chunk;return {text,name:download.suggestedFilename()};}
 
-test('CBS de 11,2% concilia as bases de cada regime na tela, CSV e impressão',async({page},info)=>{
-  const saved=fixture(),rate=.112,rateLabel='11,2%';
-  // Monthly regular base: (12,500 − 1,800 ICMS) / 1.113 − (2,500 / 1.113 × 5%) = 9,501.35.
-  // In the hybrid DAS, ICMS is 136 / 1.113 and ISS is 50.25 / 1.113, giving a base of 11,075.97.
-  const debit=1064.15*12,hybridDebit=1240.51*12;
-  // Eligible suppliers: R$ 1,000 at 1.5% plus R$ (3,500 - 630) at 11.2%.
-  const credit=336.44*12;
+test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',async({page},info)=>{
+  const saved=fixture(),rate=.104,rateLabel='10,4%';
+  // Monthly regular base: (12,500 − 1,800 ICMS) / 1.105 − (2,500 / 1.105 × 5%) = 9,570.14.
+  // In the hybrid DAS, ICMS is 136 / 1.105 and ISS is 50.25 / 1.105, giving a base of 11,155.36.
+  const debit=995.29*12,hybridDebit=1160.16*12;
+  // Eligible suppliers: R$ 1,000 at 1.5% plus R$ (3,500 - 630) at 10.4%.
+  const credit=313.48*12;
   expect(saved.engineInput.rates.cbs).toBe(rate);expect(saved.engineInput.credits.regular.cbsRate).toBe(rate);
   expect(saved.engineInput.credits.simple.cbsRate).toBe(.015);
   expect(saved.result.credits.cbs.debit).toBeCloseTo(debit,8);expect(saved.result.credits.cbs.used).toBeCloseTo(credit,8);
@@ -55,7 +55,7 @@ test('CBS de 11,2% concilia as bases de cada regime na tela, CSV e impressão',a
   expect(cells('Débito de CBS')).toEqual(['0,00',...[-hybridDebit,-debit,-debit].map(value=>value.toFixed(2).replace('.',','))]);
   expect(cells('Crédito de CBS gerado nas compras')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
   expect(cells('Crédito de CBS utilizado na apuração','Detalhamento informativo')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
-  expect(lines.find(line=>line.startsWith('"Memória";')&&line.includes('CBS de saída'))!.split(';')[4]).toBe('11,20');
+  expect(lines.find(line=>line.startsWith('"Memória";')&&line.includes('CBS de saída'))!.split(';')[4]).toBe('10,40');
   const exported=JSON.parse((await downloadText(page,'#export-simulation')).text);
   expect(exported.engineInput).toEqual(saved.engineInput);expect(exported.result).toEqual(saved.result);expect(exported.monthlyDre).toEqual(saved.monthlyDre);
   await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
@@ -63,7 +63,7 @@ test('CBS de 11,2% concilia as bases de cada regime na tela, CSV e impressão',a
   await expect(printed.locator('[data-report-memory="rate.cbs"]')).toContainText(rateLabel);
   await expect(printed).toContainText('CBS de '+rateLabel);
   await page.emulateMedia({media:'print'});
-  await page.pdf({path:info.outputPath('cbs-current-112.pdf'),preferCSSPageSize:true,printBackground:true});
+  await page.pdf({path:info.outputPath('cbs-current-104.pdf'),preferCSSPageSize:true,printBackground:true});
   await page.emulateMedia({media:'screen'});
   expect(writes).toEqual([]);expect(errors).toEqual([]);expect(JSON.stringify(saved)).toBe(before);
 });
@@ -300,7 +300,7 @@ test('relatório completo inicia no anual e reúne quatro regimes, competência 
   await expect(print.locator('[data-report-part="annual"]')).toHaveCount(1);await expect(print.locator('[data-report-part="monthly"]')).toHaveCount(4);
   await expect(print.locator('[data-report-part="references"]')).toHaveCount(1);await expect(print.locator('[data-revenue-reconciliation="dre"]')).toHaveCount(5);
   await expect(print.locator('[data-revenue-reconciliation="dre"]').first()).toContainText('3.303.000,00');await expect(print.locator('[data-revenue-reconciliation="dre"]').first()).toContainText('3.000,00');
-  await expect(print).toContainText('Cenário 2027');await expect(print).toContainText('Origem: 2025-01');await expect(print).toContainText(/CBS de 11,2(?:0)?%/);await expect(print).toContainText('R$ 3.300.000,00');
+  await expect(print).toContainText('Cenário 2027');await expect(print).toContainText('Origem: 2025-01');await expect(print).toContainText(/CBS de 10,4(?:0)?%/);await expect(print).toContainText('R$ 3.300.000,00');
   const parts=await print.locator('[data-report-part]').evaluateAll(elements=>elements.map(element=>(element as HTMLElement).dataset.reportPart));expect(parts).toEqual(['annual','monthly','monthly','monthly','monthly','references']);
   await page.emulateMedia({media:'print'});await expect(page.locator('.shell')).toBeHidden();await expect(print).toBeVisible();
   const pdf=info.outputPath('dre-relatorio-completo-33-milhoes.pdf');await page.pdf({path:pdf,preferCSSPageSize:true,printBackground:true});await info.attach('Relatório completo anual e mensal',{path:pdf,contentType:'application/pdf'});

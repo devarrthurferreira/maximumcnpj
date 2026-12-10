@@ -40,10 +40,10 @@ for(const guided of [false,true])test(`RBT12 opcional no ${guided?'fluxo guiado'
   await expect(page.locator('#rbt12-omitted-notice')).toContainText('Você pode gerar e salvar sem RBT12 ou extrato');
   const retainedPercent=guided?'0':'40';
   await expect(page.locator('#cbs-ibs-percent option[value="0"]')).toHaveText('Redução de 100% · alíquota de 0,00%');
-  await expect(page.locator('#cbs-ibs-percent option[value="30"]')).toHaveText('Redução de 70% · alíquota de 3,39%');
-  await expect(page.locator('#cbs-ibs-percent option[value="40"]')).toHaveText('Redução de 60% · alíquota de 4,52%');
-  await expect(page.locator('#cbs-ibs-percent option[value="60"]')).toHaveText('Redução de 40% · alíquota de 6,78%');
-  await expect(page.locator('#cbs-ibs-percent option[value="70"]')).toHaveText('Redução de 30% · alíquota de 7,91%');
+  await expect(page.locator('#cbs-ibs-percent option[value="30"]')).toHaveText('Redução de 70% · alíquota de 3,15%');
+  await expect(page.locator('#cbs-ibs-percent option[value="40"]')).toHaveText('Redução de 60% · alíquota de 4,20%');
+  await expect(page.locator('#cbs-ibs-percent option[value="60"]')).toHaveText('Redução de 40% · alíquota de 6,30%');
+  await expect(page.locator('#cbs-ibs-percent option[value="70"]')).toHaveText('Redução de 30% · alíquota de 7,35%');
   await page.locator('#cbs-ibs-percent').selectOption(retainedPercent);
   await page.locator('#period-confirm').check();
   for(const field of ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses','financialExpenses','financialIncome'])await page.locator('#'+field).fill(field==='salaries'?'123':'0');

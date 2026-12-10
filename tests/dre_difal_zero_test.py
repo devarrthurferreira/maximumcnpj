@@ -137,7 +137,7 @@ class DreDifalZeroTests(unittest.TestCase):
             old, new = old_row['dre'], new_row['dre']
             # The fixture has full output rates and local taxes inside the DAS for Simples.
             # The hybrid DAS and the external ISS in the regular regimes now exclude embedded VAT.
-            divisor = 1.113
+            divisor = 1.105
             expected_das = old['das'] / divisor if new_row['id'] == 'hybrid' else old['das']
             expected_iss = old['iss'] / divisor if new_row['id'] in ('presumed', 'actual') else old['iss']
             self.assertAlmostEqual(new['das'], expected_das, places=7)

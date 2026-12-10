@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.68.0
+# Maximum CNPJ · v0.69.0
+
+As novas simulações e DREs usam a referência total de **CBS + IBS de 10,50%**, composta por **CBS de 10,40%** e **IBS de 0,10%**. A seleção sem redução usa esse total; as demais opções aplicam proporcionalmente a redução escolhida. A taxa efetiva é exibida no Fiscal, no simulador, na DRE, no CSV, na impressão e no PDF.
+
+Os créditos dos fornecedores sujeitos à referência regular acompanham a CBS de 10,40% e o IBS de 0,10%. As alíquotas próprias dos fornecedores do Simples seguem o grupo de compras. As DREs já publicadas conservam as alíquotas e os valores capturados na emissão; a nova referência vale ao calcular uma prévia ou gerar uma nova DRE.
+
+## v0.68.0
 
 Nas novas DREs, a linha **CBS/IBS Crédito** em **Compras e Serviços** soma o crédito de CBS e IBS gerado pelas compras elegíveis de cada competência. O valor é o mesmo no Simples Híbrido, no Lucro Presumido e no Lucro Real. No Simples Puro, fica zerado. O lucro bruto e os resultados seguintes incorporam esse crédito uma vez.
 

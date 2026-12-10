@@ -26,8 +26,8 @@ test('DRE mostra e oculta regimes na própria tabela, preserva competências e e
   await expect(choices).toHaveCount(4);await expect(table.locator('thead th')).toHaveCount(5);
   await expect(taxTable.locator('thead th')).toHaveCount(5);
   await expect(dre.locator('#dre-regime,.sim-period-toggle,.dre-quick-nav')).toHaveCount(0);
-  await expect(taxes.locator('[data-dre-combined-rate]')).toContainText('11,30%');
-  await expect(taxes.locator('[data-dre-combined-rate]')).toContainText('CBS 11,20% + IBS 0,10%');
+  await expect(taxes.locator('[data-dre-combined-rate]')).toContainText('10,50%');
+  await expect(taxes.locator('[data-dre-combined-rate]')).toContainText('CBS 10,40% + IBS 0,10%');
   await expect(table.locator('[data-dre-row="cbsDebit"],[data-dre-row="ibsDebit"]')).toHaveCount(0);
   await expect(table.locator('[data-dre-row="cbsIbsNet"]')).toHaveCount(0);
   await expect(taxTable.locator('[data-dre-row="cbsIbsNet"]')).toHaveCount(1);

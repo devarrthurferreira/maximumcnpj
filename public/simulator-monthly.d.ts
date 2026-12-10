@@ -1,4 +1,4 @@
-export const MONTHLY_MODEL_VERSION: '1.29.0-quarterly-income-tax-lc239-net-revenue-generated-credits-v1';
+export const MONTHLY_MODEL_VERSION: '1.30.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1';
 import type {ReportFields} from './simulator-projection.js';
 import type {Rbt12Schedule} from './simulator-rbt12.js';
 import type {AnalysisPeriod} from './analysis-period.js';

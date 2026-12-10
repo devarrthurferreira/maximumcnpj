@@ -81,8 +81,8 @@ test('Fiscal apresenta as reduções e conserva as escolhas ao salvar e retomar'
   await page.locator('#analysis-wizard-next').click();
   await expect(page.locator('#analysis-wizard')).toHaveAttribute('data-wizard-step','cbs-ibs');
   const step=page.locator('section[data-wizard-step="cbs-ibs"]');
-  for(const [value,label,rate] of [['100','Sem redução','11,30%'],['0','Redução de 100%','0,00%'],
-    ['30','Redução de 70%','3,39%'],['40','Redução de 60%','4,52%'],['60','Redução de 40%','6,78%'],['70','Redução de 30%','7,91%']]){
+  for(const [value,label,rate] of [['100','Sem redução','10,50%'],['0','Redução de 100%','0,00%'],
+    ['30','Redução de 70%','3,15%'],['40','Redução de 60%','4,20%'],['60','Redução de 40%','6,30%'],['70','Redução de 30%','7,35%']]){
     const option=step.locator(`label:has(input[value="${value}"])`);
     await expect(option).toContainText(label);await expect(option).toContainText(rate);
   }

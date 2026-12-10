@@ -31,7 +31,7 @@ test('DRE separa o quadro Impostos e preserva todos os componentes capturados pa
   for(const key of ['totalTaxes','taxBurden','cbsDebit','ibsDebit','cbs.debit','ibs.debit'])assert(!keys.includes(key),key);
   for(const key of ['das','icmsDebit','cbsIbsDebit','irpj','csll','icmsAnticipation','difal','payroll','revenueTaxes','netRevenueAfterTaxes','resultBeforeIncomeTaxes'])assert(keys.includes(key),key);
   for(const key of ['cbsDebit','ibsDebit','cbsUsed','ibsUsed'])assert(capturedDreRows(p).some(row=>row.key===key),key);
-  near(p.taxStatement.taxRates.cbs,.112);near(p.taxStatement.taxRates.ibs,.001);near(p.taxStatement.taxRates.combined,.113);
+  near(p.taxStatement.taxRates.cbs,.104);near(p.taxStatement.taxRates.ibs,.001);near(p.taxStatement.taxRates.combined,.105);
   assert.equal(p.taxStatement.taxRates.monthly.length,9);
   assert.deepEqual(snapshot,before);
 });
@@ -98,7 +98,7 @@ test('CBS/IBS consolida apuração mensal sem compensar crédito excedente entre
     near(purchaseCredit.monthlyValues[id][0],generated);near(purchaseCredit.monthlyValues[id][1],0);
     const row=tax(p,'cbsIbsNet'),base=p.taxStatement.consumptionBase.monthlyValues[id][1];
     assert(base>0);
-    const due=(Math.round(base*11.2)+Math.round(base*.1))/100;
+    const due=(Math.round(base*10.4)+Math.round(base*.1))/100;
     near(row.monthlyValues[id][0],0);near(row.monthlyValues[id][1],due);near(row.values[id],due);
     const balance=id==='hybrid'?firstMonth.hybridCbs.balance+firstMonth.hybridIbs.balance:firstMonth.cbs.balance+firstMonth.ibs.balance;
     assert(balance>0);
@@ -230,7 +230,7 @@ test('alíquota composta depende somente de captura válida e homogênea, nunca 
     if(mode==='duplicate')entry.result.memory.push({...rate});
     const rates=presentation(snapshot).taxStatement.taxRates;
     assert.equal(rates.cbs,null);assert.equal(rates.combined,null);assert.equal(rates.monthly[0].combined,null);
-    near(rates.monthly[1].combined,.113);
+    near(rates.monthly[1].combined,.105);
   }
 });
 
@@ -244,7 +244,7 @@ test('CSV exporta os regimes visíveis e mantém os percentuais essenciais sem A
   assert(monthly[0].startsWith('"Impostos";'));assert(monthly[1].startsWith('"Simples Puro";'));assert(monthly[2].startsWith('"Lucro Real";'));
   assert(!csv.split('\r\n').some(line=>line.startsWith('"DRE";')&&line.includes('"CBS/IBS (D − C)";')));
   assert(!csv.includes('(−) Total de impostos'));
-  assert.match(csv,/CBS 11,20% \+ IBS 0,10% = CBS\/IBS 11,30%/);
+  assert.match(csv,/CBS 10,40% \+ IBS 0,10% = CBS\/IBS 10,50%/);
   assert.equal(csv.split('\r\n').filter(line=>line.startsWith('"Impostos";"Impostos";"% sobre a receita";"indicator";"%";')).length,1);
   assert.match(csv,/"Resultado líquido \(%\)";"indicator";"%"/);
   const visible=filterDreVisibleRegimes(p,['actual']);assert.equal(visible.taxStatement,p.taxStatement);assert.deepEqual(visible.regimes.map(row=>row.id),['actual']);

@@ -1,7 +1,7 @@
 export const INCOME_TAX_ASSESSMENT_VERSION: 'INCOME_TAX_ASSESSMENT_V2';
 export const INCOME_TAX_METHOD: 'QUARTERLY_CUMULATIVE_PROVISION';
 export const PRESUMPTION_INCREASE: 0.20;
-export const INCOME_TAX_MODEL_VERSION: '1.29.0-quarterly-income-tax-lc239-net-revenue-generated-credits-v1';
+export const INCOME_TAX_MODEL_VERSION: '1.30.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1';
 export type ExactAmount = {numerator:string;denominator:string};
 export type IncomeTaxAmounts = {irpjNormalCents:number;irpjAdditionalCents:number;irpjTotalCents:number;csllCents:number};
 export type IncomeTaxMonthInput = {sourceMonth:string;month:number;salesRevenue:number;serviceRevenue:number;presumedSalesRevenue?:number;presumedServiceRevenue?:number;cbsIbsSalesBase?:number;cbsIbsServicesBase?:number;presumedAvailable?:boolean;financialIncome?:number;preTax:number|null;preTaxExact?:ExactAmount;actualAvailable?:boolean;actualReason?:string};

@@ -136,7 +136,7 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   await expect(printed).not.toContainText('os percentuais de presunção');
   await expect(printed).not.toContainText('A base do DAS do Simples Híbrido no período');
   await expect(printed).not.toContainText('Margem bruta');
-  await expect(pages.first().locator('[data-dre-combined-rate]')).toContainText('11,30%');
+  await expect(pages.first().locator('[data-dre-combined-rate]')).toContainText('10,50%');
   await expect(pages.first()).not.toContainText('Resumo dos resultados');
   await expect(pages.first().locator('[data-tax-row="taxBurden"] + .dre-indicator-spacer + [data-tax-row="grossAfterCosts"]')).toHaveCount(1);
   await expect(pages.last()).toContainText('DRE - Consolidado');

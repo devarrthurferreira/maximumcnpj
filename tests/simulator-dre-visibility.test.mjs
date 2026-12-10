@@ -51,7 +51,7 @@ test('DRE e Impostos separados compartilham regimes e permanecem no consolidado 
     assert(row(html,'netProfit').includes(expected.dre.netProfit.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' ')));
     assert(row(html,'taxBurden').includes('%'));assert(row(html,'netMargin').includes('%'));
     assert.doesNotMatch(html,/id="dre-regime"|id="dre-display-period"|Período da DRE|class="sim-period-toggle"|class="dre-quick-nav"/);
-    assert.match(html,/11,30%/);assert.match(html,/CBS 11,20% \+ IBS 0,10%/);
+    assert.match(html,/10,50%/);assert.match(html,/CBS 10,40% \+ IBS 0,10%/);
     assert.match(html,/Jan–Set \/ 2025/);assert.match(html,/data-dre-period="annual"/);assert.match(html,/data-tax-period="annual"/);
   }
   assert.deepEqual(input,before);

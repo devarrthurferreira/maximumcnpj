@@ -568,7 +568,7 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
         const pure=row.result.regimes.find((r:any)=>r.id==='pure'),hybrid=row.result.regimes.find((r:any)=>r.id==='hybrid');
         assert(pure.dre.icmsNet<=0&&hybrid.dre.icmsNet<=0);
         assert.equal(pure.dre.iss,-250);
-        assert(Math.abs(hybrid.dre.iss+250/1.113)<1e-6);
+        assert(Math.abs(hybrid.dre.iss+250/1.105)<1e-6);
       }
       assert.deepEqual(await getSimulation(pending._id),pending);
       assert.deepEqual(await getSimulation(confirmed._id),confirmed);
