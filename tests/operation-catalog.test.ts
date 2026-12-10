@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {OPERATION_CATALOG_VERSION, OPERATION_CATALOG_GROUPS, OPERATION_CATALOG_SOURCE_ROWS,
-  normalizeOperationNature, classifyOperationNature, isPurchaseOperation, isRevenueOperation} from '../src/operation-catalog.ts';
+  normalizeOperationNature, classifyOperationNature, isIssExemptRentalNature, isPurchaseOperation, isRevenueOperation} from '../src/operation-catalog.ts';
 
 test('catálogo da coluna D conserva os 619 códigos sem sobreposição entre operações', () => {
   assert.equal(OPERATION_CATALOG_SOURCE_ROWS, 619);
@@ -43,4 +43,13 @@ test('relatórios Python e servidor/navegador usam exatamente o mesmo catálogo'
   assert.equal(python.version,OPERATION_CATALOG_VERSION);
   assert.deepEqual(python.groups,OPERATION_CATALOG_GROUPS);
   assert.deepEqual(python.services,['SERVICO_COMPRA','SERVICO_VENDA']);
+});
+
+test('apenas locação pura 90005 e subcódigos .001/.002 não geram ISS',()=>{
+  for(const code of ['90005','90005.001','90005.002']){
+    assert.equal(isIssExemptRentalNature(code),true);
+    assert.equal(classifyOperationNature(code),'SERVICO_VENDA');
+  }
+  for(const code of ['9000','900001','90005.003','90005.004','90005001','90006','90005.0019'])
+    assert.equal(isIssExemptRentalNature(code),false);
 });
