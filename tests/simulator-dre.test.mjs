@@ -130,8 +130,36 @@ test('DRE e impressão distinguem RBT12 por competência da referência fixa leg
   assert.match(html,/RBT12 por competência/);assert.match(html,/2025-01: R\$ 180.000,00/);assert.match(html,/2025-02: R\$ 190.000,00/);assert(!html.includes('RBT12 fixa'));
  }
  const monthly=renderCompleteMonthlyDre({presentation:p,calendar,year:2027,month:1});
- assert.match(monthly,/2025-02: R\$ 190.000,00 · receitas de 2024-02 a 2025-01/);assert.match(monthly,/12 meses anteriores do quadro 2.2/);assert(!monthly.includes('RBT12 permanece fixa'));
+ assert.match(monthly,/2025-02: R\$ 190.000,00 · receitas de 2024-02 a 2025-01/);assert.match(monthly,/referência de cada competência segue sua janela legal/);assert(!monthly.includes('RBT12 permanece fixa'));
  assert.deepEqual(calendar,before);
+});
+
+test('referências da DRE e impressão identificam primeira faixa e proporcionalização sem janela fictícia',()=>{
+ const cases=[
+  {method:'STARTUP_FIRST_BAND',sourceMonth:'2027-01',rbt12Cents:0,startMonth:null,endMonth:null,months:0,
+   expected:/2027-01: 1ª faixa do anexo · primeiros dois meses de atividade/},
+  {method:'STARTUP_FIRST_MONTH',sourceMonth:'2026-01',rbt12Cents:12000000,startMonth:'2026-01',endMonth:'2026-01',months:1,revenueSourceSection:'2.1',
+   expected:/2026-01: R\$ 120.000,00 · RBT12 proporcionalizada: receita do próprio PA × 12 \(quadro 2.1\)/},
+  {method:'STARTUP_AVERAGE',sourceMonth:'2026-01',rbt12Cents:12000000,startMonth:'2025-09',endMonth:'2025-12',months:4,
+   expected:/2026-01: R\$ 120.000,00 · RBT12 proporcionalizada: soma ÷ 4 × 12 \(quadro 2.2\)/},
+ ];
+ for(const {expected,...reference} of cases){
+  const input=fixture(),calendar=buildMonthlyDre(input.result,2027);
+  calendar.version='DRE_CALENDAR_V3';calendar.method='REPORT_MONTHS_ROLLING_RBT12';
+  calendar.rbt12Schedule={version:'RBT12_MONTHLY_SECTION_22_V2',source:'SIMPLES_SECTION_22',sourceSection:'2.2',pa:'02/2027',complete:true,
+   rows:[{...reference,status:'CONFIRMED',missingMonths:[],window:[]}]};
+  calendar.months[0]={...calendar.months[0],sourceMonth:reference.sourceMonth,rbt12Cents:reference.rbt12Cents};
+  const before=structuredClone(calendar),p=buildDrePresentation({...input,calendar});
+  for(const html of [renderCompleteMonthlyDre({presentation:p,calendar,year:2027,month:0}),
+                    renderDrePrintDocument({presentation:p,calendar,year:2027,period:'monthly'})]){
+   assert.match(html,expected);
+   if(reference.method==='STARTUP_FIRST_BAND'){
+    assert.doesNotMatch(html,/2027-01: R\$ 0,00/);
+    assert.doesNotMatch(html,/receitas de null|receitas de  a /);
+   }
+  }
+  assert.deepEqual(calendar,before);
+ }
 });
 
 test('mês Simples disponível continua consultável quando outra competência impede o total anual',()=>{

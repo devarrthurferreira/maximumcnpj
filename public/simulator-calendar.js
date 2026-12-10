@@ -1,6 +1,7 @@
 /** Display only: reads captured annual or per-competence results without running the tax engine. */
 import {resolveRegimeSelection,requiresSimplesReference} from './regime-selection.js';
 import {assertCompleteAnalysisPeriod} from './analysis-period.js';
+import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
 export const CALENDAR_VERSION = 'DRE_CALENDAR_V2';
 export const MONTH_NAMES = Object.freeze(['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']);
 export const DRE_ROWS = Object.freeze([['services','Receita de serviços'],['sales','Receita de vendas utilizada'],['revenue','Receita total utilizada'],['das','− DAS'],['cbsDebit','− Débito de CBS'],['ibsDebit','− Débito de IBS'],['icmsNet','− ICMS líquido fora do DAS'],['iss','− ISS fora do DAS'],['difal','− DIFAL sobre vendas (10%)'],['icmsAnticipation','− Antecipação de ICMS'],['netRevenue','Receita após deduções tributárias'],['cmvSimple','− Compras do Simples'],['cmvRegular','− Compras fora do Simples'],['cmv','CMV total'],['cbsGenerated','+ Crédito de CBS gerado nas compras'],['ibsGenerated','+ Crédito de IBS gerado nas compras'],['cbsUsed','+ Crédito CBS utilizado'],['ibsUsed','+ Crédito IBS utilizado'],['grossProfit','Lucro bruto'],['salaries','− Salários e pró-labore'],['benefits','− Benefícios'],['payroll','− Encargos adicionais'],['personnel','Pessoal e encargos'],['administrative','− Outras despesas'],['rent','− Aluguel'],['cards','− Taxas de cartão'],['ebitda','Resultado operacional (EBITDA)'],['financialResult','Despesas/Receitas financeiras'],['preTax','Resultado antes de IRPJ/CSLL'],['irpj','− IRPJ e adicional'],['csll','− CSLL'],['netProfit','Resultado líquido']]);
@@ -28,7 +29,7 @@ export function buildMonthlyDre(result, year, reference=null, reportPeriod=null)
   let rbt12Schedule=null;
   if (hasSimples && actual && result.rbt12Schedule!=null) {
     const schedule=result.rbt12Schedule;
-    if(schedule.version!=='RBT12_MONTHLY_SECTION_22_V1'||schedule.source!=='SIMPLES_SECTION_22'||schedule.sourceSection!=='2.2'||!Array.isArray(schedule.rows)||
+    if(!RBT12_SCHEDULE_VERSIONS.includes(schedule.version)||schedule.source!=='SIMPLES_SECTION_22'||schedule.sourceSection!=='2.2'||!Array.isArray(schedule.rows)||
       new Set(schedule.rows.map(row=>row.sourceMonth)).size!==schedule.rows.length||schedule.rows.some(row=>
         !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.sourceMonth)||!['CONFIRMED','MISSING_MONTHS'].includes(row.status)||
         (row.status==='CONFIRMED'?(!Number.isSafeInteger(row.rbt12Cents)||row.rbt12Cents<0):row.rbt12Cents!==null)))throw new Error('A RBT12 mensal salva possui uma referência inválida.');

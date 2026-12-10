@@ -815,9 +815,28 @@ class Report:
             self.add(self.p('Referência de RBT12: ' + labels.get(m.snapshot['rbt12Source'], str(m.snapshot['rbt12Source'])) + '.', 'body'))
         schedule = m.snapshot.get('rbt12Schedule') or m.result.get('rbt12Schedule') or m.calendar.get('rbt12Schedule')
         if has_simples and isinstance(schedule, dict) and isinstance(schedule.get('rows'), list):
-            self.add(self.table(['Competência', 'RBT12 anterior ao mês', 'Condição'], [
-                [month_label(row.get('sourceMonth'), True), self.number(row['rbt12Cents'] / 100 if row.get('status') == 'CONFIRMED' and type(row.get('rbt12Cents')) is int else None),
-                 'Confirmada' if row.get('status') == 'CONFIRMED' else 'Há meses ausentes'] for row in schedule['rows']], [125, 160, WIDTH - 285]))
+            openings = sorted({row.get('activityStartDate') for row in schedule['rows'] if row.get('activityStartDate')})
+            if openings:
+                self.add(self.p('Início de atividade confirmado: ' + ', '.join('/'.join(value.split('-')[::-1]) for value in openings) +
+                                '. A referência considera os meses de atividade da competência, conforme o art. 22 da Resolução CGSN 140/2018. ' +
+                                'A proporcionalização altera a referência da alíquota; a receita efetiva do período permanece a informada.', 'body'))
+            reference_rows = []
+            for row in schedule['rows']:
+                confirmed = row.get('status') == 'CONFIRMED'
+                method, months = row.get('method'), row.get('months')
+                condition = 'Confirmada' if confirmed else 'Há meses ausentes'
+                if confirmed and method == 'STARTUP_FIRST_MONTH':
+                    condition = 'Receita do próprio PA × 12'
+                elif confirmed and method == 'STARTUP_AVERAGE':
+                    condition = f'Média de {months} meses de atividade × 12'
+                    if type(row.get('rawRevenueCents')) is int:
+                        condition += ': ' + money(row['rawRevenueCents'] / 100, True) + f' ÷ {months} × 12'
+                elif confirmed and method == 'STARTUP_FIRST_BAND':
+                    condition = 'Primeira faixa: 1º ou 2º mês de atividade (PA a partir de 2027)'
+                value = ('Primeira faixa' if confirmed and method == 'STARTUP_FIRST_BAND' else
+                         self.number(row['rbt12Cents'] / 100 if confirmed and type(row.get('rbt12Cents')) is int else None))
+                reference_rows.append([month_label(row.get('sourceMonth'), True), value, condition])
+            self.add(self.table(['Competência', 'RBT12 / RBT12p', 'Condição'], reference_rows, [110, 145, WIDTH - 255]))
         for warning in m.warnings():
             self.add(self.p(warning, 'small'))
         applications = [(regime, regime.get('difalApplication')) for regime in m.regimes

@@ -1,4 +1,16 @@
-# Maximum CNPJ · v0.69.0
+# Maximum CNPJ · v0.70.0
+
+A leitura do PGDAS-D conserva a **data de abertura da empresa** e calcula a RBT12 por competência conforme a Resolução CGSN 140/2018, art. 22. Empresas em início de atividade deixam de exigir receitas anteriores à abertura. Meses de atividade com receita explicitamente zero entram no divisor; meses sem informação continuam identificados para conferência.
+
+Até o PA de dezembro de 2026, o primeiro mês usa a receita do próprio PA multiplicada por 12. Do segundo ao décimo segundo mês, usa a média das receitas dos meses anteriores desde a abertura, multiplicada por 12. A partir do décimo terceiro, usa os 12 meses anteriores. Para PAs a partir de janeiro de 2027, aplica a primeira faixa nos dois primeiros meses; do terceiro ao décimo terceiro, anualiza a média até o mês anterior ao precedente do PA; a partir do décimo quarto, usa os 12 meses dessa janela, conforme a redação da Resolução CGSN 190/2026.
+
+A referência depende da competência dos relatórios de origem, que não é deslocada pelo ano do cenário gerencial. A proporcionalização altera a referência da alíquota, sem multiplicar as receitas efetivas da DRE. RBT12 zero declarada permite a primeira faixa; ausência de referência continua pendente. O histórico, a janela, o divisor e a RBT12 proporcionalizada ficam visíveis na conferência e no PDF.
+
+Para uma leitura anterior sem data de abertura, use **Fiscal → RBT12 → Ler novamente** no PDF já vinculado, confira a data e gere a DRE da empresa. Esta versão não executa reprocessamento em lote. A referência geral de CBS + IBS permanece em 10,50%, e as emissões existentes conservam os valores capturados.
+
+Referências oficiais: [Resolução CGSN 140/2018](https://normas.receita.fazenda.gov.br/sijut2consulta/link.action?idAto=92278) e [Perguntas e Respostas do Simples Nacional, itens 5.4.1 e 5.4.2](https://www8.receita.fazenda.gov.br/SimplesNacional/Arquivos/manual/PerguntaoSN.pdf).
+
+## v0.69.0
 
 As novas simulações e DREs usam a referência total de **CBS + IBS de 10,50%**, composta por **CBS de 10,40%** e **IBS de 0,10%**. A seleção sem redução usa esse total; as demais opções aplicam proporcionalmente a redução escolhida. A taxa efetiva é exibida no Fiscal, no simulador, na DRE, no CSV, na impressão e no PDF.
 

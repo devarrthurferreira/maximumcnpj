@@ -76,6 +76,23 @@ function zero()           {
   return input;
 }
 
+test('RBT12 zero confirmada com receita positiva usa primeira faixa sem alterar receita nem criar RBT12 fictícia',()=>{
+ for(const [salesAnnex,serviceAnnex]of [[1,3],[2,4],[1,5]]){
+  const input=zero();Object.assign(input,{rbt12:0,salesRevenue:1000,serviceRevenue:2000,salesAnnex,serviceAnnex});
+  const before=structuredClone(input),result=calculateTax(input);
+  assert.equal(result.simplesDiagnostic.available,true);assert.equal(result.simplesDiagnostic.rbt12,0);
+  assert.equal(memory(result,'rbt12'),0);assert.equal(memory(result,'simples.band'),1);
+  close(memory(result,'simples.sales.effective'),TAX_BANDS[salesAnnex][0].nominal);
+  close(memory(result,'simples.services.effective'),TAX_BANDS[serviceAnnex][0].nominal);
+  const pure=result.regimes.find(row=>row.id==='pure');assert.equal(pure.available,true);
+  close(pure.dre.das,-12*(1000*TAX_BANDS[salesAnnex][0].nominal+2000*TAX_BANDS[serviceAnnex][0].nominal));
+  close(pure.dre.revenue,36000);assert.deepEqual(input,before);
+  assert.match(result.memory.find(row=>row.id==='simples.sales.effective').formula,/somente na fórmula/);
+ }
+ const missing=calculateTax({...zero(),rbt12:null,salesRevenue:1000});
+ assert.equal(missing.simplesDiagnostic.available,false);assert.equal(missing.simplesDiagnostic.statusCode,'MISSING_RBT12');
+});
+
 test('uma nova simulação respeita a CBS personalizada e a partilha do Simples Puro', () => {
   const input = example();
   input.rates.cbs = .0911;
@@ -143,7 +160,7 @@ test('CBS de 10,40% usa o ICMS das vendas no débito e o das compras na base reg
   assert.equal(DEFAULT_RATES.cbs, .104);
   assert.equal(DEFAULT_RATES.ibs, .001);
   close(DEFAULT_RATES.cbs + DEFAULT_RATES.ibs, .105);
-  assert.equal(MODEL_VERSION, '1.30.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1');
+  assert.equal(MODEL_VERSION, '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;
@@ -623,11 +640,11 @@ test('RBT12 além da tabela e projeção acima de R$ 4,8 milhões pedem revisão
   assert.equal(calculateTax(input).regimes[0].available, false);
 });
 
-test('positive revenue and zero RBT12 disables only Simples', () => {
+test('verified zero RBT12 selects the first band and keeps all regimes available', () => {
   const input = example(); input.rbt12 = 0;
   const result = calculateTax(input);
-  assert.equal(result.regimes[0].available, false);
-  assert.equal(result.regimes[1].available, false);
+  assert.equal(result.regimes[0].available, true);
+  assert.equal(result.regimes[1].available, true);
   assert.equal(result.regimes[2].available, true);
   assert.equal(result.regimes[3].available, true);
 });

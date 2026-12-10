@@ -1,4 +1,4 @@
-import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
+import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
 import {consumptionPurchase,consumptionRevenue,localTaxAmount,revenueAfterConsumptionDebits,revenueBeforeConsumption,serviceIssOutsideDas} from './simulator-cbs-ibs.js';
 import {amount,decimal,exact,mul,positive as positiveDecimal} from './simulator-decimal.js';
 import {parseIcmsOperations,projectIcmsOperations} from './simulator-icms.js';
@@ -36,7 +36,7 @@ export function parseCbsIbsPercent(value) {
     if (!CBS_IBS_OPTIONS.some(option=>option.percent===value)) throw new TypeError('Selecione uma redução válida de CBS/IBS.');
     return value;
 }
-export const MODEL_VERSION = INCOME_TAX_MODEL_VERSION;
+export const MODEL_VERSION = '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1';
 export const OUTGOING_DIFAL_MESSAGE = 'Não possui DIFAL de saída. Cálculo de saída desativado nesta análise.';
 export const SIMPLES_DIAGNOSTIC_VERSION = 'SIMPLES_DIAGNOSTIC_V1';
 export const REVENUE_CONTEXT_VERSION = 'SIMPLES_REVENUE_CONTEXT_V1';
@@ -533,10 +533,6 @@ function diagnoseSimples(input, revenue) {
       statusCode='MISSING_RBT12';available=false;
       message='RBT12 não informada. O cálculo deste cenário do Simples está pendente.';
       action='Se desejar calcular o Simples, informe a RBT12 manualmente ou importe o PDF do PGDAS-D. A análise e os demais regimes podem continuar sem esse documento.';
-    }else if((positive(input.salesRevenue)+input.serviceRevenue)>0&&input.rbt12===0){
-      statusCode='MISSING_RBT12';available=false;
-      message='Informe uma RBT12 válida para calcular o Simples com receita positiva.';
-      action='Confirme a RBT12 do extrato ou informe a referência manual. Início de atividade exige a regra de proporcionalização aplicável.';
     }else if(input.rbt12>SIMPLES_LIMIT){
       statusCode='RATE_TABLE_EXCEEDED';available=false;
       message=`A RBT12 de ${currency(input.rbt12)} supera a faixa de R$ 4.800.000 suportada neste modelo. Isso não confirma exclusão do Simples Nacional.`;
@@ -767,11 +763,15 @@ export function calculateTax(rawInput) {
     const simplePayroll = input.extraPayroll * MONTHS;
     add('payroll.regular', 'Tributos e encargos', 'Encargos anuais LP/LR', `${currency(annual.salaries)} de salários × ${percent(input.rates.payroll)}`, regularPayroll);
     add('payroll.simple', 'Tributos e encargos', 'Encargos anuais fora do DAS no Simples', `${currency(input.extraPayroll)} informados por mês × ${MONTHS}`, simplePayroll);
-    const bandIndex = input.rbt12 > 0 ? TAX_BANDS[input.salesAnnex].findIndex((band)=>input.rbt12 <= band.ceiling) : -1;
+    // CGSN 140, art. 21, sole paragraph: use R$ 1 only in the effective-rate
+    // formula when verified RBT12 is zero. Actual revenue and the saved RBT12
+    // remain unchanged; a missing reference (null) is still unavailable.
+    const rateRbt12 = input.rbt12 === 0 ? 1 : input.rbt12;
+    const bandIndex = input.rbt12 !== null && input.rbt12 >= 0 ? TAX_BANDS[input.salesAnnex].findIndex((band)=>input.rbt12 <= band.ceiling) : -1;
     const salesBand = bandIndex >= 0 ? TAX_BANDS[input.salesAnnex][bandIndex] : null;
     const serviceBand = bandIndex >= 0 ? TAX_BANDS[input.serviceAnnex][bandIndex] : null;
-    const salesEffective = salesBand ? positive((input.rbt12 * salesBand.nominal - salesBand.deduction) / input.rbt12) : 0;
-    const serviceEffective = serviceBand ? positive((input.rbt12 * serviceBand.nominal - serviceBand.deduction) / input.rbt12) : 0;
+    const salesEffective = salesBand ? positive((rateRbt12 * salesBand.nominal - salesBand.deduction) / rateRbt12) : 0;
+    const serviceEffective = serviceBand ? positive((rateRbt12 * serviceBand.nominal - serviceBand.deduction) / rateRbt12) : 0;
     // RBT12 alone does not establish an ICMS/ISS impediment. When the user has
     // confirmed local taxes inside DAS, supplement the sixth federal band using
     // fifth-band local coefficients (CGSN 140, art. 21). No inferred exclusion.
@@ -883,7 +883,7 @@ export function calculateTax(rawInput) {
         add(`simples.${prefix}.annex`, 'Simples Nacional', `${label} — anexo`, 'Anexo informado, aplicado apenas à receita desta atividade.', annex, 'number');
         add(`simples.${prefix}.nominal`, 'Simples Nacional', `${label} — alíquota nominal`, 'Tabela do anexo para a faixa da RBT12 total, período 2027/2028.', band?.nominal ?? 0, 'percent');
         add(`simples.${prefix}.deduction`, 'Simples Nacional', `${label} — parcela a deduzir`, 'Dedução correspondente ao anexo e à faixa.', band?.deduction ?? 0);
-        add(`simples.${prefix}.effective`, 'Simples Nacional', `${label} — alíquota efetiva`, 'Máximo(0; (RBT12 × nominal − dedução) ÷ RBT12); zero quando sem faixa válida.', effective, 'percent');
+        add(`simples.${prefix}.effective`, 'Simples Nacional', `${label} — alíquota efetiva`, input.rbt12===0?'Primeira faixa: RBT12 igual a R$ 1 somente na fórmula da alíquota efetiva (art. 21, parágrafo único, Resolução CGSN 140/2018). A receita efetiva informada e a RBT12 registrada permanecem inalteradas.':'Máximo(0; (RBT12 × nominal − dedução) ÷ RBT12); zero quando sem faixa válida.', effective, 'percent');
     }
     for (const [id, label, formula, value] of [
         [

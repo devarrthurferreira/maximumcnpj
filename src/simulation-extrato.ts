@@ -25,7 +25,7 @@ export function rbt12InputSource(source: unknown, manualConfirmed: unknown, extr
   need(!extractionId, 'Use o extrato ou a informação manual, sem misturar as duas origens da RBT12.', 400, 'RBT12_SOURCE');
   need(manualConfirmed === true, 'Confirme a RBT12 informada manualmente antes de gerar a simulação.', 400, 'RBT12_CONFIRMATION');
   need(declared != null && cents(Math.round(declared * 100)) && declared === Math.round(declared * 100) / 100,
-    'Informe a receita bruta dos 12 meses anteriores ao período de apuração. Use 0 somente quando esse for o valor real.', 400, 'RBT12_REQUIRED');
+    'Informe a RBT12 para a alíquota, já proporcionalizada quando aplicável ao início de atividade. Use 0 somente quando esse for o valor real.', 400, 'RBT12_REQUIRED');
   return 'MANUAL' as const;
 }
 /** Reconcile the PA window and preserve all stored 2.2 rows for monthly rolling windows. */

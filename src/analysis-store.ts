@@ -88,8 +88,8 @@ async function fiscalSource(item:Analysis,data=item.fiscal.data,onSource?:(sourc
     if(kind==='MANUAL') reference={source:'MANUAL',rbt12Cents:Math.round(data.rbt12!*100)};
     else if(kind==='SIMPLES_SECTION_22'){
       reference=await readRbt12Reference(data.rbt12ExtractionId,item.clientId,data.rbt12??undefined);
-      // Only available Jan–Sep competences enter the comparison. Each selected
-      // tax period requires its own previous-twelve-month history from section 2.2.
+      // Each available source competence uses its legal revenue window. A confirmed
+      // opening date permits the CGSN startup annualization without pre-opening rows.
       const schedule=buildRbt12Schedule(reference as any,months);
       const pending=schedule.rows.filter(row=>row.status!=='CONFIRMED');
       const missingHistory=[...new Set(pending.flatMap(row=>row.missingMonths))].sort();

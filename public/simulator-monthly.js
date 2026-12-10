@@ -1,11 +1,12 @@
-import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA,INCOME_TAX_MODEL_VERSION} from './simulator-income-tax.js';
+import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
 import {REPORT_GROUPS} from './simulator-projection.js';
 import {calculateSimulation, draftToInput, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION} from './simulator-engine.js';
 import {parseIcmsOperations} from './simulator-icms.js';
 import {resolveRegimeSelection,requiresSimplesReference} from './regime-selection.js';
 import {JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
+import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
 
-export const MONTHLY_MODEL_VERSION=INCOME_TAX_MODEL_VERSION;
+export const MONTHLY_MODEL_VERSION='1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1';
 export const MONTHLY_VERSION='REPORT_MONTHS_V1';
 export const MONTHLY_FIELDS=Object.freeze([...REPORT_GROUPS,'serviceRevenueCents']);
 const sum=values=>values.reduce((a,b)=>a+b,0);
@@ -36,6 +37,13 @@ const asCents=(value,signed=false)=>{
   check(typeof value==='number'&&Number.isFinite(value)&&(signed||value>=0)&&Math.abs(value)<=1e12&&value===Math.round(value*100)/100,'Preencha cada competência com valores válidos em reais e até duas casas decimais.');
   return Math.round(value*100);
 };
+const rbt12Explanation=row=>row?.method==='STARTUP_FIRST_BAND'?
+  'Primeira faixa nos dois primeiros meses de atividade (Resolução CGSN 140/2018, art. 22, redação vigente a partir de 2027). Zero é somente a referência técnica da faixa; não representa receita presumida.':
+  row?.method==='STARTUP_FIRST_MONTH'?
+  'Receita do primeiro mês de atividade × 12, conforme o art. 22 da Resolução CGSN 140/2018 vigente até 2026.':
+  row?.method==='STARTUP_AVERAGE'?
+  `Soma das receitas explícitas de ${row.startMonth} a ${row.endMonth} ÷ ${row.months} mês(es) de atividade × 12. Meses com zero explícito entram no divisor; períodos anteriores à abertura ficam fora. Resolução CGSN 140/2018, art. 22.`:
+  `Soma das 12 receitas mensais de ${row?.startMonth} a ${row?.endMonth}; janela legal do PA de origem${row?.referenceLagMonths===2?', encerrada no mês anterior ao mês precedente ao PA':''}.`;
 /** Capture monthly movements and their cumulative-quarter explanation together. */
 function applyIncomeTaxAssessment(result,container,monthly){
   const setMemory=(id,value,label,formula,reason='')=>{
@@ -151,7 +159,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   }
   if(rbt12Schedule){
     rbt12Schedule=structuredClone(rbt12Schedule);
-    check(rbt12Schedule.version==='RBT12_MONTHLY_SECTION_22_V1'&&rbt12Schedule.sourceSection==='2.2'&&Array.isArray(rbt12Schedule.rows)&&rbt12Schedule.rows.length===reports.length,'Composição mensal da RBT12 inválida.');
+    check(RBT12_SCHEDULE_VERSIONS.includes(rbt12Schedule.version)&&rbt12Schedule.sourceSection==='2.2'&&Array.isArray(rbt12Schedule.rows)&&rbt12Schedule.rows.length===reports.length,'Composição mensal da RBT12 inválida.');
     for(const [i,row] of reports.entries()){
       const reference=rbt12Schedule.rows[i];
       check(reference?.sourceMonth===row.sourceMonth,'A composição da RBT12 não corresponde às competências dos relatórios.');
@@ -189,6 +197,12 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     const anticipation=row.anticipation?{version:'ICMS_ANTICIPATION_DRE_V1',monthlyCents:row.anticipation.amountCents,annualCents:row.anticipation.amountCents*12,
       sourceAmountCents:row.anticipation.amountCents,sourceBaseCents:row.anticipation.baseCents,reportMonths:1,pendingLines:row.anticipation.pendingLines}:null;
     const raw=calculateSimulation(d,difal,anticipation,revenueContext,row.icmsOperations??null),engineInput=draftToInput(d,difal,anticipation,revenueContext,row.icmsOperations??null);
+    const scheduled=rbt12Schedule?.rows[index],referenceMemory=raw.memory.find(item=>item.id==='rbt12');
+    if(scheduled&&referenceMemory){
+      referenceMemory.label=scheduled.firstBand?'Primeira faixa por início de atividade':scheduled.method?.startsWith('STARTUP_')?'RBT12 proporcionalizada':'RBT12 da competência';
+      referenceMemory.formula=scheduled.status==='CONFIRMED'?rbt12Explanation(scheduled):`Receitas necessárias ainda não confirmadas: ${scheduled.missingMonths.join(', ')}. Não se presume zero.`;
+      if(scheduled.firstBand)Object.assign(referenceMemory,{unit:'text',value:'Primeira faixa legal; sem RBT12 histórica exigida'});
+    }
     // The existing model reports a 12-month projection from one monthly input.
     // Convert each independent run to its one-month contribution before summing.
     const result={...raw,annualRevenue:values.salesRevenue+values.serviceRevenue,difference:raw.difference/12,
@@ -244,6 +258,9 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
         isConsumptionBaseMemory(item.id)?aggregation+' '+item.formula:aggregation;
       return {...item,label,formula,value:sum(entries.map(({entry})=>entry.value))};
     });
+  if(rbt12Schedule)memory.push({id:'rbt12.schedule',section:'Simples Nacional',label:'RBT12 e início de atividade por competência',
+    formula:'Resolução CGSN 140/2018, arts. 21 e 22. A regra acompanha o PA de origem; o ano do cenário não desloca a janela histórica.',
+    value:rbt12Schedule.rows.map(row=>`${row.sourceMonth}: ${row.status==='CONFIRMED'?rbt12Explanation(row):'Pendente: '+row.missingMonths.join(', ')}${row.activityStartDate?' Início: '+row.activityStartDate+'.':''}`).join(' '),unit:'text'});
   for(const regime of regimes){
     if(!hasSimples)continue;
     const choices=regime.difalApplication.months;
@@ -271,7 +288,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     const nfceBase=reports.reduce((total,row)=>total+row.salesSpecies.nfceBaseCents,0);
     memory.push({id:'icms.nfceSales',section:'Apuração de ICMS',label:'Vendas NFC-e classificadas como internas',formula:`${nfceLines} linha(s) identificada(s) pela espécie na coluna D. A UF original do destinatário é preservada; no ICMS, a venda usa a UF da empresa.`,value:nfceBase/100,unit:'currency'});
   }
-  warnings.push({code:'actual-months',severity:'info',title:'Valores por competência',detail:`Compras, vendas e serviços seguem cada mês da coluna H.${hasSimples?` O DIFAL de saída permanece desativado. A antecipação das compras respeita as opções de cada regime. ${rbt12Schedule?'RBT12 móvel composta pelas 12 receitas anteriores de cada competência, exclusivamente do quadro 2.2; meses sem histórico completo ficam pendentes somente no Simples.':first.rbt12Source==='NOT_PROVIDED'?'RBT12 não informada; os cenários do Simples permanecem sem cálculo confirmado.':'RBT12 fixa informada para o cenário.'}`:''} ${analysisPeriod?'O consolidado é a soma efetiva de janeiro a setembro. Outubro a dezembro permanecem fora do cálculo; quando informada, a referência de RBT12 conserva doze meses.':'Total anual é a soma dos meses importados. Meses fora do período não têm dados.'} Não há compensação automática de créditos entre competências.`});
+  warnings.push({code:'actual-months',severity:'info',title:'Valores por competência',detail:`Compras, vendas e serviços seguem cada mês da coluna H.${hasSimples?` O DIFAL de saída permanece desativado. A antecipação das compras respeita as opções de cada regime. ${rbt12Schedule?'A RBT12 de cada competência usa a janela legal do mês de origem. O início de atividade confirmado aplica a proporcionalização ou a primeira faixa, conforme a vigência; meses de atividade sem receita explícita permanecem pendentes.':first.rbt12Source==='NOT_PROVIDED'?'RBT12 não informada; os cenários do Simples permanecem sem cálculo confirmado.':'RBT12 fixa informada para o cenário.'}`:''} ${analysisPeriod?'O consolidado é a soma efetiva de janeiro a setembro. Outubro a dezembro permanecem fora do cálculo; a referência de RBT12 usa seu próprio período legal.':'Total anual é a soma dos meses importados. Meses fora do período não têm dados.'} Não há compensação automática de créditos entre competências.`});
   warnings.push({code:'monthly-model-scope',severity:'info',title:'Escopo do cálculo por competência',detail:'IRPJ e CSLL acumulam as bases do trimestre; a DRE mensal reconhece a diferença da provisão, inclusive reversões. O limite do adicional é R$ 60.000 por trimestre, sem redução por meses ausentes. Compras/CMV simplificam o custo; o Lucro Real é gerencial, sem estoques, ajustes fiscais ou compensação de prejuízos. Fechamentos incompletos permanecem pendentes.'});
   if(incomeTaxes.incomeTaxAssessment.regimes.presumed?.periods.some(period=>(period.lc224?.excessRevenue??0)>0))warnings.push({code:'presumption-increase',severity:'warning',title:'Acréscimo trimestral dos coeficientes de presunção',detail:`No cenário ${draft.year}, o limite da receita bruta é de R$ 5 milhões por ano. A provisão usa R$ 1.250.000 de limite por trimestre, mais o saldo anterior conhecido. ${PRESUMED_INCREASE_FORMULA}`});
   let simplesDiagnostic;

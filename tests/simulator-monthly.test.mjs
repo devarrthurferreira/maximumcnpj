@@ -13,6 +13,58 @@ const make=(month,sales,purchases,services,difal)=>({sourceMonth:`2025-${String(
  difal:{version:'DIFAL_ESTIMATE_V2',ratePercent:10,issuerUf:'MG',amountCents:difal,baseCents:difal*10,eligibleLines:sales?1:0,pendingLines:0}});
 const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:500000,values:{serviceRevenue:0,salesRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
 const reports=[make(1,100001,50000,10003,10000),make(2,0,0,0,0),make(3,400009,100000,30007,40001)];
+
+const openingRevenue=(month,totalCents)=>({month,period:`${month.slice(5)}/${month.slice(0,4)}`,internalCents:totalCents,externalCents:0,totalCents});
+test('mês de atividade sem receita confirma faixa1 e preserva soma fiscal quando fonte2026 é cenário2027',()=>{
+ const rows=[{...make(1,300000,0,0,0),sourceMonth:'2026-01'},{...make(2,500000,0,0,0),sourceMonth:'2026-02'}];
+ const source={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',pa:'03/2026',activityStartDate:'2025-12-12',
+  priorRevenues:[openingRevenue('2025-12',0),openingRevenue('2026-01',300000),openingRevenue('2026-02',500000)]};
+ const schedule=buildRbt12Schedule(source,rows.map(row=>row.sourceMonth));
+ assert.deepEqual(schedule.rows.map(row=>row.rbt12Cents),[0,1800000]);
+ assert.deepEqual(schedule.rows.map(row=>row.months),[1,2]);assert(schedule.rows.every(row=>row.referenceLagMonths===1));
+ const before=structuredClone({rows,schedule});
+ const result=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',schedule).result;
+ assert.equal(result.simplesDiagnostic.available,true);assert.equal(result.regimes.find(row=>row.id==='pure').available,true);
+ assert.deepEqual(result.monthlyResults.map(row=>row.result.regimes.find(regime=>regime.id==='pure').dre.das),[-120,-200]);
+ assert.equal(result.regimes.find(row=>row.id==='pure').dre.das,-320);assert.equal(result.annualRevenue,8000);
+ assert.match(result.monthlyResults[0].result.memory.find(item=>item.id==='rbt12').formula,/1 mês\(es\)/);
+ assert.deepEqual({rows,schedule},before);
+ const calendar=buildMonthlyDre(result,2027);
+ assert.equal(calendar.months[0].sourceMonth,'2026-01');assert.equal(calendar.months[0].period,'2027-01');
+ assert.equal(calendar.months[0].rbt12Cents,0);assert.equal(calendar.rbt12Schedule.activityStartDate,'2025-12-12');
+});
+
+test('dois primeiros PAs2027 mantêm receitas positivas reais e DAS da primeira faixa',()=>{
+ const rows=[{...make(1,1000000,0,0,0),sourceMonth:'2027-01'},{...make(2,2000000,0,0,0),sourceMonth:'2027-02'}];
+ const source={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',pa:'03/2027',activityStartDate:'2027-01-31',
+  priorRevenues:[openingRevenue('2027-01',1000000),openingRevenue('2027-02',2000000)]};
+ const schedule=buildRbt12Schedule(source,rows.map(row=>row.sourceMonth));
+ const result=calculateMonthlySimulation({...draft,year:2028},rows,rows.map(row=>baselineMonth(row)),'sales',schedule).result;
+ assert.equal(result.simplesDiagnostic.available,true);assert.equal(result.annualRevenue,30000);
+ assert.equal(result.regimes.find(row=>row.id==='pure').dre.das,-1200);
+ for(const month of result.monthlyResults){
+  assert.equal(month.result.memory.find(item=>item.id==='rbt12').unit,'text');
+  assert.match(month.result.memory.find(item=>item.id==='rbt12').formula,/Primeira faixa nos dois primeiros meses/);
+ }
+ const calendar=buildMonthlyDre(result,2028);
+ assert(calendar.rbt12Schedule.rows.every(row=>row.firstBand&&row.method==='STARTUP_FIRST_BAND'));
+ assert.equal(calendar.regimes.find(row=>row.id==='pure').rows.find(row=>row.key==='das').annual,-1200);
+});
+
+test('proporcionalização não libera lacuna posterioràabertura nem usa RBT12 fixa para completar',()=>{
+ const rows=[{...make(1,100000,0,0,0),sourceMonth:'2026-01'}];
+ const source={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',pa:'02/2026',activityStartDate:'2025-11-01',
+  priorRevenues:[openingRevenue('2025-11',100000),openingRevenue('2026-01',100000)]};
+ const schedule=buildRbt12Schedule(source,['2026-01']);
+ assert.equal(schedule.complete,false);assert.deepEqual(schedule.rows[0].missingMonths,['2025-12']);
+ const range={startMonth:'2026-01',endMonth:'2026-01',months:1};
+ const period=buildAnalysisPeriod(range,range);
+ const result=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',schedule,period).result;
+ assert.equal(result.regimes.find(row=>row.id==='pure').available,false);
+ assert.equal(result.regimes.find(row=>row.id==='hybrid').available,false);
+ assert.equal(result.regimes.find(row=>row.id==='presumed').available,true);
+ assert.equal(result.simplesDiagnostic.rbt12,null);assert.equal(result.annualRevenue,1000);
+});
 test('movimentos tributários confirmados iguais a zero não capturam menos zero',()=>{
  const rows=[make(1,0,0,0,0)],result=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales').result;
  for(const id of ['presumed','actual'])for(const frame of [result,result.monthlyResults[0].result]){

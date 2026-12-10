@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ACCOUNTING_FIELDS,accountingSummary,analysisGuidance,accountingSourceMonths,analysisPeriodFor,scopedAccountingMonths} from '../public/analyses-guidance.js';
 globalThis.document={querySelector:()=>({})};
-const {renderAnalysisList,renderAnalysisGeneration,renderAnalysisVersions}=await import('../public/analyses-view.js');
+const {renderAnalysisList,renderAnalysisGeneration,renderAnalysisVersions,renderFiscalReference}=await import('../public/analyses-view.js');
 delete globalThis.document;
 import {JAN_SEP_POLICY,analysisMonthsForYear,buildAnalysisPeriod} from '../public/analysis-period.js';
 
@@ -11,6 +11,24 @@ const readyAnalysis=()=>({
   id:'analysis',fiscal:{status:'COMPLETE',data:{generationId:'generation'}},
   accounting:{status:'COMPLETE',data:{months:[month('2026-08',[0,0,0,0,0])]}},
   readiness:{ready:true,issues:[],months:['2026-08']},currentSimulation:null
+});
+
+test('resumo fiscal distingue primeira faixa legal da referência monetária do primeiro mês',()=>{
+ const base={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',extractionId:'synthetic-reference',cnpjBasico:'12345678',
+  companyName:'EMPRESA SINTÉTICA',pa:'01/2027',activityStartDate:'2027-01-31',rbt12Cents:0,priorRevenues:[],rbt12Window:[],
+  rbt12Basis:{section:'2.2',method:'STARTUP_FIRST_BAND',months:0,startMonth:null,endMonth:null,internalCents:0,externalCents:0,
+   rawTotalCents:0,totalCents:0,annualizationFactor:0,referenceLagMonths:2}};
+ const draft={rbt12Source:'SIMPLES_SECTION_22',rbt12ExtractionId:base.extractionId};
+ const firstBand=renderFiscalReference({draft,reference:base}).split('<details>')[0];
+ assert.match(firstBand,/INÍCIO DE ATIVIDADE · PA 01\/2027/);
+ assert.match(firstBand,/<strong>1ª faixa do anexo<\/strong>/);assert.doesNotMatch(firstBand,/<strong>R\$/);
+ const currentRevenue={month:'2026-01',period:'01/2026',internalCents:1000000,externalCents:0,totalCents:1000000};
+ const first={...base,pa:'01/2026',activityStartDate:'2026-01-31',rbt12Cents:12000000,currentRevenue,rbt12Window:[currentRevenue],
+  rbt12Basis:{section:'2.1',method:'STARTUP_FIRST_MONTH',months:1,startMonth:'2026-01',endMonth:'2026-01',internalCents:1000000,
+   externalCents:0,rawTotalCents:1000000,totalCents:12000000,annualizationFactor:12,referenceLagMonths:1}};
+ const firstMonth=renderFiscalReference({draft,reference:first}).split('<details>')[0];
+ assert.match(firstMonth,/QUADRO 2.1 · PRIMEIRO MÊS · PA 01\/2026/);
+ assert.match(firstMonth,/<strong>R\$\s*120.000,00<\/strong>/);
 });
 
 test('resultado atual não é contado como uma análise pronta para gerar novamente',()=>{

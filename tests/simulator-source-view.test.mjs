@@ -136,7 +136,7 @@ test('incomplete RBT12 window is explicitly pending and never displayed as zero'
     {sourceMonth:'2025-02',status:'MISSING_MONTHS',rbt12Cents:null,startMonth:'2024-02',endMonth:'2025-01',missingMonths:['2024-02']}
   ]});
   assert.match(html,/R\$\s78\.000,00/);assert.match(html,/Faltam: 02\/2024/);assert.doesNotMatch(html,/R\$\s0,00/);
-  assert.match(html,/nenhuma lacuna será tratada como zero/);
+  assert.match(html,/Uma receita ausente não é tratada como zero/);
   assert.equal(renderRbt12Schedule(null),'');
 });
 
@@ -146,7 +146,7 @@ test('RBT12 composition exposes exactly twelve saved monthly revenues, including
   Object.assign(extraction.priorRevenues[1],{internalCents:1234567,externalCents:0,totalCents:1234567});
   const schedule=buildRbt12Schedule(extraction,['2025-01','2025-02']),before=structuredClone(schedule);
   const html=renderRbt12Schedule(schedule);
-  assert.match(html,/sim-rbt12-schedule" open/);assert.match(html,/receita de um mês e a RBT12 acumulada são valores diferentes/);
+  assert.match(html,/sim-rbt12-schedule" open/);assert.match(html,/receita de um mês e a RBT12 usada para a alíquota são valores diferentes/);
   const january=html.split('data-rbt12-window="2025-01"')[1].split('data-rbt12-window="2025-02"')[0];
   assert.match(january,/Conferir 01\/2025 · 12 receitas mensais/);
   assert.match(january,/R\$\s0,09/);assert.match(january,/R\$\s0,11/);assert.match(january,/R\$\s0,20/);assert.match(january,/R\$\s12\.345,67/);
@@ -188,6 +188,32 @@ test('full section 2.2 history remains inspectable alongside the PA window',()=>
   assert.match(renderSection22(legacy),/12 receitas mensais extraídas/);
   assert.match(renderSection22({...extraction,rbt12Cents:extraction.rbt12Cents+1}),/Não foi possível conferir esta leitura salva/);
   assert.equal(renderSection22(null),'');
+});
+
+test('conferência de início de atividade mostra abertura, meses reais e RBT12 anualizada sem confundir a soma',()=>{
+  const history=[0,100000,200000].map((totalCents,index)=>({month:`2026-${String(8+index).padStart(2,'0')}`,
+    period:`${String(8+index).padStart(2,'0')}/2026`,internalCents:totalCents,externalCents:0,totalCents,usedInRbt12:true}));
+  const extraction={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',pa:'11/2026',cnpjBasico:'12345678',
+    activityStartDate:'2026-08-15',priorRevenues:history,rbt12Window:history,rbt12Cents:1200000,
+    rbt12Basis:{section:'2.2',method:'STARTUP_AVERAGE',months:3,startMonth:'2026-08',endMonth:'2026-10',
+      internalCents:300000,externalCents:0,rawTotalCents:300000,totalCents:1200000,annualizationFactor:4,referenceLagMonths:1}};
+  const schedule=buildRbt12Schedule(extraction,['2026-09','2026-11']),before=structuredClone(extraction);
+  const html=renderSection22(extraction)+renderRbt12Schedule(schedule);
+  assert.match(html,/15\/08\/2026/);assert.match(html,/soma ÷ 3 × 12/);
+  assert.match(html,/R\$\s3\.000,00/);assert.match(html,/R\$\s12\.000,00/);
+  assert.match(html,/meses anteriores à abertura não são exigidos/);
+  assert.match(html,/receita declarada zero integram a média/);
+  assert.doesNotMatch(html,/Histórico incompleto|Faltam:/);assert.deepEqual(extraction,before);
+});
+
+test('primeira faixa de 2027 pode ser exibida sem histórico anterior e sem rótulo de faturamento fictício',()=>{
+  const extraction={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',pa:'03/2027',cnpjBasico:'12345678',
+    activityStartDate:'2027-03-02',priorRevenues:[],rbt12Window:[],rbt12Cents:0,
+    rbt12Basis:{section:'2.2',method:'STARTUP_FIRST_BAND',months:0,startMonth:null,endMonth:null,
+      internalCents:0,externalCents:0,rawTotalCents:0,totalCents:0,annualizationFactor:0,referenceLagMonths:2}};
+  const html=renderSection22(extraction)+renderRbt12Schedule(buildRbt12Schedule(extraction,['2027-03']));
+  assert.match(html,/1ª faixa do anexo/);assert.match(html,/sem histórico anterior/);
+  assert.doesNotMatch(html,/Não foi possível|Faltam:|NaN|undefined/);
 });
 
 const difalReports=()=>[1,2].map(month=>({sourceMonth:`2025-0${month}`,month,

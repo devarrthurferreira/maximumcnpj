@@ -158,6 +158,20 @@ def render_final_pdf(model, letterhead):
         pending.append(regime['name'] + ': ' + reason)
     if pending:
         captions.append(styled_text(' | '.join(pending), 6.3, color=BURGUNDY))
+    schedule = model.snapshot.get('rbt12Schedule') or model.result.get('rbt12Schedule') or model.calendar.get('rbt12Schedule')
+    reference_rows = schedule.get('rows', []) if isinstance(schedule, dict) else []
+    startup_rows = [row for row in reference_rows if row.get('status') == 'CONFIRMED' and
+                    row.get('method') in ('STARTUP_FIRST_MONTH', 'STARTUP_AVERAGE', 'STARTUP_FIRST_BAND')]
+    if startup_rows and any(regime['id'] in ('pure', 'hybrid') for regime in regimes):
+        openings = sorted({row['activityStartDate'] for row in startup_rows if row.get('activityStartDate')})
+        startup_note = ('Início de atividade: ' + ', '.join('/'.join(value.split('-')[::-1]) for value in openings) + '. ') if openings else ''
+        methods = {row.get('method') for row in startup_rows}
+        if methods & {'STARTUP_FIRST_MONTH', 'STARTUP_AVERAGE'}:
+            startup_note += 'RBT12 proporcionalizada nos meses iniciais de atividade. '
+        if 'STARTUP_FIRST_BAND' in methods:
+            startup_note += 'Primeira faixa nos dois primeiros meses de atividade a partir do PA 01/2027. '
+        startup_note += 'Resolução CGSN 140/2018, art. 22. Memória por competência disponível na análise.'
+        captions.append(styled_text(startup_note, 6.3, color=MUTED))
 
     formation_note = Table([
         [styled_text(FORMATION_TITLE, 9, True, BURGUNDY)],

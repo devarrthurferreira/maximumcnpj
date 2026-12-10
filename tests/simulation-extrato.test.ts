@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {validateSection22,rbt12InputSource} from '../src/simulation-extrato.ts';
 import {defaultFiscalData,parseFiscalData} from '../src/analysis-contract.ts';
 import {section22,section22Year2025} from './fixtures/section22.ts';
+import {buildRbt12Schedule} from '../public/simulator-rbt12.js';
 
 test('RBT12 provém de doze competências explícitas da seção 2.2, com ambos os mercados',()=>{
  const source=section22(16200000);source.rbt12Window[0].externalCents=123456;source.rbt12Window[0].totalCents+=123456;
@@ -24,6 +25,27 @@ test('RBT12 ausente, manual, com janela deslocada ou valores corrompidos nunca �
 test('Doze receitas explicitamente zeradas são válidas e não recebem projeção automática',()=>{
  const source=section22(0),copy=structuredClone(source),result=validateSection22(source);
  assert.equal(result.rbt12Cents,0);assert.deepEqual(source,copy);assert.equal(result.rbt12Window.length,12);
+});
+test('data de abertura validada sobrevive ao contrato do servidor e proporcionaliza competências anteriores',()=>{
+ const source:any=section22(1_200_000);
+ source.activityStartDate='2025-08-15';
+ Object.assign(source.priorRevenues[0],{internalCents:0,totalCents:0});
+ source.rbt12Cents=1_100_000;source.rbt12CalculatedCents=1_100_000;
+ Object.assign(source.rbt12Basis,{internalCents:1_100_000,totalCents:1_100_000,rawTotalCents:1_100_000,
+   method:'ROLLING_12',annualizationFactor:1,referenceLagMonths:1,activityStartDate:source.activityStartDate});
+ const current={month:'2026-08',period:'08/2026',internalCents:200_000,externalCents:0,totalCents:200_000};
+ source.currentRevenue=current;
+ const result=validateSection22(source),schedule=buildRbt12Schedule(result,['2026-01','2026-08']);
+ assert.equal(result.activityStartDate,'2025-08-15');assert.deepEqual(result.currentRevenue,current);
+ assert.notEqual(result.currentRevenue,current);assert.equal(schedule.complete,true);
+ assert.equal(schedule.rows[0].months,5);assert.equal(schedule.rows[0].rbt12Cents,960_000);
+ assert.equal(schedule.rows[0].window[0].totalCents,0);assert.deepEqual(schedule.rows[0].missingMonths,[]);
+ assert.equal(schedule.rows[1].rbt12Cents,1_100_000);
+ const missing=structuredClone(result);missing.priorRevenues.splice(2,1);
+ assert.equal(buildRbt12Schedule(missing,['2026-01']).complete,false);
+ for(const changed of ['2025-02-30','2027-01-01']){
+   const corrupt=structuredClone(source);corrupt.activityStartDate=changed;assert.throws(()=>validateSection22(corrupt));
+ }
 });
 test('Histórico conserva o escopo da leitura e distingue páginas analisadas das preservadas',()=>{
  const processing={extractionScope:'SECTION_22',searchablePdfScope:'SELECTED_PAGES',pageCount:8,processedPages:2,

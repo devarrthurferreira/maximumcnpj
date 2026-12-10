@@ -85,7 +85,9 @@ test('seleção explícita de Simples permite referência ausente, sem produzir 
     assert(missing.regimes.every(row=>row.available===!['pure','hybrid'].includes(row.id)));
     assert(!missing.warnings.some(row=>row.code==='estimated-rbt12'));
     d.rbt12=null;assert.deepEqual(calculateSimulation(d),missing);
-    d.rbt12=0;assert(draftToInput(d));assert.equal(calculateSimulation(d).simplesDiagnostic.statusCode,'MISSING_RBT12');
+    d.rbt12=0;assert(draftToInput(d));
+    const confirmedZero=calculateSimulation(d);assert.equal(confirmedZero.simplesDiagnostic.statusCode,'READY');
+    assert.equal(confirmedZero.simplesDiagnostic.rbt12,0);assert(confirmedZero.regimes.every(row=>row.available));
   }
   const legacy=draft();delete legacy.regimeSelection;delete legacy.rbt12;
   const result=calculateSimulation(legacy);

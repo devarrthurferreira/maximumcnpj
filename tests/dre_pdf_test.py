@@ -44,6 +44,35 @@ def section_text(document, label, following):
 
 
 class DrePdfTests(unittest.TestCase):
+    def test_startup_reference_note_keeps_two_pages_and_saved_financial_values(self):
+        saved = fixture()
+        saved['rbt12Schedule'] = {'version': 'RBT12_MONTHLY_SECTION_22_V2', 'rows': [
+            {'sourceMonth': '2026-01', 'status': 'CONFIRMED', 'rbt12Cents': 12000000,
+             'method': 'STARTUP_AVERAGE', 'activityStartDate': '2025-09-15', 'months': 4,
+             'rawRevenueCents': 4000000, 'factor': 3, 'window': [], 'missingMonths': []}]}
+        before = copy.deepcopy(saved)
+        with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
+            self.assertEqual(len(pdf), 2)
+            notes = normalized(pdf[0].get_text())
+            self.assertIn('Início de atividade: 15/09/2025.', notes)
+            self.assertIn('RBT12 proporcionalizada nos meses iniciais de atividade.', notes)
+            self.assertIn('Resolução CGSN 140/2018, art. 22.', notes)
+            for regime in saved['result']['regimes']:
+                self.assertIn(amount(regime['dre']['netProfit']), normalized(pdf[1].get_text()))
+        self.assertEqual(saved, before)
+
+    def test_startup_reference_memory_preserves_raw_sum_and_calendar_divisor(self):
+        saved = fixture('legacy')
+        saved['rbt12Schedule'] = {'version': 'RBT12_MONTHLY_SECTION_22_V2', 'rows': [
+            {'sourceMonth': '2026-01', 'status': 'CONFIRMED', 'rbt12Cents': 12000000,
+             'method': 'STARTUP_AVERAGE', 'activityStartDate': '2025-09-15', 'months': 4,
+             'rawRevenueCents': 4000000, 'factor': 3, 'window': [], 'missingMonths': []}]}
+        with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
+            text = normalized(' '.join(page.get_text() for page in pdf))
+            self.assertIn('Início de atividade confirmado: 15/09/2025.', text)
+            self.assertIn('RBT12 / RBT12p', text)
+            self.assertIn('Média de 4 meses de atividade × 12: R$ 40.000,00 ÷ 4 × 12', text)
+
     def test_pdf_presents_equal_purchase_credits_and_preserves_each_tax_assessment(self):
         saved = fixture('purchases-above-revenue')
         credits = saved['result']['credits']

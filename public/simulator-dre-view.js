@@ -159,7 +159,7 @@ function methodology({calendar,year,presentation}){
   const period=calendar?.reportPeriod;
   const rolling=calendar?.method==='REPORT_MONTHS_ROLLING_RBT12'&&calendar?.rbt12Schedule;
   const missing=(presentation?.rbt12Source??calendar?.rbt12Source)==='NOT_PROVIDED';
-  return `<p class="dre-method-note">${fixedPeriod(presentation,calendar)?'Janela de janeiro a setembro: consolidado somente das '+(presentation?.months?.length??calendar?.months?.length??0)+' competências com dados, sem completar ou projetar meses ausentes. Os valores de origem são aplicados ao mesmo mês do cenário '+esc(year)+'.':actualCalendar(calendar)?'Valores de cada competência dos relatórios, associados ao mesmo mês do cenário '+esc(year)+'. Meses fora do período importado ficam sem dados. Total anual = soma das competências.':'Projeção de janeiro a dezembro de '+esc(year)+', sem lançamentos históricos.'} ${period?'Base dos relatórios: '+esc(period.startMonth)+' a '+esc(period.endMonth)+'. ':''}${!simplesApplies(presentation,calendar)?'':missing?'A RBT12 não foi informada. Os cenários do Simples permanecem sem cálculo.':rolling?'A RBT12 de cada competência soma os 12 meses anteriores do quadro 2.2 do extrato.':'A RBT12 permanece fixa no cenário.'} ${esc(calendar?.rounding||'Valores completos preservados; a soma dos meses exibidos pode diferir por centavos do total consolidado.')}</p>`;
+  return `<p class="dre-method-note">${fixedPeriod(presentation,calendar)?'Janela de janeiro a setembro: consolidado somente das '+(presentation?.months?.length??calendar?.months?.length??0)+' competências com dados, sem completar ou projetar meses ausentes. Os valores de origem são aplicados ao mesmo mês do cenário '+esc(year)+'.':actualCalendar(calendar)?'Valores de cada competência dos relatórios, associados ao mesmo mês do cenário '+esc(year)+'. Meses fora do período importado ficam sem dados. Total anual = soma das competências.':'Projeção de janeiro a dezembro de '+esc(year)+', sem lançamentos históricos.'} ${period?'Base dos relatórios: '+esc(period.startMonth)+' a '+esc(period.endMonth)+'. ':''}${!simplesApplies(presentation,calendar)?'':missing?'A RBT12 não foi informada. Os cenários do Simples permanecem sem cálculo.':rolling?'A referência de cada competência segue sua janela legal de receitas. O início de atividade confirmado aplica proporcionalização ou primeira faixa, conforme a regra da competência.':'A RBT12 permanece fixa no cenário.'} ${esc(calendar?.rounding||'Valores completos preservados; a soma dos meses exibidos pode diferir por centavos do total consolidado.')}</p>`;
 }
 function legend(){return '<p class="dre-legend">As linhas de composição detalham os valores já incluídos na DRE. Subtotais, créditos informativos e indicadores não devem ser somados novamente ao resultado. — indica informação indisponível ou não aplicável.</p>';}
 function footnotes(presentation){
@@ -176,10 +176,25 @@ function referenceLine(calendar,sourceMonth=null,presentation=null){
   const schedule=calendar?.method==='REPORT_MONTHS_ROLLING_RBT12'?calendar.rbt12Schedule:null;
   if(schedule){
     const rows=sourceMonth?schedule.rows.filter(row=>row.sourceMonth===sourceMonth):schedule.rows;
-    return `<p>RBT12 por competência · extrato, quadro 2.2 · PA ${esc(schedule.pa)}</p><p>${rows.map(row=>`${esc(row.sourceMonth)}: ${row.status==='CONFIRMED'?money(row.rbt12Cents/100):'Não disponível'}${sourceMonth?' · receitas de '+esc(row.startMonth)+' a '+esc(row.endMonth):''}`).join(' · ')}</p>`;
+    const describe=row=>{
+      const firstBand=row.method==='STARTUP_FIRST_BAND';
+      const value=row.status!=='CONFIRMED'?'Não disponível':firstBand?'1ª faixa do anexo':money(row.rbt12Cents/100);
+      const method=firstBand?' · primeiros dois meses de atividade':row.method==='STARTUP_FIRST_MONTH'?
+        ` · RBT12 proporcionalizada: receita do próprio PA × 12 (quadro ${esc(row.revenueSourceSection||'2.1')})`:
+        row.method==='STARTUP_AVERAGE'?` · RBT12 proporcionalizada: soma ÷ ${esc(row.months)} × 12 (quadro 2.2)`:'';
+      const window=sourceMonth&&!firstBand&&row.startMonth&&row.endMonth?' · receitas de '+esc(row.startMonth)+' a '+esc(row.endMonth):'';
+      return `${esc(row.sourceMonth)}: ${value}${method}${window}`;
+    };
+    return `<p>RBT12 por competência · extrato PGDAS-D · PA ${esc(schedule.pa)}</p><p>${rows.map(describe).join(' · ')}</p>`;
   }
   const reference=calendar?.rbt12Reference;
-  return reference?`<p>RBT12 fixa: ${money(reference.rbt12Cents/100)} · ${reference.source==='MANUAL'?'informada manualmente, sem validação por OCR':'PA '+esc(reference.pa)+' · extrato, seção 2.2'}</p>`:'';
+  if(!reference)return '';
+  const firstBand=reference.basis?.method==='STARTUP_FIRST_BAND';
+  const origin=reference.source==='MANUAL'?'informada manualmente, sem validação por OCR':
+    'PA '+esc(reference.pa)+(firstBand?' · primeira faixa por início de atividade':reference.basis?.section==='2.1'?
+      ' · receita do próprio PA × 12, quadro 2.1':reference.basis?.method==='STARTUP_AVERAGE'?
+      ' · RBT12 proporcionalizada, quadro 2.2':' · extrato, seção 2.2');
+  return `<p>${firstBand?'Referência fixa do Simples':'RBT12 fixa'}: ${firstBand?'1ª faixa do anexo':money(reference.rbt12Cents/100)} · ${origin}</p>`;
 }
 
 const regimeAvailable=(regime,month=null)=>Number.isInteger(month)&&Array.isArray(regime.monthlyAvailability)?regime.monthlyAvailability[month]===true:regime.available;

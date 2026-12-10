@@ -115,7 +115,7 @@ test('lote exige receita documentada superior a R$ 5 milhões no ano e isola o t
 test('lote e modelos de receita líquida de IBS/CBS preservam as chaves de revisões anteriores',()=>{
   const workspace='ws',originalId='10000000-0000-4000-8000-000000000005';
   assert.equal(REPROCESS_VERSION,'PRESUMED_NET_REVENUE_2026_12_V22');
-  assert.equal(JAN_SEP_MODEL_VERSION,'1.30.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1');
+  assert.equal(JAN_SEP_MODEL_VERSION,'1.31.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1');
   for(const [revision,model] of [
     ['QUARTERLY_INCOME_TAX_2026_11_V15','1.20.0-quarterly-income-tax-available-months'],
     ['QUARTERLY_INCOME_TAX_2026_11_V16','1.20.1-quarterly-income-tax-available-months-loss-zero'],

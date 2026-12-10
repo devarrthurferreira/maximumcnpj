@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## [0.70.0] - 2026-12-10
+
+- Reconhece a data de abertura no PGDAS-D e substitui a exigência genérica de 12 meses pela janela legal de cada competência em início de atividade. Meses declarados com receita zero contam na média; lacunas durante a atividade continuam pendentes.
+- Calcula RBT12 proporcionalizada conforme a Resolução CGSN 140/2018, incluindo a vigência das alterações a partir de 2027, sem anualizar a receita efetiva da DRE. Preserva a distinção entre a competência histórica e o ano do cenário.
+- Permite a primeira faixa para RBT12 confirmada igual a zero e identifica o método, a abertura, o divisor e a composição nas telas e na memória do PDF.
+- Mantém leituras e DREs históricas compatíveis. A nova leitura do PDF vinculado recupera a data de abertura, sem reprocessamento automático em lote.
+
 ## [0.69.0] - 2026-12-10
 
 - Atualiza a referência total de CBS e IBS para 10,50%, com CBS de 10,40% e IBS de 0,10%, nas novas simulações e DREs.
