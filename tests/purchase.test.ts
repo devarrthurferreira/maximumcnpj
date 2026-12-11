@@ -254,3 +254,20 @@ test('5102 histórico V5 usa CPF e UFs reais, conserva exclusões e a regra hist
     assert.equal(historicalDifal({...sale,description:'Remessa para venda'},DIFAL_PREVIOUS_VERSION).reason,'NOT_SALE');
   }
 });
+
+
+test('Naturezas completas de locação são preservadas e ISS só é isento em 90005 e duas subnaturezas',()=>{
+  const context={issuerUf:'MG',difalVersion:DIFAL_VERSION,operationVersion:OPERATION_CATALOG_VERSION};
+  for(const original of ['90005','90005.001','90005.002']){
+    const line=compactPurchaseLine({...row,natureCode:'9000',rawNatureCode:original},'NET_V2',SALES_MODE,context);
+    assert.equal(line.natureCode,'9000');
+    assert.equal(line.rawNatureCode,original);
+    assert.equal(line.issExemptRental,true);
+    assert.equal(line.totalCents,1050);
+  }
+  for(const original of ['9000','90001','90005.003','90006']){
+    const line=compactPurchaseLine({...row,natureCode:'9000',rawNatureCode:original},'NET_V2',SALES_MODE,context);
+    assert.equal(line.issExemptRental,false);
+  }
+  assert.throws(()=>compactPurchaseLine({...row,natureCode:'5102',rawNatureCode:'90005'},'NET_V2',SALES_MODE,context),/divergente/);
+});
