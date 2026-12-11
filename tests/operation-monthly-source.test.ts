@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {selectOperationMonths,aggregateOperationAudit} from '../src/simulation-monthly-source.ts';
 import {baselineMonth,calculateMonthlySimulation,monthlyProjection} from '../public/simulator-monthly.js';
 import {OPERATION_CATALOG_VERSION} from '../src/operation-catalog.ts';
+import {rentalIssRefreshPending,rentalIssVersionForSource} from '../src/rental-iss-refresh.ts';
+import {RENTAL_ISS_POLICY_VERSION} from '../public/simulator-engine.js';
 
 const row=(natureCode:string,totalCents:number,extra:Record<string,unknown>={})=>({natureCode,totalCents,serviceDate:'2026-01-15',
   document:'12345678900',documentKind:'CPF',cnpj:'',valid:false,recipientUf:'SP',description:'Descrição não classifica operação',...extra});
@@ -138,10 +140,16 @@ test('locação 90005, 90005.001 e 90005.002 não sofre ISS, mas segue na receit
   const month=selectOperationMonths(purchases,sales,'MG')![0];
   assert.equal(month.fields.serviceRevenueCents,100000);
   assert.equal(month.issExemptRentalCents,90000);
+  assert.equal(rentalIssVersionForSource({monthlyReports:[month]}),RENTAL_ISS_POLICY_VERSION);
+  assert.equal(rentalIssRefreshPending({rentalIssPolicyVersion:'OLD'}, {monthlyReports:[month]}),true);
+  assert.equal(rentalIssRefreshPending({rentalIssPolicyVersion:RENTAL_ISS_POLICY_VERSION}, {monthlyReports:[month]}),false);
+  assert.equal(rentalIssRefreshPending({rentalIssPolicyVersion:'OLD'}, {monthlyReports:[{issExemptRentalCents:0}]}),false);
+  assert.equal(rentalIssRefreshPending({rentalIssPolicyVersion:'OLD'}, {monthlyReports:[{}]}),false);
   const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:100000,
     values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
   const calc=calculateMonthlySimulation(draft,[month],[baselineMonth(month)],'rental-nature');
   assert.equal(calc.result.annualRevenue,1000);
+  assert.equal(calc.result.rentalIssPolicyVersion,RENTAL_ISS_POLICY_VERSION);
   assert.equal(calc.result.monthlyResults[0].engineInput.issExemptRentalRevenue,900);
   for(const regime of calc.result.regimes.filter(x=>x.available))assert.equal(regime.dre.services,1000);
   const tooLow=baselineMonth(month);tooLow.values.serviceRevenue=500;
