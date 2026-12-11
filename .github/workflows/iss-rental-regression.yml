@@ -1,0 +1,43 @@
+name: Regressão fiscal — locações sem ISS
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/simulator-engine.js'
+      - 'public/simulator-monthly.js'
+      - 'public/simulator-cbs-ibs.js'
+      - 'src/operation-catalog.ts'
+      - 'src/purchase-domain.ts'
+      - 'src/simulation-monthly-source.ts'
+      - 'public/purchase-parser.js'
+      - 'tests/operation-catalog.test.ts'
+      - 'tests/operation-monthly-source.test.ts'
+      - 'tests/simulator-engine.test.mjs'
+      - '.github/workflows/iss-rental-regression.yml'
+  pull_request:
+    paths:
+      - 'public/simulator-engine.js'
+      - 'public/simulator-monthly.js'
+      - 'src/operation-catalog.ts'
+      - 'src/purchase-domain.ts'
+      - 'src/simulation-monthly-source.ts'
+      - 'tests/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install
+        run: npm ci
+      - name: TypeScript and assets build
+        run: npm run build
+      - name: ISS rental regression, monthly data, catalog, and tax engine
+        run: node --experimental-strip-types --test tests/simulator-engine.test.mjs tests/operation-catalog.test.ts tests/operation-monthly-source.test.ts tests/operation-taxes.test.ts tests/purchase-parser.test.mjs
