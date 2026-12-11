@@ -120,6 +120,8 @@ export async function generationSimulator(id: string, clientId: string, options:
   const icmsPending=monthlyReports.reduce((total,row)=>total+row.icmsOperations.sales.pendingLines+row.icmsOperations.purchases.pendingLines+row.icmsOperations.salesReturns.pendingLines,0);
   if(icmsPending)warnings.push(`${icmsPending} operações elegíveis de ICMS dependem de UF confirmada. Os cenários com ICMS fora do DAS aguardam essa conferência.`);
   if (fields.serviceRevenueCents > 0) warnings.push('Vendas de serviços foram separadas das mercadorias e preenchem a receita de serviços pela competência de cada linha, sem duplicar o faturamento. Naturezas iniciadas por 9000 são serviços, independentemente do sufixo.');
+  const rentalUnverified=monthlyReports.reduce((count,row)=>count+(row.unverifiedRentalNatureLines??0),0);
+  if(rentalUnverified>0)warnings.push(`Conferência de ISS para locações: ${rentalUnverified} linhas de serviços foram importadas em formato antigo, com natureza reduzida a 9000. O código completo não foi preservado, portanto não é possível distinguir locações 90005, 90005.001 e 90005.002 de serviços tributados. Reimporte o relatório original de vendas para confirmar a natureza e atualizar a DRE sem presumir isenção.`);
   const difal = monthlyReports.length?monthlyDifal(monthlyReports, sales.job._id):null;
   const selectedSalesTotalCents=exactSignedCents(salesNetCents+fields.serviceRevenueCents);
   const selectedPurchasesTotalCents=exactCents(fields.purchasesOptantCents+fields.purchasesNonOptantCents);
