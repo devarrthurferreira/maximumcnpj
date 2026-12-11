@@ -10,6 +10,8 @@ on:
       - 'src/operation-catalog.ts'
       - 'src/purchase-domain.ts'
       - 'src/simulation-monthly-source.ts'
+      - 'src/analysis-store.ts'
+      - 'src/rental-iss-refresh.ts'
       - 'public/purchase-parser.js'
       - 'tests/purchase.test.ts'
       - 'tests/purchase-parser.test.mjs'
@@ -25,6 +27,8 @@ on:
       - 'src/operation-catalog.ts'
       - 'src/purchase-domain.ts'
       - 'src/simulation-monthly-source.ts'
+      - 'src/analysis-store.ts'
+      - 'src/rental-iss-refresh.ts'
       - 'tests/**'
   workflow_dispatch:
 permissions:
