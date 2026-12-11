@@ -848,7 +848,7 @@ export function calculateTax(rawInput) {
       add('presumed.serviceRevenueAfterDebits', 'Lucro Presumido', 'Receita de serviços para a presunção', 'Receita de serviços menos os débitos de CBS e IBS atribuídos aos serviços. ' + allocation, presumedRevenues.presumedServiceRevenue * MONTHS);
     }
     const hybridIcms = input.icmsOutside ? decimal(monthlyIcms) : mul(hybridSales, decimal(salesIcmsEffective));
-    const hybridIss = input.icmsOutside ? regularMonthlyIss : mul(decimal(taxableTaxExclusiveServices), decimal(serviceIssEffective));
+    const hybridIss = input.icmsOutside ? regularMonthlyIss : mul(taxableTaxExclusiveServices, decimal(serviceIssEffective));
     const hybridBasis = consumptionRevenue(input, exact(hybridIcms), exact(hybridIss));
     const hasRegularRegime = regimeSelection.selected.some(id => id === 'presumed' || id === 'actual');
     credits.cbs = apportion(regularBasis.cbs * MONTHS, cbsPotential);
