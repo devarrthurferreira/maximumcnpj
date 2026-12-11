@@ -37,6 +37,8 @@ export function parseCbsIbsPercent(value) {
     return value;
 }
 export const MODEL_VERSION = '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1';
+/** Applies only when a source month contains documented ISS-exempt rental revenue. */
+export const RENTAL_ISS_POLICY_VERSION='RENTAL_ISS_2026_12_V1';
 export const OUTGOING_DIFAL_MESSAGE = 'Não possui DIFAL de saída. Cálculo de saída desativado nesta análise.';
 export const SIMPLES_DIAGNOSTIC_VERSION = 'SIMPLES_DIAGNOSTIC_V1';
 export const REVENUE_CONTEXT_VERSION = 'SIMPLES_REVENUE_CONTEXT_V1';
@@ -1327,6 +1329,7 @@ export function calculateTax(rawInput) {
     }
     return {
         version: MODEL_VERSION,
+        ...(rentalMonthly>0?{rentalIssPolicyVersion:RENTAL_ISS_POLICY_VERSION}:{}),
         incomeTaxAssessment,
         outgoingDifalDisabled: true,
         regimeSelection,
