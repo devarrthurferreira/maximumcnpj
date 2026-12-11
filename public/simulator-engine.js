@@ -1008,7 +1008,7 @@ export function calculateTax(rawInput) {
     const preTaxExact=incomeTaxPreTaxExact(input,icmsProjection?.dueCents??null,{
       cbs:(Math.round(regularBasis.cbs * 100) - monthlyCbsCreditCents) / 100,
       ibs:(Math.round(regularBasis.ibs * 100) - monthlyIbsCreditCents) / 100
-    });
+    },regularMonthlyIss);
     const incomeTaxes=assessQuarterlyIncomeTaxes({year:input.year,rates:input.rates,basis:'UNIFORM_PROJECTION',
       regimeIds:regimeSelection.selected.filter(id=>['presumed','actual'].includes(id)),
       months:Array.from({length:12},(_,index)=>({sourceMonth:`${input.year}-${String(index+1).padStart(2,'0')}`,month:index+1,
