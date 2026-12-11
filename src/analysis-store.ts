@@ -15,7 +15,8 @@ import {baselineMonth} from '../public/simulator-monthly.js';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,buildAnalysisPeriod,selectAnalysisPeriod,isAnalysisMonth} from '../public/analysis-period.js';
 import type {AnalysisPeriod} from '../public/analysis-period.js';
 import {resolveRegimeSelection,requiresSimplesReference} from '../public/regime-selection.js';
-import {upgradeDifalPolicy,RENTAL_ISS_POLICY_VERSION} from '../public/simulator-engine.js';
+import {upgradeDifalPolicy} from '../public/simulator-engine.js';
+import {rentalIssRefreshPending,rentalIssVersionForSource} from './rental-iss-refresh.ts';
 import type {DifalPolicy} from '../public/simulator-engine.js';
 import {ANALYSIS_VERSION,ANALYSIS_GROUPS,ACCOUNTING_FIELDS,analysisObject,analysisId,analysisRevision,
   analysisYear,analysisSelection,analysisDifalPolicy,defaultFiscalData,effectiveAnalysisDifalPolicy,parseFiscalData,parseAccountingData,accountingForYear} from './analysis-contract.ts';
@@ -200,9 +201,7 @@ async function presentation(item:Analysis,options:AnalysisReadOptions={},prepare
     capturedMonths=snapshot?.analysisPeriod?.includedMonths;
   }
   const coverageChanged=!!current&&ready.months.length>0&&Array.isArray(capturedMonths)&&!isDeepStrictEqual(capturedMonths,ready.months);
-  const rentalPolicyStale=!!current&&!options.summary&&
-    !!checked?.source?.monthlyReports?.some(row=>(row.issExemptRentalCents??0)>0)&&
-    current.rentalIssPolicyVersion!==RENTAL_ISS_POLICY_VERSION;
+  const rentalPolicyStale=!options.summary&&rentalIssRefreshPending(current,checked?.source);
   const canCompleteAccounting=item.accounting.status==='DRAFT'&&ready.issues.every(issue=>issue.sector!=='accounting'||issue.code==='ACCOUNTING_NOT_CONFIRMED')&&
     (!!ready.analysisPeriod?.sourceYear||!!accountingOnlyPeriod(item.accounting.data));
   const analysis={...rest,accounting:{...item.accounting,data:accountingForYear(item.accounting.data,ready.analysisPeriod?.sourceYear)},id,periodPolicy:JAN_SEP_POLICY,readiness:{...ready,canCompleteAccounting},currentSimulation:current?{...current,stale:coverageChanged || rentalPolicyStale || current.legacy || current.modelVersion!==JAN_SEP_MODEL_VERSION || current.analysisRevision!==item.revision ||
@@ -567,7 +566,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     const accountingOnly=missingSectors.includes('fiscal')&&!fiscalDataUsed;
     const source=accountingOnly?accountingOnlySource(item,prepared.analysisPeriod!):selectAnalysisSourceMonths(prepared.checked!.source,prepared.months),sourceFingerprint=prepared.checked?.fingerprint||null;
     // A source/options change can invalidate confirmation without incrementing the editable analysis revision.
-    const rentalIssPolicy=source.monthlyReports?.some(row=>(row.issExemptRentalCents??0)>0)?RENTAL_ISS_POLICY_VERSION:null;
+    const rentalIssPolicy=rentalIssVersionForSource(source);
     // Leave unaffected companies' deterministic IDs unchanged, including existing published DREs.
     const simulationId=deterministicId(JSON.stringify(['generate',item._id,item.revision,JAN_SEP_MODEL_VERSION,sourceFingerprint,missingSectors,fiscalDataUsed,source.analysisPeriod?.includedMonths,
       ...(rentalIssPolicy?[rentalIssPolicy]:[])]));
