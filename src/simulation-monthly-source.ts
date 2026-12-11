@@ -78,6 +78,11 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
       need(!row.valid||['OPTANTE','NAO_OPTANTE','NAO_CONFIRMADO'].includes(String(status)),'Enquadramento mensal não conciliado.',409,'SIMULATION_MONTHS');
       const natureCode=normalizeOperationNature(row.natureCode);
       need(natureCode.length===4,'O relatório não conserva os quatro dígitos da natureza em todas as linhas. Reimporte compras e vendas para aplicar o catálogo de operações; o histórico permanece disponível.',409,'SIMULATION_OPERATIONS');
+      const originalNature=row.rawNatureCode??row.natureCode;
+      need(normalizeOperationNature(originalNature)===natureCode,'A natureza completa diverge dos quatro dígitos registrados. Reimporte o relatório.',409,'SIMULATION_OPERATIONS');
+      const rentalEvidence=isIssExemptRentalNature(originalNature);
+      need(row.rawNatureCode===undefined||row.issExemptRental===undefined||row.issExemptRental===(mode===SALES_MODE&&rentalEvidence),
+        'A classificação de locação sem ISS diverge da natureza original. Reimporte o relatório.',409,'SIMULATION_OPERATIONS');
       const operation=classifyOperationNature(natureCode),total=exactCents(row.totalCents),balance=exactSignedCents(row.balanceCents??total);
       const side=mode===SALES_MODE?'SALES':'PURCHASES',audit=target.operationAudit;
       const key=`${side}:${natureCode}`,natures=auditNatures.get(target.sourceMonth)!;
@@ -100,7 +105,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
           target.fields[field]=exactSignedCents(target.fields[field]+total);
           const auditField=operation==='SERVICO_VENDA'?'serviceSalesCents':'grossSalesCents';
           audit[auditField]=exactCents(audit[auditField]+total);entry.salesCents=exactCents(entry.salesCents+total);
-          if(operation==='SERVICO_VENDA'&&(row.issExemptRental===true||isIssExemptRentalNature(row.natureCode))){
+          if(operation==='SERVICO_VENDA'&&(row.issExemptRental===true||rentalEvidence)){
             target.issExemptRentalCents=exactCents((target.issExemptRentalCents??0)+total);
           }
         }else{
