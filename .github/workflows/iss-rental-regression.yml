@@ -6,10 +6,13 @@ on:
       - 'public/simulator-engine.js'
       - 'public/simulator-monthly.js'
       - 'public/simulator-cbs-ibs.js'
+      - 'public/simulator-income-tax.js'
       - 'src/operation-catalog.ts'
       - 'src/purchase-domain.ts'
       - 'src/simulation-monthly-source.ts'
       - 'public/purchase-parser.js'
+      - 'tests/purchase.test.ts'
+      - 'tests/purchase-parser.test.mjs'
       - 'tests/operation-catalog.test.ts'
       - 'tests/operation-monthly-source.test.ts'
       - 'tests/simulator-engine.test.mjs'
@@ -18,6 +21,7 @@ on:
     paths:
       - 'public/simulator-engine.js'
       - 'public/simulator-monthly.js'
+      - 'public/simulator-income-tax.js'
       - 'src/operation-catalog.ts'
       - 'src/purchase-domain.ts'
       - 'src/simulation-monthly-source.ts'
@@ -39,5 +43,5 @@ jobs:
         run: npm ci
       - name: TypeScript and assets build
         run: npm run build
-      - name: ISS rental regression, monthly data, catalog, and tax engine
-        run: node --experimental-strip-types --test tests/simulator-engine.test.mjs tests/operation-catalog.test.ts tests/operation-monthly-source.test.ts tests/operation-taxes.test.ts tests/purchase-parser.test.mjs
+      - name: Complete unit regression including rental ISS, monthly data and source importer
+        run: npm test
