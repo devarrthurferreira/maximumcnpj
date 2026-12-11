@@ -13,11 +13,11 @@ const previousIncrease = 0.10;
 const check=(condition,message)=>{if(!condition)throw new TypeError(message);};
 export function incomeTaxRoundCents(value){return roundedCents(decimal(value));}
 /** Exact monthly pre-tax arithmetic from captured input operands, not annual / 12. */
-export function incomeTaxPreTaxExact(input,icmsDueCents,consumptionNet){
+export function incomeTaxPreTaxExact(input,icmsDueCents,consumptionNet,issFromRegularBasis=null){
   const revenue=add(decimal(input.salesRevenue),decimal(input.serviceRevenue));
   const operating=total(['simplePurchases','regularPurchases','salaries','benefits','adminExpenses','rent','cardExpenses'].map(key=>decimal(input[key])));
   const icms=icmsDueCents===null?positive(sub(mul(positive(decimal(input.salesRevenue)),decimal(input.rates.icms)),mul(decimal(input.regularPurchases),decimal(input.rates.icms)))):rational(BigInt(icmsDueCents),100n);
-  return exact(add(sub(sub(revenue,operating),total([decimal(consumptionNet.cbs),decimal(consumptionNet.ibs),icms,serviceIssOutsideDas(input),mul(decimal(input.salaries),decimal(input.rates.payroll))])),sub(decimal(input.financialIncome??0),decimal(input.financialExpenses??0))));
+  return exact(add(sub(sub(revenue,operating),total([decimal(consumptionNet.cbs),decimal(consumptionNet.ibs),icms,(issFromRegularBasis??serviceIssOutsideDas(input)),mul(decimal(input.salaries),decimal(input.rates.payroll))])),sub(decimal(input.financialIncome??0),decimal(input.financialExpenses??0))));
 }
 const zeroTaxes=()=>Object.fromEntries(AMOUNT_KEYS.map(key=>[key,0]));
 const sumTaxes=values=>Object.fromEntries(AMOUNT_KEYS.map(key=>{
