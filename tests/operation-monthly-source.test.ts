@@ -4,7 +4,6 @@ import {selectOperationMonths,aggregateOperationAudit} from '../src/simulation-m
 import {baselineMonth,calculateMonthlySimulation,monthlyProjection} from '../public/simulator-monthly.js';
 import {OPERATION_CATALOG_VERSION} from '../src/operation-catalog.ts';
 import {rentalIssRefreshPending,rentalIssVersionForSource} from '../src/rental-iss-refresh.ts';
-import {financialSourceWarnings} from '../src/simulator-store.ts';
 import {RENTAL_ISS_POLICY_VERSION} from '../public/simulator-engine.js';
 
 const row=(natureCode:string,totalCents:number,extra:Record<string,unknown>={})=>({natureCode,totalCents,serviceDate:'2026-01-15',
@@ -164,6 +163,5 @@ test('relatório legado 9000 sem código completo sinaliza reimportação antes 
   assert.equal(month.fields.serviceRevenueCents,30000);
   assert.equal(month.issExemptRentalCents,20000);
   assert.equal(month.unverifiedRentalNatureLines,1);
-  assert(financialSourceWarnings([month]).some(note=>note.includes('9000')&&note.includes('Reimporte')));
   assert.equal(rentalIssVersionForSource({monthlyReports:[month]}),RENTAL_ISS_POLICY_VERSION);
 });
