@@ -6,7 +6,7 @@ type CurrentResult={rentalIssPolicyVersion?:string}|null|undefined;
 
 /** Source-based, conservative: an old 9000-only source cannot prove an ISS-exempt rental. */
 export function rentalIssVersionForSource(source:RentalSource):string|null {
-  return source?.monthlyReports?.some(row=>Number.isSafeInteger(row.issExemptRentalCents)&&row.issExemptRentalCents!>0)
+  return source?.monthlyReports?.some(row=>typeof row.issExemptRentalCents==='number'&&Number.isSafeInteger(row.issExemptRentalCents)&&row.issExemptRentalCents>0)
     ?RENTAL_ISS_POLICY_VERSION:null;
 }
 
