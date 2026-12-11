@@ -456,3 +456,14 @@ test('5102 conserva receita e competências com saída zero; V5 e retomada V1 pe
   assert.equal(report.totalCents, 8000000);
   assert.throws(() => parsePurchaseMatrix([...matrix,input], 0, {type:'PURCHASES'}), /80[.]000/);
  });
+
+
+test('importador não perde o código completo 90005 e as subnaturezas de locação',()=>{
+  const rows=['90005','90005.001','90005.002','90005.003','9000'].map(code=>{
+    const input=row('12345678900','Locatário','1','100,00'); input[11]=code; input[9]='MG';return input;
+  });
+  const result=parsePurchaseMatrix([header,...rows],0,{type:'SALES',issuerUf:'MG',operationVersion:OPERATION_CATALOG_VERSION});
+  assert.deepEqual(result.errors,[]);
+  assert.deepEqual(result.rows.map(r=>r.rawNatureCode),['90005','90005.001','90005.002','90005.003','9000']);
+  assert(result.rows.every(r=>r.natureCode==='9000'));
+});
