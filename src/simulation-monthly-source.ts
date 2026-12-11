@@ -24,6 +24,8 @@ export type OperationMonthlyReport = MonthlyReport & {
   operationVersion: typeof OPERATION_CATALOG_VERSION; operationAudit: OperationAudit;
   /** Rental revenue, already included in serviceRevenueCents, exempt only from ISS. */
   issExemptRentalCents?: number;
+  /** Old reports may have lost code detail; never infer ISS exemption from 9000 alone. */
+  unverifiedRentalNatureLines?:number;
   anticipation: ReturnType<typeof summarizeAnticipation>;
   icmsOperations: IcmsOperations;
   salesSpecies: {version:'SALES_SPECIES_V1'; nfceLines:number; nfceBaseCents:number; missingLines:number; missingBaseCents:number};
@@ -63,7 +65,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
     return {sourceMonth:date.toISOString().slice(0,7),month:date.getUTCMonth()+1,
       fields:Object.fromEntries(MONTHLY_FIELDS.map(key=>[key,0])) as MonthlyReport['fields'],
       salesLines:0,purchaseLines:0,difal:null,operationVersion:OPERATION_CATALOG_VERSION,
-      operationAudit:emptyAudit(),issExemptRentalCents:0,anticipation:summarizeAnticipation([],purchaseIssuerUf),
+      operationAudit:emptyAudit(),issExemptRentalCents:0,unverifiedRentalNatureLines:0,anticipation:summarizeAnticipation([],purchaseIssuerUf),
       salesSpecies:{version:'SALES_SPECIES_V1',nfceLines:0,nfceBaseCents:0,missingLines:0,missingBaseCents:0},
       icmsOperations:summarizeIcmsOperations({sourceMonth:date.toISOString().slice(0,7),purchases:[],sales:[],issuerUf,purchaseIssuerUf})};
   });
@@ -92,6 +94,9 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
       const salesField=salesGroup==='CPF'?'salesCpfCents':salesGroup==='OPTANTE'?'salesOptantCents':'salesNonOptantCents';
       if(mode===SALES_MODE){
         target.salesLines++;
+        if(operation==='SERVICO_VENDA'&&natureCode==='9000'&&row.rawNatureCode===undefined){
+          target.unverifiedRentalNatureLines=(target.unverifiedRentalNatureLines??0)+1;
+        }
         if(operation==='VENDA' && total>0){
           const species=typeof row.documentSpecies==='string'?row.documentSpecies.trim():'';
           if(isNfce(species)){target.salesSpecies.nfceLines++;target.salesSpecies.nfceBaseCents=exactCents(target.salesSpecies.nfceBaseCents+total);}
