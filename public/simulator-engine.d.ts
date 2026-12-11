@@ -1,6 +1,7 @@
 /** Types for the shared, dependency-free calculator used by browser and server. */
 import type {RegimeId,RegimeSelection} from './regime-selection.js';
 export const MODEL_VERSION: string;
+export const RENTAL_ISS_POLICY_VERSION:'RENTAL_ISS_2026_12_V1';
 export {PRESUMPTION_INCREASE} from './simulator-income-tax.js';
 export type CbsIbsPercent = 100 | 70 | 60 | 40 | 30 | 0;
 export const CBS_IBS_OPTIONS: readonly Readonly<{percent:CbsIbsPercent;label:string;effective:number}>[];
@@ -50,6 +51,8 @@ export type SimulationDraft = {
   serviceAnnex: 3 | 4 | 5;
   /** Optional. Null leaves Simples uncalculated and never represents a confirmed zero. */
   rbt12?: number|null;
+  /** Source-derived only; rental receipts continue in service revenue but do not bear ISS. */
+  issExemptRentalRevenue?:number;
   /** Omission preserves the four historical regimes. New analyses store an explicit selection. */
   regimeSelection?: RegimeSelection;
   /** User-confirmed local tax treatment. Absence preserves the historical inside-DAS premise. */
@@ -73,6 +76,7 @@ export type SimulationRegime = {
 };
 export type SimulationResult = {
   version: string; annualRevenue: number; regimes: SimulationRegime[]; outgoingDifalDisabled?:boolean;
+  rentalIssPolicyVersion?:'RENTAL_ISS_2026_12_V1';
   credits: Record<string, Record<string, number>>;
   warnings: Array<{code: string; severity: string; title: string; detail: string}>;
   memory: Array<{id: string; section: string; label: string; formula: string; value: number | string; unit: string;availability?:'UNAVAILABLE'}>;
