@@ -94,7 +94,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
       const salesField=salesGroup==='CPF'?'salesCpfCents':salesGroup==='OPTANTE'?'salesOptantCents':'salesNonOptantCents';
       if(mode===SALES_MODE){
         target.salesLines++;
-        if(operation==='SERVICO_VENDA'&&natureCode==='9000'&&row.rawNatureCode===undefined){
+        if(operation==='SERVICO_VENDA'&&natureCode==='9000'&&String(row.natureCode??'').trim()==='9000'&&row.rawNatureCode===undefined){
           target.unverifiedRentalNatureLines=(target.unverifiedRentalNatureLines??0)+1;
         }
         if(operation==='VENDA' && total>0){
