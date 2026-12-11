@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'public/simulator-engine.js'
+      - 'public/simulator-engine.d.ts'
       - 'public/simulator-monthly.js'
       - 'public/simulator-cbs-ibs.js'
       - 'public/simulator-income-tax.js'
@@ -22,6 +23,7 @@ on:
   pull_request:
     paths:
       - 'public/simulator-engine.js'
+      - 'public/simulator-engine.d.ts'
       - 'public/simulator-monthly.js'
       - 'public/simulator-income-tax.js'
       - 'src/operation-catalog.ts'
