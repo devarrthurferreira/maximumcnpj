@@ -1,6 +1,6 @@
 import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
 import {REPORT_GROUPS} from './simulator-projection.js';
-import {calculateSimulation, draftToInput, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION} from './simulator-engine.js';
+import {calculateSimulation, draftToInput, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION, RENTAL_ISS_POLICY_VERSION} from './simulator-engine.js';
 import {parseIcmsOperations} from './simulator-icms.js';
 import {resolveRegimeSelection,requiresSimplesReference} from './regime-selection.js';
 import {JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
@@ -310,7 +310,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   memory.push({id:'simples.diagnostic',section:'Simples Nacional',label:'Condição do cálculo no período',formula:'Cada competência mantém sua RBT12 e seu motivo; disponibilidade não confirma enquadramento fiscal.',value:diagnoses.map(item=>`${item.sourceMonth}: ${item.message}`).join(' '),unit:'text'},
     {id:'simples.action',section:'Simples Nacional',label:'Conferência necessária',formula:simplesDiagnostic.statusCode,value:simplesDiagnostic.action,unit:'text'});
   }
-  const result={...first,...(rbt12Schedule?{rbt12Source:'SIMPLES_SECTION_22'}:{}),incomeTaxAssessment:incomeTaxes.incomeTaxAssessment,version:analysisPeriod?JAN_SEP_MODEL_VERSION:MONTHLY_MODEL_VERSION,method:MONTHLY_VERSION,...(analysisPeriod?{analysisPeriod}:{}),annualRevenue,...(simplesDiagnostic?{simplesDiagnostic}:{}),regimes,credits,memory,warnings,monthlyResults,...(rbt12Schedule?{rbt12Schedule}:{}),
+  const result={...first,...(monthlyResults.some(row=>(row.engineInput.issExemptRentalRevenue??0)>0)?{rentalIssPolicyVersion:RENTAL_ISS_POLICY_VERSION}:{}),...(rbt12Schedule?{rbt12Source:'SIMPLES_SECTION_22'}:{}),incomeTaxAssessment:incomeTaxes.incomeTaxAssessment,version:analysisPeriod?JAN_SEP_MODEL_VERSION:MONTHLY_MODEL_VERSION,method:MONTHLY_VERSION,...(analysisPeriod?{analysisPeriod}:{}),annualRevenue,...(simplesDiagnostic?{simplesDiagnostic}:{}),regimes,credits,memory,warnings,monthlyResults,...(rbt12Schedule?{rbt12Schedule}:{}),
     bestRegimeId:ranked[0]?.id||null,difference:ranked.length?ranked[0].annualProfit-ranked.at(-1).annualProfit:0};
   applyIncomeTaxAssessment(result,incomeTaxes.incomeTaxAssessment,false);
   projection.scenario={unit:'CENTS',annual:{revenueCents:sum(monthlyResults.map(row=>asCents(row.values.salesRevenue,true)+asCents(row.values.serviceRevenue)))},months:monthlyResults.map(({sourceMonth,groups,values})=>({sourceMonth,groups,values}))};
