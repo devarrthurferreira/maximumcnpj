@@ -761,13 +761,14 @@ export function calculateTax(rawInput) {
       add('icms.operationStatus','Apuração de ICMS','Condição da apuração por operações','Natureza, UF e valores vêm dos relatórios conciliados.',p.status,'text');
     }
     const taxExclusive = revenueBeforeConsumption(input);
-    // Locação is part of the service revenue displayed in the DRE, but never the ISS base.
-    const rentalServiceFraction=input.serviceRevenue>0?(input.issExemptRentalRevenue??0)/input.serviceRevenue:0;
-    const taxableTaxExclusiveServices=amount(taxExclusive.services)*(1-rentalServiceFraction);
-    const regularMonthlyIss = serviceIssOutsideDas(input, taxableTaxExclusiveServices);
-    const regularAnnualIss = amount(regularMonthlyIss) * MONTHS;
+    // Keep the original revenue in the DRE; only the ISS-taxable service portion changes.
+    // Preserve rational decimal values for serviceIssOutsideDas (BigInt numerator/denominator).
     const rentalMonthly=input.issExemptRentalRevenue??0;
     const taxableServiceMonthly=Math.max(0,input.serviceRevenue-rentalMonthly);
+    const rentalServiceFraction=input.serviceRevenue>0?rentalMonthly/input.serviceRevenue:0;
+    const taxableTaxExclusiveServices=revenueBeforeConsumption({...input,serviceRevenue:taxableServiceMonthly}).services;
+    const regularMonthlyIss = serviceIssOutsideDas(input, taxableTaxExclusiveServices);
+    const regularAnnualIss = amount(regularMonthlyIss) * MONTHS;
     const pureAnnualIss = taxableServiceMonthly * MONTHS * input.rates.iss;
     if(rentalMonthly>0)add('iss.rentalExempt','ISS e locações','Locações de bens móveis sem ISS','Naturezas 90005, 90005.001 e 90005.002: ISS não incidente; no Simples, Anexo III deduzida a parcela do ISS (Resolução CGSN 140/2018).',rentalMonthly*MONTHS);
     const regularPayroll = annual.salaries * input.rates.payroll;
