@@ -529,7 +529,7 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
       const negativeMonth=signed.result.monthlyResults[0].result;
       assert.equal(negativeMonth.annualRevenue,-2000);assert.equal(negativeMonth.credits.cbs.debit,0);
       assert.equal(negativeMonth.credits.cbs.used,0);assert.equal(negativeMonth.credits.cbs.due,0);
-      assert.equal(signed.result.credits.cbs.debit,signed.result.monthlyResults.slice(1).reduce((sum:number,row:any)=>sum+row.result.credits.cbs.debit,0));
+      assert.equal(signed.result.credits.cbs.debit,signed.result.monthlyResults.slice(1).reduce((sum:number,row:any)=>sum+Math.round(row.result.credits.cbs.debit*100),0)/100);
       for(const regime of signed.monthlyDre.regimes){
         const revenue=regime.rows.find((row:any)=>row.key==='revenue');
         assert.equal(revenue.months[5],-2000);assert.equal(Math.round(revenue.annual*100),-149998);
@@ -568,7 +568,7 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
         const pure=row.result.regimes.find((r:any)=>r.id==='pure'),hybrid=row.result.regimes.find((r:any)=>r.id==='hybrid');
         assert(pure.dre.icmsNet<=0&&hybrid.dre.icmsNet<=0);
         assert.equal(pure.dre.iss,-250);
-        assert(Math.abs(hybrid.dre.iss+250/1.105)<1e-6);
+        assert.equal(hybrid.dre.iss,-226.24); // ISS de 250 ÷ 1,105, lançado por competência.
       }
       assert.deepEqual(await getSimulation(pending._id),pending);
       assert.deepEqual(await getSimulation(confirmed._id),confirmed);

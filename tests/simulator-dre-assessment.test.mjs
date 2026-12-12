@@ -49,7 +49,10 @@ test('DRE distribui impostos sem duplicar o total nos regimes e períodos',()=>{
       if(get('netProfit')===null)continue;
       near(get('revenueTaxes'),get('das')+get('icmsDebit')+get('cbsIbsDebit')+get('iss')+get('difal'));
       near(get('netRevenueAfterTaxes'),get('revenue')+get('revenueTaxes'));
-      near(get('costsWithAnticipation'),get('cmvSimple')+get('cmvRegular')-due('icmsAnticipation')+get('cbsIbsCredit')+get('icmsCredit'));
+      const split=groups.flatMap(group=>group.rows).some(row=>row.key==='cbsIbsUsed');
+      const credit=split?get('cbsIbsUsed')+get('cbsIbsBalance'):get('cbsIbsCredit');
+      near(due('cbsIbsNet'),-get('cbsIbsDebit')-(split?get('cbsIbsUsed'):credit));
+      near(get('costsWithAnticipation'),get('cmvSimple')+get('cmvRegular')-due('icmsAnticipation')+credit+get('icmsCredit'));
       near(get('grossAfterCosts'),get('netRevenueAfterTaxes')+get('costsWithAnticipation'));
       near(get('operatingExpensesWithPayroll'),get('salaries')+get('benefits')+get('administrative')+get('rent')+get('cards')-due('payroll'));
       near(get('resultBeforeIncomeTaxes'),get('grossAfterCosts')+get('operatingExpensesWithPayroll')+get('financialResult'));
@@ -85,23 +88,32 @@ test('impostos, despesas e resultado fecham uma única vez no consolidado e em c
 test('CBS/IBS consolida apuração mensal sem compensar crédito excedente entre competências',()=>{
   const imported={startMonth:'2026-01',endMonth:'2026-02',months:2},analysisPeriod=buildAnalysisPeriod(imported,imported);
   const reports=[1,2].map(month=>({sourceMonth:`2026-0${month}`,month,salesLines:1,purchaseLines:month===1?1:0,
+    anticipation:{version:'ICMS_ANTICIPATION_V3',ratePercent:7.32,issuerUf:'MG',amountCents:0,baseCents:0,eligibleLines:0,pendingLines:0},
     fields:{salesOptantCents:0,salesNonOptantCents:1000000,salesCpfCents:0,serviceRevenueCents:0,purchasesOptantCents:0,purchasesNonOptantCents:month===1?2000000:0}}));
   const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:180000,values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
   const calculated=calculateMonthlySimulation(draft,reports,reports.map(row=>baselineMonth(row)),'synthetic-credit-period',null,analysisPeriod);
   const p=buildDrePresentation({...calculated,calendar:buildMonthlyDre(calculated.result,2027),source:{monthlyReports:reports}});
   const firstMonth=calculated.result.monthlyResults[0].result.credits;
   const generated=firstMonth.cbs.potential+firstMonth.ibs.potential;
-  const purchaseCredit=find(p,'cbsIbsCredit');
-  assert.equal(purchaseCredit.values.pure,0);
+  const used=find(p,'cbsIbsUsed'),unused=find(p,'cbsIbsBalance'),debit=find(p,'cbsIbsDebit');
+  assert.equal(used.values.pure,0);assert.equal(unused.values.pure,0);
+  assert(!p.statement.sections.flatMap(s=>s.rows).some(r=>r.key==='cbsIbsCredit'));
   for(const id of ['hybrid','presumed','actual']){
-    near(purchaseCredit.values[id],generated);near(purchaseCredit.calendarAnnualValues[id],generated);
-    near(purchaseCredit.monthlyValues[id][0],generated);near(purchaseCredit.monthlyValues[id][1],0);
+    near(used.values[id]+unused.values[id],generated);
+    near(used.calendarAnnualValues[id]+unused.calendarAnnualValues[id],generated);
+    near(used.monthlyValues[id][0]+unused.monthlyValues[id][0],generated);
+    near(used.monthlyValues[id][1]+unused.monthlyValues[id][1],0);
     const row=tax(p,'cbsIbsNet'),base=p.taxStatement.consumptionBase.monthlyValues[id][1];
     assert(base>0);
     const due=(Math.round(base*10.4)+Math.round(base*.1))/100;
     near(row.monthlyValues[id][0],0);near(row.monthlyValues[id][1],due);near(row.values[id],due);
     const balance=id==='hybrid'?firstMonth.hybridCbs.balance+firstMonth.hybridIbs.balance:firstMonth.cbs.balance+firstMonth.ibs.balance;
     assert(balance>0);
+    near(unused.values[id],balance);
+    near(-debit.values[id]-used.values[id],row.values[id]);
+    for(const i of [0,1])near(-debit.monthlyValues[id][i]-used.monthlyValues[id][i],row.monthlyValues[id][i]);
+    const costs=['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsUsed','cbsIbsBalance','icmsCredit'];
+    near(find(p,'costsWithAnticipation').values[id],costs.reduce((sum,key)=>sum+find(p,key).values[id],0));
   }
   assert.equal(tax(p,'cbsIbsNet').values.pure,0);
 });

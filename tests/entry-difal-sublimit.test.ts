@@ -50,12 +50,13 @@ test('sexta faixa não perde ICMS/ISS interno: parcelas locais da quinta faixa, 
   };
   const icms=rate(salesAnnex,4)*TAX_BANDS[salesAnnex][4].localShare;
   const iss=Math.min(.05,rate(serviceAnnex,4)*TAX_BANDS[serviceAnnex][4].localShare);
-  const expected=120000*(rate(salesAnnex,5)+icms)+240000*(rate(serviceAnnex,5)+iss);
+  const monthlyDas=(sales:number,services:number)=>Math.round((10000*sales+20000*services)*100)/100;
+  const expected=12*monthlyDas(rate(salesAnnex,5)+icms,rate(serviceAnnex,5)+iss);
   near(out.regimes[0].dre.das,-expected);
   near(Number(out.memory.find(x=>x.id==='simples.sales.icms')!.value),icms);
   near(Number(out.memory.find(x=>x.id==='simples.services.iss')!.value),iss);
   const outside=calculateTax({...input,icmsOutside:true});
-  near(outside.regimes[0].dre.das,-(120000*rate(salesAnnex,5)+240000*rate(serviceAnnex,5)));
+  near(outside.regimes[0].dre.das,-12*monthlyDas(rate(salesAnnex,5),rate(serviceAnnex,5)));
  }
 });
 

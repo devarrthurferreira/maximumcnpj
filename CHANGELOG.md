@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.71.0] - 2026-12-12
+
+- Concilia, por regime e competência, débitos, créditos gerados, valores utilizados e saldo de CBS/IBS. Quando há excedente, discrimina as duas parcelas do crédito nas compras sem duplicar o custo ou abater o saldo novamente no quadro de impostos.
+- Soma lançamentos mensais em centavos, inclusive DAS, ISS, encargos e ICMS estimado, com a mesma referência de despesas no resultado do Lucro Real. Elimina resíduos de arredondamento na compensação integral e incorpora o resultado financeiro ao resumo e ao CSV.
+- Mantém os valores capturados de versões anteriores, indica quando é necessária nova emissão e preserva a compatibilidade do reprocessamento com os modelos anteriores. Atualizar o aplicativo não substitui em lote as DREs publicadas.
+
 ## [0.70.0] - 2026-12-10
 
 - Reconhece a data de abertura no PGDAS-D e substitui a exigência genérica de 12 meses pela janela legal de cada competência em início de atividade. Meses declarados com receita zero contam na média; lacunas durante a atividade continuam pendentes.

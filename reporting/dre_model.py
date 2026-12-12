@@ -890,8 +890,21 @@ class DreModel:
             'creditsApplied': ['cbsUsed', 'ibsUsed', 'icmsUsed'],
             'cbsIbsNet': ['cbsDebit', 'ibsDebit', 'cbsUsed', 'ibsUsed'],
             'cbsIbsDebit': ['cbsDebit', 'ibsDebit'], 'cbsIbsCredit': cost_credits,
+            'cbsIbsUsed': ['cbsUsed', 'ibsUsed'],
             'operatingExpensesBeforePayroll': ['salaries', 'benefits', 'administrative', 'rent', 'cards'],
         }
+        if key == 'cbsIbsBalance':
+            generated = self.value(regime, 'cbsIbsCredit', index)
+            used = self.value(regime, 'cbsIbsUsed', index)
+            if not finite(generated) or not finite(used) or round(used * 100) > round(generated * 100):
+                return None
+            return (round(generated * 100) - round(used * 100)) / 100
+        if key in ('cbsIbsNet', 'cbsIbsUsed', 'cbsIbsCredit', 'cbsIbsDebit') and self.generated_purchase_credits:
+            # Match the saved cent amounts in the web and CSV statements.
+            parts = [dre.get(part) for part in combinations[key]]
+            if not all(finite(v) and irpj_close(round(v * 100) / 100, v) for v in parts):
+                return None
+            return sum(round(v * 100) for v in parts) / 100
         if key in combinations:
             return total(dre.get(part) for part in combinations[key])
         if key == 'totalTaxes':
@@ -910,8 +923,19 @@ class DreModel:
             return value
         return value / revenue if finite(value) and finite(revenue) and revenue > 0 else None
 
+    @property
+    def split_credits(self):
+        return self.compact_statement and self.generated_purchase_credits and any(
+            (self.value(regime, 'cbsIbsBalance', index) or 0) > 0
+            for regime in self.regimes for index in (None, *range(len(self.months))))
+
     def sections(self):
+        split = self.split_credits
         for title, rows in STATEMENT_SECTIONS if self.compact_statement else SECTIONS:
+            if split and any(key == 'cbsIbsCredit' for key, _ in rows):
+                # These two items replace the full credit. Never add all three.
+                parts = [('cbsIbsUsed', 'CBS/IBS Crédito utilizado (C)'), ('cbsIbsBalance', 'CBS/IBS Crédito não utilizado')]
+                rows = [part for row in rows for part in (parts if row[0] == 'cbsIbsCredit' else [row])]
             if self.generated_purchase_credits and not self.compact_statement:
                 generated_rows = {'cbsUsed': ('cbsGenerated', 'Crédito CBS gerado nas compras'),
                                   'ibsUsed': ('ibsGenerated', 'Crédito IBS gerado nas compras')}
@@ -1135,10 +1159,14 @@ class DreModel:
         missing_rbt12 = (self.snapshot.get('rbt12Source') or self.result.get('rbt12Source')) == 'NOT_PROVIDED'
         entries = self.result.get('memory', [])
         separate_hybrid_das = any(entry.get('id') == 'hybrid.dasBase' for entry in entries)
+        regular_ids = {'presumed', 'actual'}
+        show_settlement = bool((selected - pending.keys()) & regular_ids)
         for entry in entries:
             identifier = str(entry.get('id') or '')
             match = re.match(r'(?:(?:dre|summary)\.|difal\.(?:option|operations|status)\.)(pure|hybrid|presumed|actual)(?:\.|$)', identifier)
             regime = match.group(1) if match else identifier.split('.')[0] if identifier.startswith(('presumed.', 'actual.', 'hybrid.')) else None
+            if not show_settlement and identifier.startswith(('cbs.', 'ibs.')):
+                continue
             if identifier.startswith('regular.') and not selected & {'presumed', 'actual'}:
                 continue
             if regime and regime not in selected:

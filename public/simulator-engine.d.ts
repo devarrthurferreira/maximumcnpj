@@ -74,6 +74,7 @@ export type SimulationRegime = {
   margin: number | null; totalTaxes: number; taxBurden: number | null; dre: Record<string, number>;
   difalApplication?: DifalApplication | {version:'DIFAL_SCENARIOS_V1'|'DIFAL_SCENARIOS_V2';enabled:boolean;operations?:DifalOperations;months:Array<DifalApplication & {sourceMonth:string}>};
 };
+export function postedTaxes(dre:SimulationRegime['dre']):number;
 export type SimulationResult = {
   version: string; annualRevenue: number; regimes: SimulationRegime[]; outgoingDifalDisabled?:boolean;
   rentalIssPolicyVersion?:'RENTAL_ISS_2026_12_V1';

@@ -11,6 +11,7 @@ import subprocess
 import unittest
 import uuid
 from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
 from unittest.mock import patch
 
@@ -132,16 +133,23 @@ class DreDifalZeroTests(unittest.TestCase):
                 self.assertAlmostEqual(new_row['dre'][key], value, places=7)
             return sum(captured.values()) - sum(old_row['dre'][key] for key in captured)
 
-        def migration_changes(old_row, new_row, removed):
+        def migration_changes(old_row, new_row, removed, consolidated=False):
             # Debit changes affect net revenue. Credits enter once, at gross profit.
             old, new = old_row['dre'], new_row['dre']
             # The fixture has full output rates and local taxes inside the DAS for Simples.
             # The hybrid DAS and the external ISS in the regular regimes now exclude embedded VAT.
-            divisor = 1.105
-            expected_das = old['das'] / divisor if new_row['id'] == 'hybrid' else old['das']
-            expected_iss = old['iss'] / divisor if new_row['id'] in ('presumed', 'actual') else old['iss']
-            self.assertAlmostEqual(new['das'], expected_das, places=7)
-            self.assertAlmostEqual(new['iss'], expected_iss, places=7)
+            # Each month is posted independently. Historical amounts can still
+            # contain fractional cents, so never round the annual aggregate.
+            originals = ([next(r['dre'] for r in m['result']['regimes'] if r['id'] == new_row['id'])
+                          for m in previous['result']['monthlyResults']] if consolidated else [old])
+            def expected(key, exclude):
+                divisor = Decimal('1.105') if exclude else Decimal(1)
+                return float(sum((Decimal(str(d[key])) / divisor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                                 for d in originals))
+            expected_das = expected('das', new_row['id'] == 'hybrid')
+            expected_iss = expected('iss', new_row['id'] in ('presumed', 'actual'))
+            self.assertEqual(new['das'], expected_das)
+            self.assertEqual(new['iss'], expected_iss)
             revenue_change = (removed + (expected_das - old['das']) + (expected_iss - old['iss'])
                               + sum(new[k] - old[k] for k in ('cbsDebit', 'ibsDebit')))
             profit_change = revenue_change + sum(new[k] - old[k] for k in ('cbsUsed', 'ibsUsed'))
@@ -160,15 +168,15 @@ class DreDifalZeroTests(unittest.TestCase):
                 self.assertEqual(old['dre']['difal'], -removed)
                 self.assertEqual(new['dre']['difal'], 0)
                 self.assertAlmostEqual(new['dre']['icmsAnticipation'], -1976.4 if simple else 0, places=7)
-                self.assertEqual(new['dre']['icmsAnticipation'], old['dre']['icmsAnticipation'])
-                revenue_change, profit_change = migration_changes(old, new, removed)
+                self.assertEqual(new['dre']['icmsAnticipation'], round(old['dre']['icmsAnticipation'], 2))
+                revenue_change, profit_change = migration_changes(old, new, removed, consolidated=True)
                 self.assertAlmostEqual(new['dre']['netProfit'] - old['dre']['netProfit'], profit_change + income_change, places=7)
                 self.assertAlmostEqual(new['totalTaxes'] - old['totalTaxes'], -profit_change - income_change, places=7)
                 self.assertAlmostEqual(new['annualProfit'] - old['annualProfit'], profit_change + income_change, places=7)
                 self.assertAlmostEqual(after_view.value(new, 'revenueDeductions') -
                                        before_view.value(old, 'revenueDeductions'), revenue_change, places=7)
                 for key in ('revenue', 'cmv', 'personnel', 'administrative', 'rent', 'cards'):
-                    self.assertEqual(new['dre'][key], old['dre'][key])
+                    self.assertEqual(new['dre'][key], round(old['dre'][key], 2))
             for index, (old_month, new_month) in enumerate(zip(previous['result']['monthlyResults'],
                                                                corrected['result']['monthlyResults'])):
                 old_row = next(row for row in old_month['result']['regimes'] if row['id'] == new['id'])
@@ -177,7 +185,7 @@ class DreDifalZeroTests(unittest.TestCase):
                 with self.subTest(regime=new['id'], month=new_month['sourceMonth']):
                     income_change = income_tax_change(old_row, new_row, new_month['result']['incomeTaxAssessment'])
                     self.assertEqual(new_row['dre']['difal'], 0)
-                    self.assertEqual(new_row['dre']['icmsAnticipation'], old_row['dre']['icmsAnticipation'])
+                    self.assertEqual(new_row['dre']['icmsAnticipation'], round(old_row['dre']['icmsAnticipation'], 2))
                     _, profit_change = migration_changes(old_row, new_row, delta)
                     self.assertAlmostEqual(new_row['dre']['netProfit'] - old_row['dre']['netProfit'], profit_change + income_change, places=7)
                     self.assertAlmostEqual(new_row['totalTaxes'] - old_row['totalTaxes'], -profit_change - income_change, places=7)

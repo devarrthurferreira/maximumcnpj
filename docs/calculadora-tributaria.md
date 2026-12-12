@@ -1,4 +1,4 @@
-# Simulador integrado · v0.46.0
+# Simulador integrado · v0.71.0
 
 ## Origem e escopo
 
@@ -39,6 +39,26 @@ Essas taxas/bases são hipóteses do simulador. Classificar um fornecedor como f
 Na v0.64.0, o motor usa as referências de CBS de 11,20% e IBS de 0,10% adotadas na v0.63.0. O acréscimo dos coeficientes do Lucro Presumido para o excedente de R$ 5 milhões anuais segue a vigência de cada tributo no ano do cenário. [Memória de IRPJ e CSLL](irpj-adicional.md).
 
 Desde a v0.69.0, a referência total de CBS e IBS é **10,50%**, sendo CBS de **10,40%** e IBS de **0,10%**. As reduções de saída são aplicadas proporcionalmente aos dois tributos, e os créditos regulares usam essa mesma referência. A mudança vale para novos cálculos; as DREs publicadas mantêm os parâmetros e valores da emissão.
+
+## Conferência de CBS e IBS
+
+Na v0.71.0, use a mesma competência e a mesma coluna nos dois quadros. A linha de débito é uma dedução (sinal negativo) na DRE. O imposto devido aparece positivo no quadro de impostos. Cada tributo é apurado separadamente no mês. A simulação mantém a premissa de não transferir automaticamente sobras para outro mês.
+
+O Híbrido mantém o ICMS e o ISS próprios. Quando esses tributos integram o DAS, o motor considera as parcelas locais da partilha sobre as bases correspondentes. Quando são externos, usa a apuração de fora do DAS. Isso pode mudar o débito de CBS/IBS entre colunas, mesmo com os mesmos créditos gerados nas compras. O Simples Puro mantém esta linha zerada.
+
+1. O crédito gerado reduz o custo das compras. Se houver sobra, a DRE abre esse valor em crédito utilizado e crédito não utilizado. Somar as duas parcelas recompõe o crédito gerado.
+2. Para cada tributo, o crédito utilizado é o menor entre o débito em módulo e o crédito disponível na competência. O quadro de impostos soma os dois débitos em módulo, subtrai os créditos usados e inclui o líquido uma única vez.
+3. O consolidado soma as competências efetivamente analisadas. Confira a base, o débito e as parcelas do crédito em **Conferir cálculo dos impostos e créditos**. A conferência usa o que foi registrado na própria simulação. Dados ausentes continuam indisponíveis.
+
+Exemplo sintético no Lucro Presumido, com venda mensal de R$ 10.000,00, ICMS de referência de 18%, sem redução de CBS/IBS, compras elegíveis de R$ 20.000,00 em janeiro e nenhuma compra em fevereiro.
+
+| Competência | Débito (D) | Gerado | Utilizado (C) | Não utilizado | D − C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Janeiro | 779,18 | 1.722,00 | 779,18 | 942,82 | 0,00 |
+| Fevereiro | 779,18 | 0,00 | 0,00 | 0,00 | 779,18 |
+| Total em R$ | 1.558,36 | 1.722,00 | 779,18 | 942,82 | 779,18 |
+
+A falta de transferência automática é uma premissa gerencial. Na apuração fiscal, confira os saldos de períodos anteriores, a elegibilidade dos créditos e os tributos incidentes nas operações, conforme os arts. 12, 41, 43 e 45 da [LC 214/2025 atualizada](https://www2.camara.leg.br/legin/fed/leicom/2025/leicomplementar-214-16-janeiro-2025-796905-normaatualizada-pl.html).
 
 ## Referências e validação
 

@@ -146,6 +146,9 @@ def render_final_pdf(model, letterhead):
                             'menos os créditos utilizados. Os percentuais usam a receita bruta de vendas e serviços '
                             'do período. O travessão (—) indica valor indisponível ou percentual sem receita positiva.',
                             7.2, color=MUTED)]
+    if model.generated_purchase_credits and any(r['id'] == 'hybrid' for r in regimes):
+        captions.append(styled_text('No Híbrido, a partilha de ICMS e ISS dentro do DAS pode gerar uma base de CBS/IBS '
+                                    'diferente da do Presumido e do Real. Confira o débito e o crédito na mesma coluna.', 7.2, color=MUTED))
     if fiscal_warning:
         captions.append(styled_text('Estimativa parcial: há pendências de UF, cobertura fiscal ou RBT12. '
                                     'Confira os documentos na análise.', 6.3, color=BURGUNDY))
@@ -198,6 +201,9 @@ def render_final_pdf(model, letterhead):
     credit_note = ('Os créditos de CBS e IBS gerados nas compras reduzem o custo. O quadro de impostos considera '
                    'os créditos utilizados em cada competência.' if model.generated_purchase_credits else
                    'Os créditos utilizados reduzem o custo das compras.')
+    if model.split_credits:
+        credit_note = ('Crédito gerado nas compras = utilizado (C) + não utilizado. Para conferir CBS/IBS na página 1, '
+                       'subtraia do débito em valor absoluto apenas o crédito utilizado em cada competência.')
     statement_notes = [
         styled_text('A receita bruta reúne as vendas e os serviços do período, com as devoluções já consideradas '
                     'na origem. As deduções reduzem a receita. ' + credit_note, 7.2, color=MUTED),

@@ -56,6 +56,10 @@ test('DRE e impressão usam devoluções no débito de ICMS e compras no crédit
   const tax=page.locator('#tax-demonstrativo'),dre=page.locator('#dre-demonstrativo');
   await tax.locator('.dre-tax-details > summary').click();
   const detail=tax.locator('[data-icms-reconciliation="dre"]');
+  const byRegime=(hybrid:string,regular:string)=>['R$ 0,00','R$ '+hybrid,'R$ '+regular,'R$ '+regular];
+  await expect(tax.locator('[data-dre-row="consumptionDebit"] td')).toHaveText(byRegime('172.584,63','154.152,16'));
+  await expect(tax.locator('[data-dre-row="consumptionUsed"] td')).toHaveText(byRegime('49.560,29','49.560,29'));
+  await expect(tax.locator('[data-tax-row="cbsIbsNet"] td')).toHaveText(byRegime('123.024,34','104.591,87'));
   await expect(detail.locator('[data-dre-row="icms.debit"] td').nth(2)).toHaveText(money(credits.debit));
   await expect(detail.locator('[data-dre-row="icms.returnDebitReduction"] td').nth(2)).toHaveText(money(-get('icms.returnDebitReduction')));
   await expect(detail.locator('[data-dre-row="icms.purchaseCredit"] td').nth(2)).toHaveText(money(credits.potential));
@@ -172,8 +176,12 @@ test('a linha Simples do Híbrido mostra o DAS sobre a receita dividida no demon
   await expectConsolidatedDre(page);
   const das='#dre-demonstrativo [data-dre-row="das"] td';
   await expect(page.locator(das).nth(0)).toHaveText('-R$ 779,10');
-  await expect(page.locator(das).nth(1)).toHaveText('-R$ 591,20');
+  // (11.130 × 3,38% + 5.565 × 5,064%) ÷ 1,105.
+  await expect(page.locator(das).nth(1)).toHaveText('-R$ 595,48');
+  const net=['R$ 0,00','R$ 1.562,75','R$ 1.369,59','R$ 1.369,59'];
+  await expect(page.locator('#tax-demonstrativo [data-tax-row="cbsIbsNet"] td')).toHaveText(net);
   await page.evaluate(()=>{window.print=()=>{};});
   await page.locator('#print-dre').click();
-  await expect(page.locator('#dre-print-document .dre-final-page').last().locator('[data-dre-row="das"] td').nth(1)).toHaveText('-R$ 591,20');
+  await expect(page.locator('#dre-print-document .dre-final-page').last().locator('[data-dre-row="das"] td').nth(1)).toHaveText('-R$ 595,48');
+  await expect(page.locator('#dre-print-document [data-tax-row="cbsIbsNet"] td')).toHaveText(net);
 });

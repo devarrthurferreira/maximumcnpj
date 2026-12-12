@@ -1,12 +1,13 @@
 import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
 import {REPORT_GROUPS} from './simulator-projection.js';
-import {calculateSimulation, draftToInput, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION, RENTAL_ISS_POLICY_VERSION} from './simulator-engine.js';
+import {calculateSimulation, draftToInput, postedTaxes, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION, RENTAL_ISS_POLICY_VERSION} from './simulator-engine.js';
+import {sumPosted} from './simulator-decimal.js';
 import {parseIcmsOperations} from './simulator-icms.js';
 import {resolveRegimeSelection,requiresSimplesReference} from './regime-selection.js';
 import {JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
 import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
 
-export const MONTHLY_MODEL_VERSION='1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1';
+export const MONTHLY_MODEL_VERSION='1.32.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
 export const MONTHLY_VERSION='REPORT_MONTHS_V1';
 export const MONTHLY_FIELDS=Object.freeze([...REPORT_GROUPS,'serviceRevenueCents']);
 const sum=values=>values.reduce((a,b)=>a+b,0);
@@ -68,9 +69,9 @@ function applyIncomeTaxAssessment(result,container,monthly){
     }
     if(available){
       regime.dre.irpj=t.irpjTotalCents===0?0:-t.irpjTotalCents/100;regime.dre.csll=t.csllCents===0?0:-t.csllCents/100;
-      regime.dre.netProfit=regime.dre.preTax+regime.dre.irpj+regime.dre.csll;
       const d=regime.dre;
-      regime.totalTaxes=-d.das-d.cbsDebit-d.ibsDebit-d.icmsNet-d.iss-(d.difal??0)-(d.icmsAnticipation??0)-d.payroll-d.irpj-d.csll-d.cbsUsed-d.ibsUsed;
+      d.netProfit=sumPosted([d.preTax,d.irpj,d.csll]);
+      regime.totalTaxes=postedTaxes(d);
       regime.annualProfit=d.netProfit;regime.monthlyProfit=monthly?d.netProfit:null;
       regime.margin=result.annualRevenue>0?d.netProfit/result.annualRevenue:null;
       regime.taxBurden=result.annualRevenue>0?regime.totalTaxes/result.annualRevenue:null;
@@ -208,9 +209,15 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     }
     // The existing model reports a 12-month projection from one monthly input.
     // Convert each independent run to its one-month contribution before summing.
-    const result={...raw,annualRevenue:values.salesRevenue+values.serviceRevenue,difference:raw.difference/12,
-      regimes:raw.regimes.map(regime=>({...regime,annualProfit:regime.annualProfit/12,monthlyProfit:regime.annualProfit/12,totalTaxes:regime.totalTaxes/12,dre:Object.fromEntries(Object.entries(regime.dre).map(([key,value])=>[key,value/12]))})),
-      credits:Object.fromEntries(Object.entries(raw.credits).map(([tax,credit])=>[tax,Object.fromEntries(Object.entries(credit).map(([key,value])=>[key,value/12]))])),
+    // Only posted amounts are converted to cents. The tax rates and bases
+    // keep their precision and quarterly provisions replace the projection below.
+    const monthlyPostings=record=>Object.fromEntries(Object.entries(record).map(([key,value])=>[key,sumPosted([value/12])]));
+    const result={...raw,annualRevenue:revenues[index]/100,difference:raw.difference/12,
+      regimes:raw.regimes.map(regime=>{
+        const dre=monthlyPostings(regime.dre);
+        return {...regime,annualProfit:dre.netProfit,monthlyProfit:dre.netProfit,totalTaxes:postedTaxes(dre),dre};
+      }),
+      credits:Object.fromEntries(Object.entries(raw.credits).map(([tax,credit])=>[tax,monthlyPostings(credit)])),
       memory:raw.memory.filter(item=>!/^summary\..+\.monthly$/.test(item.id)&&!['difal.monthly','icmsAnticipation.monthly'].includes(item.id)).map(monthlyMemory)};
     return {sourceMonth:row.sourceMonth,month:row.month,groups,values,engineInput,result};
   });
@@ -230,11 +237,11 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     row.result.incomeTaxAssessment=incomeTaxes.monthlyAssessments[row.sourceMonth];
     applyIncomeTaxAssessment(row.result,row.result.incomeTaxAssessment,true);
   }
-  const first=monthlyResults[0].result,annualRevenue=sum(monthlyResults.map(row=>row.result.annualRevenue));
+  const first=monthlyResults[0].result,annualRevenue=revenueCents/100;
   const regimes=first.regimes.map(regime=>{
     const all=monthlyResults.map(row=>row.result.regimes.find(item=>item.id===regime.id));
-    const dre=Object.fromEntries(Object.keys(regime.dre).map(key=>[key,sum(all.map(item=>item.dre[key]))]));
-    const totalTaxes=sum(all.map(item=>item.totalTaxes));
+    const dre=Object.fromEntries(Object.keys(regime.dre).map(key=>[key,sumPosted(all.map(item=>item.dre[key]))]));
+    const totalTaxes=sumPosted(all.map(item=>item.totalTaxes));
     const available=all.every(item=>item.available);
     const missingRbt12=['pure','hybrid'].includes(regime.id)&&monthlyResults.every(row=>row.result.simplesDiagnostic?.statusCode==='MISSING_RBT12');
     const status=missingRbt12?`RBT12 não informada; cálculo do Simples pendente ${monthlyResults.length===1?'na competência informada':`nas ${monthlyResults.length} competências informadas`}.`:
@@ -247,7 +254,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
       margin:all.every(item=>item.available)&&annualRevenue>0?dre.netProfit/annualRevenue:null,taxBurden:all.every(item=>item.available)&&annualRevenue>0?totalTaxes/annualRevenue:null};
   });
   const ranked=annualRevenue>0?regimes.filter(row=>row.available).sort((a,b)=>b.annualProfit-a.annualProfit):[];
-  const credits=Object.fromEntries(Object.keys(first.credits).map(tax=>[tax,Object.fromEntries(Object.keys(first.credits[tax]).map(key=>[key,sum(monthlyResults.map(row=>row.result.credits[tax][key]))]))]));
+  const credits=Object.fromEntries(Object.keys(first.credits).map(tax=>[tax,Object.fromEntries(Object.keys(first.credits[tax]).map(key=>[key,sumPosted(monthlyResults.map(row=>row.result.credits[tax][key]))]))]));
   const memory=first.memory.filter(item=>(item.unit==='currency'||isCoefficient(item.id)||item.id==='rate.cbsIbsReduction'||item.id==='rbt12'||item.id==='outside'||item.availability==='UNAVAILABLE')&&(!rbt12Schedule||item.id!=='rbt12')&&
     (!fixedMemory(item.id)||monthlyResults.every(row=>row.result.memory.some(entry=>entry.id===item.id&&entry.unit===item.unit&&entry.value===item.value)))).map(item=>{
       if((fixedMemory(item.id)&&item.availability!=='UNAVAILABLE')||item.id==='outside'||isCoefficient(item.id))return {...item};

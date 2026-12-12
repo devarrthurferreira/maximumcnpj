@@ -17,6 +17,8 @@ const netPresumptionModels=new Set<string>([
   '1.27.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-v1','1.27.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-v1',
   '1.28.0-quarterly-income-tax-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1','1.28.0-quarterly-income-tax-available-months-lc239-net-revenue-hybrid-das-local-tax-before-vat-v1',
   '1.29.0-quarterly-income-tax-lc239-net-revenue-generated-credits-v1','1.29.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-v1',
+  '1.30.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1','1.30.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1',
+  '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1','1.31.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1',
   MONTHLY_MODEL_VERSION,JAN_SEP_MODEL_VERSION
 ]);
 const batchId=(version:string)=>'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,version]));

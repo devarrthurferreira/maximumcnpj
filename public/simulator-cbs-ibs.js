@@ -1,8 +1,8 @@
 import {add,amount,decimal,div,mul,roundedCents,sub} from './simulator-decimal.js';
 
-/** Multiply the captured decimal operands without injecting a binary rounding digit. */
+/** Post the monthly tax once, in cents, using the original decimal operands. */
 export function localTaxAmount(base, rate) {
-  return amount(mul(decimal(base), decimal(rate)));
+  return roundedCents(mul(decimal(base), decimal(rate))) / 100;
 }
 
 /** Extract the price before CBS/IBS. Only the output-debit calculation deducts ICMS from sales. */
@@ -16,7 +16,7 @@ export function revenueBeforeConsumption(input, icms = 0) {
 
 /** ISS outside the DAS in a scenario that charges CBS and IBS separately. */
 export function serviceIssOutsideDas(input, serviceBase = revenueBeforeConsumption(input).services) {
-  return mul(serviceBase, decimal(input.rates.iss));
+  return decimal(roundedCents(mul(serviceBase, decimal(input.rates.iss))) / 100);
 }
 
 export function consumptionRevenue(input, icms, iss) {

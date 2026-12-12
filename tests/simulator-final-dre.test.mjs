@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {drePdfFixture} from './fixtures/dre-pdf.mjs';
-import {calculateMonthlySimulation} from '../public/simulator-monthly.js';
+import {baselineMonth,calculateMonthlySimulation} from '../public/simulator-monthly.js';
+import {buildAnalysisPeriod} from '../public/analysis-period.js';
+import {buildDreExecutiveSummary} from '../public/simulator-dre-summary.js';
 import {buildMonthlyDre} from '../public/simulator-calendar.js';
 import {buildDrePresentation,dreReportMemory} from '../public/simulator-dre.js';
 import {buildDreCsv} from '../public/simulator-dre-export.js';
@@ -32,6 +34,71 @@ test('financial entries persist after EBITDA and affect Real and Presumed bases 
   const expensesOnly=scenario(0,600);
   near(expensesOnly.result.regimes.find(row=>row.id==='presumed').dre.irpj,original.result.regimes.find(row=>row.id==='presumed').dre.irpj);
   assert.deepEqual(saved,before);
+});
+test('resumo e CSV conciliam a receita ou despesa financeira com o resultado líquido',()=>{
+  for(const [income,expense] of [[1500,600],[600,1500]]){
+    const saved=scenario(income,expense),presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
+    for(const {id} of presentation.regimes)for(const frame of [{mode:'annual'},{mode:'month',month:0}]){
+      const {rows,result}=buildDreExecutiveSummary(presentation,{id,...frame});
+      const financial=rows.filter(row=>row.key==='financialResult');
+      assert.equal(financial.length,1);
+      near(financial[0].value,(income-expense)*(frame.mode==='annual'?9:1));
+      near(rows.filter(row=>row.key==='revenue'||row.kind==='line').reduce((sum,row)=>sum+row.value,0),result);
+    }
+    const summary=buildDreCsv({presentation}).split('DRE resumida')[1].split('Impostos e encargos totais')[0];
+    assert(summary.includes('"Despesas/Receitas financeiras"'+(';' + (income-expense)*9 + ',00').repeat(4)));
+  }
+});
+test('CBS/IBS totalmente compensado fecha em zero exato na tela, no calendário e no CSV',()=>{
+  const imported={startMonth:'2026-01',endMonth:'2026-01',months:1};
+  const reports=[{sourceMonth:'2026-01',month:1,salesLines:1,purchaseLines:1,fields:{
+    salesOptantCents:0,salesNonOptantCents:10002300,salesCpfCents:0,serviceRevenueCents:0,
+    purchasesOptantCents:0,purchasesNonOptantCents:20000000}}];
+  const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:180000,values:{
+    salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
+  const sim=calculateMonthlySimulation(draft,reports,reports.map(row=>baselineMonth(row)),'zero-credit',null,buildAnalysisPeriod(imported,imported));
+  const calendar=buildMonthlyDre(sim.result,2027);
+  const presentation=buildDrePresentation({...sim,calendar,source:{monthlyReports:reports}});
+  const net=presentation.taxStatement.rows.find(row=>row.key==='cbsIbsNet');
+  const detail=Object.fromEntries(presentation.taxStatement.consumptionDetails.map(row=>[row.key,row.values]));
+  const csv=buildDreCsv({presentation,period:'complete'});
+  assert(csv.includes('"Conferência de CBS/IBS";"Débito e créditos";"Crédito utilizado (C)"'));
+  assert(!buildDreCsv({presentation,visibleRegimeIds:['pure']}).includes('Conferência de CBS/IBS'));
+  for(const id of ['hybrid','presumed','actual']){
+    const dre=sim.result.regimes.find(row=>row.id===id).dre;
+    assert(dre.cbsGenerated+dre.ibsGenerated>dre.cbsUsed+dre.ibsUsed);
+    assert.equal(net.values[id],0);
+    assert.equal(detail.consumptionDebit[id],detail.consumptionUsed[id]);
+    near(detail.consumptionGenerated[id],dre.cbsGenerated+dre.ibsGenerated);
+    near(detail.consumptionBalance[id],detail.consumptionGenerated[id]-detail.consumptionUsed[id]);
+    assert.equal(net.calendarAnnualValues[id],0);
+    assert.equal(net.monthlyValues[id][0],0);
+  }
+  const html=renderAnnualDre({presentation,calendar,year:2027});
+  assert.match(html,/D = débito · C = crédito utilizado/);
+  assert.doesNotMatch(html.match(/data-tax-row="cbsIbsNet".*?<\/tr>/)[0],/-R\$ 0,00/);
+  assert.match(buildDreCsv({presentation}),/"CBS\/IBS \(D − C\)";"line";"BRL";0,00;0,00;0,00;0,00;/);
+});
+test('a memória de CBS/IBS acompanha a base capturada de cada regime na tela e no CSV',()=>{
+  const saved=drePdfFixture(),presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
+  const {consumptionBase,rows,consumptionDetails}=presentation.taxStatement;
+  assert.notEqual(consumptionBase.values.hybrid,consumptionBase.values.presumed);
+  const net=rows.find(row=>row.key==='cbsIbsNet');
+  for(const id of ['hybrid','presumed','actual']){
+    const get=key=>consumptionDetails.find(row=>row.key===key).values[id];
+    near(net.values[id],get('consumptionDebit')-get('consumptionUsed'));
+    near(get('consumptionGenerated'),get('consumptionUsed')+get('consumptionBalance'));
+  }
+  const documents=visibleRegimeIds=>{
+    const options={presentation,calendar:saved.monthlyDre,year:saved.year,visibleRegimeIds};
+    return [renderAnnualDre(options),buildDreCsv(options)];
+  };
+  for(const doc of documents(['hybrid']))assert.match(doc,/partilha pode resultar em uma base diferente/);
+  for(const doc of documents(['pure']))assert.doesNotMatch(doc,/partilha pode resultar em uma base diferente/);
+  const settlement=/(CBS|IBS) líquido a recolher/;
+  assert.doesNotMatch(documents(['pure'])[1],settlement);
+  assert.doesNotMatch(documents(['hybrid'])[1],settlement);
+  assert.match(documents(['presumed'])[1],settlement);
 });
 test('final statement reconciles gross debits, used credits, EBITDA and final taxes in every regime and month',()=>{
   const saved=scenario(1500,600),p=buildDrePresentation({...saved,calendar:saved.monthlyDre});

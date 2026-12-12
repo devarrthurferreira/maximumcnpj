@@ -62,6 +62,7 @@ test('wizard rejects annual estimate overflow and unexpected or incomplete neste
 });
 
 const example = ()           => structuredClone(EXAMPLE_INPUT);
+const monthlyPosting = value => Math.round(value * 100) / 100;
 const close = (actual        , expected        ) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} differs from ${expected}`);
 const memory = (result                   , id        ) => {
   const item = result.memory.find(row => row.id === id);
@@ -99,14 +100,15 @@ test('uma nova simulação respeita a CBS personalizada e a partilha do Simples 
   input.credits.simpleRegular.cbsRate = .0911;
   input.credits.regular.cbsRate = .0911;
   const before = structuredClone(input), result = calculateTax(input);
-  close(result.regimes[0].annualProfit, 143383.96938144);
+  const pureProfit = 11948.66 * 12;
+  close(result.regimes[0].annualProfit, pureProfit);
   close(result.credits.cbs.debit, 3211.56 * 12); // Base mensal R$ 35.253,18 × CBS personalizada de 9,11%.
-  close(result.credits.icms.debit, 17999.9928);
+  close(result.credits.icms.debit, 1500 * 12);
   close(result.credits.icms.potential, 22464);
   close(result.credits.icms.due, 0);
-  close(result.credits.icms.balance, 4464.0072);
+  close(result.credits.icms.balance, (1872 - 1500) * 12);
   assert.equal(result.bestRegimeId, 'pure');
-  close(result.difference, 143383.96938144 - Math.min(...result.regimes.map(regime => regime.annualProfit)));
+  close(result.difference, pureProfit - Math.min(...result.regimes.map(regime => regime.annualProfit)));
   assert.deepEqual(input, before);
   assert.match(result.warnings.find(row => row.code === 'model-period').detail, /CBS de 9,11%/);
 });
@@ -120,7 +122,7 @@ test('DAS Híbrido aplica a alíquota residual de cada anexo sobre a receita div
     Object.assign(input.rates, {cbs, ibs});
     const result = calculateTax(input), divisor = 1 + cbs + ibs;
     const sales = 11130 / divisor, services = 5565 / divisor;
-    const expectedDas = sales * .0338 + services * .05064;
+    const expectedDas = monthlyPosting(sales * .0338 + services * .05064);
     const [pure, hybrid] = result.regimes;
     close(memory(result, 'hybrid.dasSalesBase') / 12, sales);
     close(memory(result, 'hybrid.dasServiceBase') / 12, services);
@@ -132,8 +134,8 @@ test('DAS Híbrido aplica a alíquota residual de cada anexo sobre a receita div
     assert.equal(result.simplesDiagnostic.rbt12, 180000);
     assert.equal(memory(result, 'simples.band'), 1);
     // ICMS e ISS dentro do DAS acompanham as respectivas bases e entram uma vez no cálculo de consumo.
-    close(memory(result, 'hybrid.cbsIbsIcms') / 12, sales * .04 * .34);
-    close(memory(result, 'hybrid.cbsIbsIss') / 12, services * .06 * .335);
+    close(memory(result, 'hybrid.cbsIbsIcms') / 12, monthlyPosting(sales * .04 * .34));
+    close(memory(result, 'hybrid.cbsIbsIss') / 12, monthlyPosting(services * .06 * .335));
     if (cbs === .112) {
       close(-hybrid.dre.das / 12, 591.20);
       close(-hybrid.dre.cbsDebit / 12, 1655.06);
@@ -149,18 +151,18 @@ test('DAS Híbrido limita vendas negativas a zero e preserva débitos locais cob
   close(memory(result, 'hybrid.dasSalesBase'), 0);
   const serviceBase = 5565 / 1.105;
   close(memory(result, 'hybrid.dasServiceBase') / 12, serviceBase);
-  close(-hybrid.dre.das / 12, serviceBase * (.05064 - .06 * .335));
+  close(-hybrid.dre.das / 12, monthlyPosting(serviceBase * (.05064 - .06 * .335)));
   close(hybrid.dre.sales / 12, -1113);
   close(hybrid.dre.icmsNet, 0);
-  close(-hybrid.dre.iss / 12, serviceBase * .05);
-  close(memory(result, 'hybrid.cbsIbsIss') / 12, serviceBase * .05);
+  close(-hybrid.dre.iss / 12, monthlyPosting(serviceBase * .05));
+  close(memory(result, 'hybrid.cbsIbsIss') / 12, monthlyPosting(serviceBase * .05));
 });
 
 test('CBS de 10,40% usa o ICMS das vendas no débito e o das compras na base regular do crédito', () => {
   assert.equal(DEFAULT_RATES.cbs, .104);
   assert.equal(DEFAULT_RATES.ibs, .001);
   close(DEFAULT_RATES.cbs + DEFAULT_RATES.ibs, .105);
-  assert.equal(MODEL_VERSION, '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1');
+  assert.equal(MODEL_VERSION, '1.32.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;
@@ -222,11 +224,12 @@ test('venda de R$ 100 mil usa o ICMS do próprio regime antes de retirar CBS e I
       close(-regime.dre.ibsDebit / 12, 79.64);
     }
     // Dentro do DAS, ICMS é a partilha de 1,36% da base de vendas do Híbrido.
-    const hybridIcms = icmsOutside ? 12000 : 100000 / 1.105 * .0136;
+    const hybridIcms = icmsOutside ? 12000 : monthlyPosting(100000 / 1.105 * .0136);
     close(memory(result, 'hybrid.cbsIbsIcms') / 12, hybridIcms);
     close(memory(result, 'hybrid.cbsIbsBase') / 12, icmsOutside ? 79638.01 : 89383.92);
     close(-hybrid.dre.cbsDebit / 12, icmsOutside ? 8282.35 : 9295.93);
     close(-hybrid.dre.ibsDebit / 12, icmsOutside ? 79.64 : 89.38);
+    close(-hybrid.dre.icmsNet / 12, icmsOutside ? 12000 : 0);
     close(memory(result, 'hybrid.dasSalesBase') / 12, 100000 / 1.105);
     close(pure.dre.cbsDebit, 0);
     close(pure.dre.ibsDebit, 0);
@@ -239,7 +242,7 @@ test('ISS de serviços é apurado após retirar CBS e IBS e descontado uma só v
   for (const icmsOutside of [true, false]) {
     const result = calculateTax({...input, icmsOutside});
     const [pure, hybrid, presumed, actual] = result.regimes;
-    // Serviços de R$ 11.050 ÷ 1,105 = R$ 10.000. ISS regular 5%; partilha do Híbrido 2,01%.
+    // Serviços de R$ 11.050 ÷ 1,105 = R$ 10.000. ISS regular de 5% e partilha do Híbrido de 2,01%.
     for (const regime of [presumed, actual]) {
       close(-regime.dre.iss / 12, 500);
       close(-regime.dre.cbsDebit / 12, 988);
@@ -497,12 +500,14 @@ test('outside-DAS flag applies net ICMS and ISS to both Simples and removes inte
   for (const regime of result.regimes.slice(0, 2)) {
     close(regime.dre.icmsNet, -result.credits.icms.due);
     const issBase = regime.id === 'pure' ? input.serviceRevenue : input.serviceRevenue / 1.105;
-    close(regime.dre.iss, -issBase * 12 * input.rates.iss);
+    close(regime.dre.iss, -monthlyPosting(issBase * input.rates.iss) * 12);
     close(regime.dre.icmsUsed, result.credits.icms.used);
   }
   const normal = calculateTax(example());
-  close(result.regimes[0].dre.das - normal.regimes[0].dre.das,
-    memory(result, 'simples.icmsRemoved') + memory(result, 'simples.issRemoved'));
+  const grossDas = (memory(result, 'simples.salesDas') + memory(result, 'simples.serviceDas')) / 12;
+  const shares = (memory(result, 'simples.icmsRemoved') + memory(result, 'simples.issRemoved')) / 12;
+  close(normal.regimes[0].dre.das, -monthlyPosting(grossDas) * 12);
+  close(result.regimes[0].dre.das, -monthlyPosting(grossDas - shares) * 12);
 });
 
 test('Simples regular supplier purchases are a subset, never duplicate CMV', () => {
@@ -1010,9 +1015,10 @@ test('natureza de locação mantém receita mas retira somente sua parcela de IS
         assert.equal(reg(id).dre.revenue,before(id).dre.revenue,'locação permanece na receita');
         assert.ok(reg(id).dre.iss>=before(id).dre.iss-0.01,'ISS nunca aumenta na locação');
       }
-      const remaining=(base.serviceRevenue-exempt)/base.serviceRevenue;
-      assert.ok(Math.abs(reg('presumed').dre.iss-before('presumed').dre.iss*remaining)<0.03);
-      assert.ok(Math.abs(reg('actual').dre.iss-before('actual').dre.iss*remaining)<0.03);
+      const taxableServices=(base.serviceRevenue-exempt)/(1+base.rates.cbs+base.rates.ibs);
+      const expectedIss=-monthlyPosting(taxableServices*base.rates.iss)*12;
+      close(reg('presumed').dre.iss,expectedIss);
+      close(reg('actual').dre.iss,expectedIss);
       if(exempt===10000){
         for(const id of ['pure','hybrid','presumed','actual'])assert.equal(reg(id).dre.iss,0);
         assert.equal(rental.memory.find(item=>item.id==='regular.cbsIbsIss').value,0);
@@ -1023,4 +1029,25 @@ test('natureza de locação mantém receita mas retira somente sua parcela de IS
   }
   assert.throws(()=>calculateTax({...base,issExemptRentalRevenue:10001}),/locação|Locação/);
   assert.equal(ordinary.regimes.find(item=>item.id==='pure').dre.revenue,120000);
+});
+
+test('Híbrido isolado mantém a partilha, o débito e os créditos próprios sem cobrar ICMS fora do DAS', () => {
+  const input = zero();
+  Object.assign(input, {salesRevenue:100000, regularPurchases:20000, rbt12:180000});
+  input.rates.icms = .12;
+  input.credits.regular.base = 20000;
+  const full = calculateTax(input);
+  const only = calculateTax({...input, regimeSelection:{version:'REGIME_SELECTION_V1', selected:['hybrid']}});
+  assert.deepEqual(only.regimes, [full.regimes[1]]);
+  assert.equal(only.regimes[0].dre.icmsNet, 0);
+  close(memory(only, 'hybrid.cbsIbsBase')/12, 89383.92);
+  for (const [tax, key, debit, credit] of [['cbs','hybridCbs',9295.93,1830.40],['ibs','hybridIbs',89.38,17.60]]) {
+    assert.deepEqual(only.credits[key], full.credits[key]);
+    assert.notEqual(only.credits[key].debit, full.credits[tax].debit);
+    close(memory(only, 'dre.hybrid.'+tax+'Debit')/12, -debit);
+    for (const [field, value] of Object.entries({debit,potential:credit,used:credit,due:debit-credit,balance:0}))
+      close(only.credits[key][field]/12, value);
+  }
+  close((only.credits.hybridCbs.due+only.credits.hybridIbs.due)/12,7537.31);
+  assert(!only.memory.some(item => /^(regular|cbs|ibs)\./.test(item.id)));
 });

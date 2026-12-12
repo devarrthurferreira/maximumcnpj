@@ -1,6 +1,6 @@
 import {assessQuarterlyIncomeTaxes,incomeTaxPreTaxExact,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
 import {consumptionPurchase,consumptionRevenue,localTaxAmount,revenueAfterConsumptionDebits,revenueBeforeConsumption,serviceIssOutsideDas} from './simulator-cbs-ibs.js';
-import {amount,decimal,exact,mul,positive as positiveDecimal} from './simulator-decimal.js';
+import {add as plus,amount,compare,decimal,div,exact,mul,roundedCents,sub,sumPosted,total,zero,positive as positiveDecimal} from './simulator-decimal.js';
 import {parseIcmsOperations,projectIcmsOperations} from './simulator-icms.js';
 import {REGIME_IDS,REGIME_LABELS,parseRegimeSelection,resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
 
@@ -36,7 +36,7 @@ export function parseCbsIbsPercent(value) {
     if (!CBS_IBS_OPTIONS.some(option=>option.percent===value)) throw new TypeError('Selecione uma redução válida de CBS/IBS.');
     return value;
 }
-export const MODEL_VERSION = '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1';
+export const MODEL_VERSION = '1.32.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
 /** Applies only when a source month contains documented ISS-exempt rental revenue. */
 export const RENTAL_ISS_POLICY_VERSION='RENTAL_ISS_2026_12_V1';
 export const OUTGOING_DIFAL_MESSAGE = 'Não possui DIFAL de saída. Cálculo de saída desativado nesta análise.';
@@ -515,16 +515,38 @@ const percent = (value)=>`${(value * 100).toLocaleString('pt-BR', {
     })}%`;
 const positive = (value)=>Math.max(0, value);
 const cleanZero = (value)=>Object.is(value, -0) ? 0 : value;
-function apportion(debit, potential) {
+/** DRE debits are negative. Only credits applied to that tax reduce its settlement. */
+export function postedTaxes(dre) {
+    return sumPosted([-dre.das,-dre.cbsDebit,-dre.ibsDebit,-dre.icmsNet,-dre.iss,
+        -(dre.difal??0),-(dre.icmsAnticipation??0),-dre.payroll,-dre.irpj,-dre.csll,-dre.cbsUsed,-dre.ibsUsed]);
+}
+/** Scale the monthly settlement only after allocating the posted cents. */
+function annualSettlement(debit, potential) {
     debit = positive(debit);
     const used = Math.min(debit, potential);
-    return {
+    const monthly = {
         debit,
         potential,
         used,
         due: positive(debit - used),
         balance: positive(potential - used)
     };
+    return Object.fromEntries(Object.entries(monthly).map(([key, cents]) => [key, cents * MONTHS / 100]));
+}
+// Keep the rates and the CBS/IBS divisor exact up to the single monthly DAS
+// posting. In particular, do not round the effective rate or its shares.
+function dasRates(annex,index,rbt12,insideSixth) {
+    const band=TAX_BANDS[annex][index],service=annex>=3,cap=decimal(DAS_ISS_CAP);
+    const effectiveFor=row=>row?positiveDecimal(sub(decimal(row.nominal),div(decimal(row.deduction),decimal(rbt12)))):zero();
+    const effective=effectiveFor(band),localShare=mul(effective,decimal(band?.localShare??0));
+    const limit=share=>service&&compare(share,cap)>0?cap:share;
+    const fifth=TAX_BANDS[annex][4];
+    const supplement=insideSixth?limit(mul(effectiveFor(fifth),decimal(fifth.localShare))):zero();
+    const capped=(annex===3||annex===4)&&index===4&&compare(localShare,cap)>0;
+    const federal=capped?sub(effective,cap):effective;
+    const cbs=mul(federal,decimal(capped?(annex===3 ? .232 : .3627):band?.cbsShare??0));
+    const ibs=mul(federal,decimal(capped?(annex===3 ? .0026 : .004):band?.ibsShare??0));
+    return {effective,capped,cbs,ibs,local:plus(limit(localShare),supplement),gross:plus(effective,supplement)};
 }
 function diagnoseSimples(input, revenue) {
     const context=input.revenueContext;
@@ -742,8 +764,10 @@ export function calculateTax(rawInput) {
     }
     const cbsPotential = monthlyCbsCreditCents * MONTHS / 100;
     const ibsPotential = monthlyIbsCreditCents * MONTHS / 100;
+    const monthlyIcmsCents=icmsProjection?.debitCents??Math.round(localTaxAmount(positive(input.salesRevenue), input.rates.icms)*100);
+    const monthlyIcms=monthlyIcmsCents/100;
     const credits = {
-        icms: icmsProjection?apportion(icmsProjection.debitCents*MONTHS/100,icmsProjection.potentialCents*MONTHS/100):apportion(taxableSales * input.rates.icms, annual.cmvRegular * input.rates.icms)
+        icms: annualSettlement(monthlyIcmsCents,icmsProjection?.potentialCents??Math.round(monthlyPurchaseIcms*100))
     };
     if(icmsProjection){
       const p=icmsProjection,s=p.source,annualAmount=value=>value*MONTHS/100;
@@ -766,15 +790,14 @@ export function calculateTax(rawInput) {
     // Keep the original revenue in the DRE; only the ISS-taxable service portion changes.
     // Preserve rational decimal values for serviceIssOutsideDas (BigInt numerator/denominator).
     const rentalMonthly=input.issExemptRentalRevenue??0;
-    const taxableServiceMonthly=Math.max(0,input.serviceRevenue-rentalMonthly);
-    const rentalServiceFraction=input.serviceRevenue>0?rentalMonthly/input.serviceRevenue:0;
+    const taxableServiceMonthly=amount(positiveDecimal(sub(decimal(input.serviceRevenue), decimal(rentalMonthly))));
     const taxableTaxExclusiveServices=revenueBeforeConsumption({...input,serviceRevenue:taxableServiceMonthly}).services;
     const regularMonthlyIss = serviceIssOutsideDas(input, taxableTaxExclusiveServices);
-    const regularAnnualIss = amount(regularMonthlyIss) * MONTHS;
-    const pureAnnualIss = taxableServiceMonthly * MONTHS * input.rates.iss;
+    const regularAnnualIss = roundedCents(regularMonthlyIss) * MONTHS / 100;
+    const pureAnnualIss = roundedCents(mul(decimal(taxableServiceMonthly),decimal(input.rates.iss))) * MONTHS / 100;
     if(rentalMonthly>0)add('iss.rentalExempt','ISS e locações','Locações de bens móveis sem ISS','Naturezas 90005, 90005.001 e 90005.002: ISS não incidente; no Simples, Anexo III deduzida a parcela do ISS (Resolução CGSN 140/2018).',rentalMonthly*MONTHS);
-    const regularPayroll = annual.salaries * input.rates.payroll;
-    const simplePayroll = input.extraPayroll * MONTHS;
+    const regularPayroll = roundedCents(mul(decimal(input.salaries),decimal(input.rates.payroll))) * MONTHS / 100;
+    const simplePayroll = roundedCents(decimal(input.extraPayroll)) * MONTHS / 100;
     add('payroll.regular', 'Tributos e encargos', 'Encargos anuais LP/LR', `${currency(annual.salaries)} de salários × ${percent(input.rates.payroll)}`, regularPayroll);
     add('payroll.simple', 'Tributos e encargos', 'Encargos anuais fora do DAS no Simples', `${currency(input.extraPayroll)} informados por mês × ${MONTHS}`, simplePayroll);
     // CGSN 140, art. 21, sole paragraph: use R$ 1 only in the effective-rate
@@ -785,52 +808,32 @@ export function calculateTax(rawInput) {
     const salesBand = bandIndex >= 0 ? TAX_BANDS[input.salesAnnex][bandIndex] : null;
     const serviceBand = bandIndex >= 0 ? TAX_BANDS[input.serviceAnnex][bandIndex] : null;
     // Rental of movable property uses Anexo III without its ISS share (CGSN 140/2018).
-    const rentalBand = bandIndex >= 0 ? TAX_BANDS[3][bandIndex] : null;
-    const salesEffective = salesBand ? positive((rateRbt12 * salesBand.nominal - salesBand.deduction) / rateRbt12) : 0;
-    const serviceEffective = serviceBand ? positive((rateRbt12 * serviceBand.nominal - serviceBand.deduction) / rateRbt12) : 0;
-    const rentalEffective = rentalBand ? positive((rateRbt12 * rentalBand.nominal - rentalBand.deduction) / rateRbt12) : 0;
-    // RBT12 alone does not establish an ICMS/ISS impediment. When the user has
-    // confirmed local taxes inside DAS, supplement the sixth federal band using
-    // fifth-band local coefficients (CGSN 140, art. 21). No inferred exclusion.
-    const localInsideSixth = bandIndex === 5 && !input.icmsOutside;
-    const fifthLocalRate = annex => {
-      const fifth = TAX_BANDS[annex][4];
-      return positive((input.rbt12 * fifth.nominal - fifth.deduction) / input.rbt12) * fifth.localShare;
-    };
-    const salesLocalSupplement = localInsideSixth ? fifthLocalRate(input.salesAnnex) : 0;
-    const serviceLocalSupplement = localInsideSixth ? Math.min(DAS_ISS_CAP, fifthLocalRate(input.serviceAnnex)) : 0;
-    const rentalLocalSupplement = localInsideSixth ? Math.min(DAS_ISS_CAP, fifthLocalRate(3)) : 0;
-    const salesCbsEffective = salesEffective * (salesBand?.cbsShare ?? 0);
-    const salesIbsEffective = salesEffective * (salesBand?.ibsShare ?? 0);
-    const salesIcmsEffective = salesEffective * (salesBand?.localShare ?? 0) + salesLocalSupplement;
-    const serviceIssEffective = Math.min(DAS_ISS_CAP, serviceEffective * (serviceBand?.localShare ?? 0)) + serviceLocalSupplement;
-    const rentalIssEffective = Math.min(DAS_ISS_CAP, rentalEffective * (rentalBand?.localShare ?? 0)) + rentalLocalSupplement;
-    const cappedIII = input.serviceAnnex === 3 && bandIndex === 4 && serviceEffective * (serviceBand?.localShare ?? 0) > DAS_ISS_CAP;
-    const cappedIV = input.serviceAnnex === 4 && bandIndex === 4 && serviceEffective * (serviceBand?.localShare ?? 0) > DAS_ISS_CAP;
-    const serviceCbsEffective = cappedIII ? (serviceEffective - DAS_ISS_CAP) * .232 : cappedIV ? (serviceEffective - DAS_ISS_CAP) * .3627 : serviceEffective * (serviceBand?.cbsShare ?? 0);
-    const serviceIbsEffective = cappedIII ? (serviceEffective - DAS_ISS_CAP) * .0026 : cappedIV ? (serviceEffective - DAS_ISS_CAP) * .004 : serviceEffective * (serviceBand?.ibsShare ?? 0);
-    const rentalCapped=bandIndex===4&&rentalEffective*(rentalBand?.localShare??0)>DAS_ISS_CAP;
-    const rentalCbsEffective=rentalCapped?(rentalEffective-DAS_ISS_CAP)*.232:rentalEffective*(rentalBand?.cbsShare??0);
-    const rentalIbsEffective=rentalCapped?(rentalEffective-DAS_ISS_CAP)*.0026:rentalEffective*(rentalBand?.ibsShare??0);
-    const salesDas = taxableSales * (salesEffective + salesLocalSupplement);
-    const rentalAnnual=rentalMonthly*MONTHS;
-    const taxableServiceAnnual=taxableServiceMonthly*MONTHS;
-    const serviceDas = taxableServiceAnnual * (serviceEffective + serviceLocalSupplement) + rentalAnnual * (rentalEffective + rentalLocalSupplement);
-    const icmsRemoved = input.icmsOutside ? taxableSales * salesIcmsEffective : 0;
-    const rentalDasIssExclusion = rentalAnnual * rentalIssEffective;
-    const issRemoved = (input.icmsOutside ? taxableServiceAnnual * serviceIssEffective : 0) + rentalDasIssExclusion;
-    const pureDas = salesDas - icmsRemoved + serviceDas - issRemoved;
-    const hybridSales = positiveDecimal(taxExclusive.sales);
-    const hybridSalesBase = amount(hybridSales) * MONTHS;
-    const hybridServiceBase = amount(taxExclusive.services) * MONTHS;
-    const hybridSalesRate = salesEffective + salesLocalSupplement - salesCbsEffective - salesIbsEffective - (input.icmsOutside ? salesIcmsEffective : 0);
-    const hybridServiceRate = serviceEffective + serviceLocalSupplement - serviceCbsEffective - serviceIbsEffective - (input.icmsOutside ? serviceIssEffective : 0);
-    const hybridRentalBase=hybridServiceBase*rentalServiceFraction;
-    const hybridTaxableServiceBase=hybridServiceBase-hybridRentalBase;
-    const hybridRentalRate=rentalEffective+rentalLocalSupplement-rentalCbsEffective-rentalIbsEffective-rentalIssEffective;
-    const hybridDas = positive(hybridSalesBase * hybridSalesRate + hybridTaxableServiceBase * hybridServiceRate + hybridRentalBase * hybridRentalRate);
-    const cbsRemoved = hybridSalesBase * salesCbsEffective + hybridTaxableServiceBase * serviceCbsEffective + hybridRentalBase * rentalCbsEffective;
-    const ibsRemoved = hybridSalesBase * salesIbsEffective + hybridTaxableServiceBase * serviceIbsEffective + hybridRentalBase * rentalIbsEffective;
+    // When local taxes remain inside DAS in the sixth band, retain the
+    // fifth-band local supplement. Only the final DAS of each month is rounded.
+    const localInsideSixth=bandIndex===5&&!input.icmsOutside;
+    const sales=dasRates(input.salesAnnex,bandIndex,rateRbt12,localInsideSixth);
+    const services=dasRates(input.serviceAnnex,bandIndex,rateRbt12,localInsideSixth);
+    const rental=dasRates(3,bandIndex,rateRbt12,localInsideSixth);
+    const salesEffective=amount(sales.effective),serviceEffective=amount(services.effective);
+    const salesCbsEffective=amount(sales.cbs),salesIbsEffective=amount(sales.ibs),salesIcmsEffective=amount(sales.local);
+    const serviceCbsEffective=amount(services.cbs),serviceIbsEffective=amount(services.ibs),serviceIssEffective=amount(services.local);
+    const cappedIII=input.serviceAnnex===3&&services.capped,cappedIV=input.serviceAnnex===4&&services.capped;
+    const salesBase=decimal(positive(input.salesRevenue)),serviceBase=decimal(taxableServiceMonthly),rentalBase=decimal(rentalMonthly);
+    const grossSalesDas=mul(salesBase,sales.gross);
+    const grossServiceDas=plus(mul(serviceBase,services.gross),mul(rentalBase,rental.gross));
+    const removedIcms=input.icmsOutside?mul(salesBase,sales.local):zero();
+    const removedIss=plus(input.icmsOutside?mul(serviceBase,services.local):zero(),mul(rentalBase,rental.local));
+    const salesDas=amount(grossSalesDas)*MONTHS,serviceDas=amount(grossServiceDas)*MONTHS;
+    const icmsRemoved=amount(removedIcms)*MONTHS,issRemoved=amount(removedIss)*MONTHS;
+    const pureDas=roundedCents(plus(sub(grossSalesDas,removedIcms),sub(grossServiceDas,removedIss)))*MONTHS/100;
+    const hybridSales=positiveDecimal(taxExclusive.sales);
+    const hybridSalesBase=amount(hybridSales)*MONTHS,hybridServiceBase=amount(taxExclusive.services)*MONTHS;
+    const hybridRental=sub(taxExclusive.services,taxableTaxExclusiveServices);
+    const hybridPortion=rate=>total([mul(hybridSales,rate(sales)),mul(taxableTaxExclusiveServices,rate(services)),mul(hybridRental,rate(rental))]);
+    const residual=hybridPortion(rate=>sub(rate.gross,total([rate.cbs,rate.ibs,input.icmsOutside||rate===rental?rate.local:zero()])));
+    const hybridDas=roundedCents(positiveDecimal(residual))*MONTHS/100;
+    const cbsRemoved=amount(hybridPortion(rate=>rate.cbs))*MONTHS;
+    const ibsRemoved=amount(hybridPortion(rate=>rate.ibs))*MONTHS;
     const hybridSection = 'DAS do Simples Híbrido';
     add('hybrid.dasSalesBase', hybridSection, 'Base de vendas do DAS Híbrido',
       'Máximo(0, vendas após devoluções) ÷ (1 + CBS efetiva + IBS efetivo).', hybridSalesBase);
@@ -839,9 +842,7 @@ export function calculateTax(rawInput) {
     add('hybrid.dasBase', hybridSection, 'Base de cálculo do DAS Híbrido',
       'Por atividade, receita após devoluções ÷ (1 + CBS efetiva + IBS efetivo). Vendas com saldo negativo entram com base zero no DAS.',
       hybridSalesBase + hybridServiceBase);
-    // The hybrid uses the ICMS/ISS actually embedded in its DAS unless local taxes are outside it.
-    // Regular regimes exclude the ICMS debit before using purchase credits.
-    const monthlyIcms = icmsProjection ? icmsProjection.debitCents / 100 : localTaxAmount(positive(input.salesRevenue), input.rates.icms);
+    // Use the local taxes of each regime, before deducting purchase credits.
     const regularBasis = consumptionRevenue(input, monthlyIcms, exact(regularMonthlyIss));
     const presumedRevenues = revenueAfterConsumptionDebits(input, regularBasis);
     if (regimeSelection.selected.includes('presumed')) {
@@ -849,27 +850,29 @@ export function calculateTax(rawInput) {
       add('presumed.salesRevenueAfterDebits', 'Lucro Presumido', 'Receita de vendas para a presunção', 'Vendas após devoluções menos os débitos de CBS e IBS atribuídos às vendas. ' + allocation, presumedRevenues.presumedSalesRevenue * MONTHS);
       add('presumed.serviceRevenueAfterDebits', 'Lucro Presumido', 'Receita de serviços para a presunção', 'Receita de serviços menos os débitos de CBS e IBS atribuídos aos serviços. ' + allocation, presumedRevenues.presumedServiceRevenue * MONTHS);
     }
-    const hybridIcms = input.icmsOutside ? decimal(monthlyIcms) : mul(hybridSales, decimal(salesIcmsEffective));
-    const hybridIss = input.icmsOutside ? regularMonthlyIss : mul(taxableTaxExclusiveServices, decimal(serviceIssEffective));
+    const hybridIcms = input.icmsOutside ? decimal(monthlyIcms) : decimal(roundedCents(mul(hybridSales, sales.local)) / 100);
+    const hybridIss = input.icmsOutside ? regularMonthlyIss : decimal(roundedCents(mul(taxableTaxExclusiveServices, services.local)) / 100);
     const hybridBasis = consumptionRevenue(input, exact(hybridIcms), exact(hybridIss));
     const hasRegularRegime = regimeSelection.selected.some(id => id === 'presumed' || id === 'actual');
-    credits.cbs = apportion(regularBasis.cbs * MONTHS, cbsPotential);
-    credits.ibs = apportion(regularBasis.ibs * MONTHS, ibsPotential);
-    if (regimeSelection.selected.includes('hybrid')) {
-      credits.hybridCbs = apportion(hybridBasis.cbs * MONTHS, cbsPotential);
-      credits.hybridIbs = apportion(hybridBasis.ibs * MONTHS, ibsPotential);
+    const hasHybrid = regimeSelection.selected.includes('hybrid');
+    // Settle each tax in monthly cents before scaling the uniform projection.
+    credits.cbs = annualSettlement(Math.round(regularBasis.cbs*100), monthlyCbsCreditCents);
+    credits.ibs = annualSettlement(Math.round(regularBasis.ibs*100), monthlyIbsCreditCents);
+    if (hasHybrid) {
+      credits.hybridCbs = annualSettlement(Math.round(hybridBasis.cbs*100), monthlyCbsCreditCents);
+      credits.hybridIbs = annualSettlement(Math.round(hybridBasis.ibs*100), monthlyIbsCreditCents);
     }
     for (const [id, basis, icmsExcluded, issExcluded, label] of [
       ['regular', regularBasis, monthlyIcms, amount(regularMonthlyIss), 'Presumido/Real'],
       ['hybrid', hybridBasis, amount(hybridIcms), amount(hybridIss), 'Simples Híbrido']
     ]) {
-      if (id === 'regular' ? !hasRegularRegime : !regimeSelection.selected.includes('hybrid')) continue;
+      if (id === 'regular' ? !hasRegularRegime : !hasHybrid) continue;
       const section = `Base de CBS/IBS · ${label}`;
       const insideDas = id === 'hybrid' && !input.icmsOutside;
       const localSource = insideDas ? 'parcela da partilha do DAS' : 'débito antes dos créditos';
       const issRate = insideDas ? 'alíquota de ISS da partilha do DAS' : 'alíquota de ISS fora do DAS';
       add(`${id}.cbsIbsIcms`, section, 'ICMS excluído da receita', `ICMS das vendas, ${localSource}.`, icmsExcluded * MONTHS);
-      add(`${id}.cbsIbsIss`, section, 'ISS excluído da receita', `Receita de serviços ÷ (1 + CBS efetiva + IBS efetivo) × ${issRate}.`, issExcluded * MONTHS);
+      add(`${id}.cbsIbsIss`, section, 'ISS excluído da receita', `Serviços tributáveis, sem locações identificadas, ÷ (1 + CBS efetiva + IBS efetivo) × ${issRate}.`, issExcluded * MONTHS);
       add(`${id}.cbsIbsSalesBase`, section, 'Receita ajustada de vendas', '(Vendas após devoluções − ICMS das vendas do regime) ÷ (1 + CBS efetiva + IBS efetivo).', basis.sales * MONTHS);
       add(`${id}.cbsIbsServicesBase`, section, 'Receita ajustada de serviços', 'Serviços ÷ (1 + CBS efetiva + IBS efetivo) − ISS dos serviços. Inclui o centavo de conciliação com o total, quando necessário.', basis.services * MONTHS);
       add(`${id}.cbsIbsBase`, section, 'Base do débito de CBS/IBS', 'Por competência, máximo(0; (receita total − ICMS das vendas do regime) ÷ (1 + CBS efetiva + IBS efetivo) − ISS dos serviços). O ISS do regime incide sobre os serviços já divididos pelo mesmo fator.', basis.base * MONTHS);
@@ -979,7 +982,7 @@ export function calculateTax(rawInput) {
         [
             'pureDas',
             'DAS do Simples Puro',
-            'DAS cheio de vendas + DAS cheio de serviços − ICMS retirado − ISS retirado',
+            'DAS cheio de vendas + DAS cheio de serviços − ICMS retirado − ISS retirado, arredondado no total de cada competência.',
             pureDas
         ],
         [
@@ -997,7 +1000,7 @@ export function calculateTax(rawInput) {
         [
             'hybridDas',
             'DAS residual do Simples Híbrido',
-            'Na simulação da Maximum, cada atividade usa sua base do DAS Híbrido × alíquota residual do anexo pela RBT12 da competência. A alíquota residual exclui as parcelas de CBS e IBS e, quando recolhidos fora do DAS, o ICMS ou o ISS.',
+            'Na simulação da Maximum, cada atividade usa sua base do DAS Híbrido × alíquota residual do anexo pela RBT12 da competência. A alíquota residual exclui as parcelas de CBS e IBS e, quando recolhidos fora do DAS, o ICMS ou o ISS. O DAS é arredondado no total de cada competência.',
             hybridDas
         ]
     ])add(`simples.${id}`, 'Simples Nacional', label, formula, value);
@@ -1194,7 +1197,7 @@ export function calculateTax(rawInput) {
         dre.ebitda = dre.grossProfit + dre.personnel + dre.administrative + dre.rent + dre.cards;
         dre.preTax = dre.ebitda + dre.financialResult;
         dre.netProfit = dre.preTax + dre.irpj + dre.csll;
-        const taxes = -dre.das - dre.cbsDebit - dre.ibsDebit - dre.icmsNet - dre.iss - (dre.difal ?? 0) - (dre.icmsAnticipation ?? 0) - dre.payroll - dre.irpj - dre.csll - dre.cbsUsed - dre.ibsUsed;
+        const taxes = postedTaxes(dre);
         const formulas = {
             services: 'Serviços mensais × 12',
             sales: 'Vendas mensais × 12',

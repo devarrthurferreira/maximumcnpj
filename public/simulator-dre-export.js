@@ -97,6 +97,12 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   const rows = unifiedDreRows(presentation);
   const taxRows=presentation.taxStatement?.version==='DRE_TAX_STATEMENT_V1'?presentation.taxStatement.rows:[];
   const contexts = rowContexts(presentation);
+  if(regimes.some(regime=>regime.id!=='pure')&&presentation.taxStatement?.consumptionDetails?.length){
+    for(const detail of [presentation.taxStatement.consumptionBase,...presentation.taxStatement.consumptionDetails]){
+      contexts.set(detail.key,['Conferência de CBS/IBS','Débito e créditos']);
+      rows.push(detail);
+    }
+  }
   textLine(['DRE completa', complete?`Relatório completo · ${fixed?'DRE Jan–Set e mensal':'DRE anual e mensal'} · ${regimeScope}`:monthly ? `Mensal · janeiro a ${fixed?'setembro':'dezembro'} · ${regimeScope}` : `${fixed?'Consolidado Jan–Set':'Anual'} · ${regimeScope}`]);
   textLine(['Empresa', company.name || '', 'Código', company.code || '', 'CNPJ', company.cnpj || '']);
   textLine(['Ano do cenário', year ?? presentation.year ?? presentation.calendarYear ?? '', 'Versão da apresentação', presentation.version || '']);
@@ -106,6 +112,8 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     textLine(['Critério da DRE',presentation.statement.note]);
     if(taxRows.length){
       textLine(['Critério do bloco Impostos',presentation.taxStatement.note]);
+      if(regimes.some(regime=>regime.id==='hybrid')&&presentation.taxStatement.hybridBasisNote)
+        textLine(['Base de CBS/IBS no Híbrido',presentation.taxStatement.hybridBasisNote]);
       if(presentation.regimes.some(regime=>regime.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)
         textLine(['Base de IRPJ e CSLL no Lucro Presumido',presentation.taxStatement.presumedRevenueNote]);
     }

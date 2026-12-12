@@ -419,7 +419,11 @@ test('crédito de ICMS fica no quadro final em anual, mensal, CSV e PDF sem alte
   }
   await expect(section.locator('[data-icms-mobile-row="icms.potential"] [data-icms-mobile-value]')).toHaveText(money(credit.potential/12));
   await expect(section.locator('[data-icms-mobile-row="icms.potential"] [data-icms-mobile-annual]')).toContainText(money(credit.potential));
-  await expect(page.locator('[data-dre-summary="result"]')).toHaveText(money(actual.dre.netProfit/12));
+  // January uses the captured quarterly tax provision, not an annual average.
+  const monthlyRows=saved.monthlyDre.regimes.find(regime=>regime.id==='actual')!.rows;
+  const january=(key:string)=>monthlyRows.find(row=>row.key===key)!.months[0]!;
+  expect(money(january('netProfit'))).toBe(money(january('preTax')+january('irpj')+january('csll')));
+  await expect(page.locator('[data-dre-summary="result"]')).toHaveText(money(january('netProfit')));
   await page.setViewportSize({width:1440,height:1100});await page.locator('#dre-report-period').selectOption('complete');
   const csv=(await downloadText(page,'#export-dre-csv')).text.split('\r\n'),scope='Apuração do crédito de ICMS';
   for(const key of omitted){

@@ -84,12 +84,25 @@ class DrePdfTests(unittest.TestCase):
         with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
             self.assertEqual(len(pdf), 2)
             dre_text = normalized(pdf[1].get_text())
-            self.assertIn('CBS/IBS Crédito 0,00 ' + ' '.join([amount(generated)] * 3), dre_text)
+            applied = [hybrid, regular, regular]
+            self.assertIn('CBS/IBS Crédito utilizado (C) 0,00 ' + ' '.join(amount(c) for c in applied), dre_text)
+            self.assertIn('CBS/IBS Crédito não utilizado 0,00 ' + ' '.join(amount(generated-c) for c in applied), dre_text)
+            self.assertNotIn('CBS/IBS Crédito 0,00', dre_text)
             tax_text = normalized(pdf[0].get_text())
+            self.assertIn('No Híbrido, a partilha de ICMS e ISS', tax_text)
             by_regime = ['0,00']
             for pair in [('hybridCbs', 'hybridIbs'), ('cbs', 'ibs'), ('cbs', 'ibs')]:
                 by_regime.append(amount(sum(credits[tax]['due'] for tax in pair)))
             self.assertIn('CBS/IBS (D - C) ' + ' '.join(by_regime), tax_text)
+
+    def test_each_regime_closes_both_pages_using_its_captured_debit_and_credit(self):
+        saved = fixture()
+        with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
+            self.assertEqual(len(pdf), 2)
+            taxes, dre = [normalized(page.get_text()) for page in pdf]
+            self.assertIn('CBS/IBS (D - C) 0,00 123.024,34 104.591,87 104.591,87', taxes)
+            self.assertIn('CBS/IBS Débito 0,00 -172.584,63 -154.152,16 -154.152,16', dre)
+            self.assertIn('CBS/IBS Crédito 0,00 ' + ' '.join(['49.560,29'] * 3), dre)
 
     def test_unconfirmed_fiscal_preserves_warning_without_claiming_fiscal_values_are_missing(self):
         for sectors in (['fiscal'], ['fiscal', 'accounting']):

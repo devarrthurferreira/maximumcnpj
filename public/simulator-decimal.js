@@ -48,3 +48,15 @@ export function roundedCents(value) {
   if (!Number.isSafeInteger(result)) throw new TypeError('Tributo acima do limite seguro em centavos.');
   return result;
 }
+
+/** Add amounts already posted in cents. Do not use for rates or intermediate bases. */
+export function sumPosted(values) {
+  let cents=0;
+  for(const value of values){
+    const part=Math.round(value*100);
+    if(!Number.isSafeInteger(part)||!Number.isSafeInteger(cents+part))
+      throw new TypeError('Soma monetária acima do limite seguro em centavos.');
+    cents+=part;
+  }
+  return cents/100;
+}

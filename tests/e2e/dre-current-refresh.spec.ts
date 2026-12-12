@@ -174,6 +174,7 @@ test('abrir a DRE previamente parcial mantém o resultado mesmo após a conclus�
   await expectStatement(page,pair.original);
   await expect(page).toHaveURL(new RegExp(pair.original._id+'&current=1&analysis='+analysisId));
   await expect(page.locator('[data-simulation-refresh="fallback"],[data-simulation-revision="updated"]')).toHaveCount(0);
+  await expect(page.locator('[data-simulation-revision="historical"]')).toContainText('A nova publicação substitui a anterior.');
   expect(writes(api.requests)).toEqual([{method:'POST',path:'/api/v4/simulations/'+pair.original._id+'/refresh',body:'{}'}]);
   expect(api.errors).toEqual([]);
 });

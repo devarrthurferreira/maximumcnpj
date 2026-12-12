@@ -1191,7 +1191,7 @@ async function openSavedSnapshot(snapshot,{current=false,historical=false}={}) {
           throw new Error('A DRE atual precisa ser gerada com os dados salvos dos setores. Abra a análise da empresa para conferir.');
         const next=latest.id===snapshot._id?snapshot:await api('/api/v4/simulations/'+latest.id);
         if(next.analysisId!==snapshot.analysisId||next.clientId!==snapshot.clientId||next.analysisRevision!==analysis.revision||!currentSnapshotModel(next))
-          throw new Error('Um administrador ou operador precisa atualizar esta DRE para aplicar a regra atual do DIFAL.');
+          throw new Error('Um administrador ou operador precisa gerar a DRE na análise da empresa para aplicar as regras atuais.');
         history.replaceState(null,'',snapshotUrl(next._id,false,next.analysisId));showSnapshot(next);return;
       }
       showSnapshot(snapshot);snapshotNotice(snapshot,{historical:true});return;
@@ -1206,7 +1206,15 @@ async function openSavedSnapshot(snapshot,{current=false,historical=false}={}) {
           (next._id!==snapshot._id&&(!documentUuid(next.analysisId)||(snapshot.analysisId&&snapshot.analysisId!==next.analysisId)))){
         throw new Error('A última DRE salva não corresponde à empresa selecionada.');
       }
-      history.replaceState(null,'',snapshotUrl(next._id,false,next.analysisId));showSnapshot(next);return;
+      history.replaceState(null,'',snapshotUrl(next._id,false,next.analysisId));showSnapshot(next);
+      if(!currentSnapshotModel(next)&&documentUuid(next.analysisId)){
+        const notice=document.createElement('section');
+        notice.className='card sim-version-notice';
+        notice.dataset.simulationRevision='historical';
+        notice.innerHTML=`<p role="status"><strong>Esta DRE usa regras anteriores.</strong> Os valores são os da emissão salva. Para conferir as regras atuais de CBS/IBS, revise os dados na análise e gere uma nova DRE. A nova publicação substitui a anterior.</p><a class="sim-back" href="/analyses.html?${new URLSearchParams({id:next.analysisId})}">Abrir análise da empresa →</a>`;
+        $('#simulator-intro').after(notice);
+      }
+      return;
     }
     if(response.analysisId){
       const id=response.analysisId,revision=response.analysisRevision,next=response.simulation;

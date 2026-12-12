@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.70.0
+# Maximum CNPJ · v0.71.0
+
+A DRE e o quadro de impostos permitem conferir **CBS/IBS (D − C)** na tela, no PDF e no CSV. Se uma parte do crédito fica sem uso, a DRE separa em duas linhas o crédito utilizado (C) e o não utilizado. Juntas, elas compõem o crédito das compras. Para obter o imposto do período, desconte do débito em valor absoluto apenas a parcela utilizada. O Simples Puro mantém o recolhimento no DAS.
+
+Os lançamentos de tributos são fechados em centavos por competência. A conferência detalha a base e os valores que explicam a diferença entre custo e imposto a recolher. A DRE resumida inclui o resultado financeiro uma única vez. Os valores de emissões antigas são preservados. [Premissas e exemplo de conferência](docs/calculadora-tributaria.md#conferência-de-cbs-e-ibs).
+
+## v0.70.0
 
 A leitura do PGDAS-D conserva a **data de abertura da empresa** e calcula a RBT12 por competência conforme a Resolução CGSN 140/2018, art. 22. Empresas em início de atividade deixam de exigir receitas anteriores à abertura. Meses de atividade com receita explicitamente zero entram no divisor; meses sem informação continuam identificados para conferência.
 

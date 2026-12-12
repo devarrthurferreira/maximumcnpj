@@ -87,7 +87,14 @@ export function dreReportMemory(presentation,{includeDre=false}={}) {
   const unavailable=new Map((presentation?.regimes||[]).filter(regime=>regime.available!==true).map(regime=>[regime.id,regime]));
   const entries=presentation?.report?.memory||[];
   const separateHybridDas=entries.some(item=>item.id==='hybrid.dasBase');
-  return entries.filter(item=>(selection===undefined||regimeMemoryApplies(item.id,selection,separateHybridDas))&&(includeDre||!/^dre\.|^summary\./.test(item.id))).map(item=>{
+  // The standalone cbs.* and ibs.* entries describe Presumido/Real.
+  // The hybrid has its own settlement in the captured DRE.
+  const showSettlement=(presentation?.regimes||[]).some(regime=>
+    regime.available===true&&['presumed','actual'].includes(regime.id));
+  return entries.filter(item=>{
+    if(!showSettlement&&/^(cbs|ibs)\./.test(item.id))return false;
+    return (selection===undefined||regimeMemoryApplies(item.id,selection,separateHybridDas))&&(includeDre||!/^dre\.|^summary\./.test(item.id));
+  }).map(item=>{
     const key=/^dre\.[^.]+\.(revenue|netRevenue)$/.exec(item.id)?.[1];
     const label=key==='revenue'?'Receita total utilizada':key==='netRevenue'?'Receita após deduções tributárias':item.label;
     const regimeId=item.id.startsWith('hybrid.')?'hybrid':/^(?:dre|summary)\.([^.]+)\./.exec(item.id)?.[1];
@@ -492,9 +499,22 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       for(const key of ['monthlyValues','monthlyPercentValues'])maps[key]=Object.fromEntries(Object.entries(original[key]||{}).map(([id,values])=>[id,values.map(negate)]));
       return {...original,...maps,...options};
     };
+    const signedConsumption = (frame,keys) => {
+      const parts=keys.map(key=>frame.get(key));
+      if(!parts.every(finite))return missing('Os débitos e créditos de CBS/IBS não estão completos nesta versão.');
+      if(!generatedPurchaseCredits)return good(sum(parts));
+      // Each captured tax is in cents. Full compensation must produce an exact zero.
+      let cents=0;
+      for(const value of parts){
+        const amount=Math.round(value*100);
+        if(!Number.isSafeInteger(amount)||!close(amount/100,value)||!Number.isSafeInteger(cents+amount))
+          return missing('O valor de CBS/IBS não está disponível em centavos nesta versão.');
+        cents+=amount;
+      }
+      return good(cents/100);
+    };
     const combinedTaxes=row('cbsIbsNet','CBS/IBS (D − C)','line',f=>{
-      const value=sum(['cbsDebit','ibsDebit','cbsUsed','ibsUsed'].map(key=>f.get(key)));
-      return finite(value)?good(value):missing('Os débitos e créditos utilizados de CBS/IBS não estão completos nesta versão.');
+      return signedConsumption(f,['cbsDebit','ibsDebit','cbsUsed','ibsUsed']);
     },{notes:['CBS/IBS apurado = débitos de CBS e IBS menos os créditos efetivamente utilizados de cada tributo, sem compensar saldos entre tributos ou competências. O valor devido já integra o total de impostos.'],
       sourceRefs:['result.regimes[].dre.cbsDebit','result.regimes[].dre.ibsDebit','result.regimes[].dre.cbsUsed','result.regimes[].dre.ibsUsed']});
     const expensesWithoutPayroll=row('operatingExpensesBeforePayroll','Total de outras despesas','subtotal',f=>{
@@ -539,22 +559,43 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     const baseWithFormula=entry=>isConsumptionBase(entry)&&entry.unit==='currency'&&typeof entry.formula==='string'&&entry.formula.trim();
     const baseFormula=result.monthlyResults?.map(month=>month.result?.memory?.find(baseWithFormula)).find(Boolean)?.formula
       ?? result.memory?.find(baseWithFormula)?.formula;
+    const hybridBasisNote='O Híbrido usa o ICMS e o ISS da sua própria apuração. Quando esses tributos estão no DAS, a partilha pode resultar em uma base diferente da do Presumido e do Real.';
     const consumptionBase=hasConsumptionBase?row('cbsIbsBase','Base de cálculo de CBS/IBS','detail',f=>{
       if(f.regime.id==='pure')return missing('CBS e IBS incluídos no DAS.');
       const base=memory((f.regime.id==='hybrid'?'hybrid':'regular')+'.cbsIbsBase',f);
       return currency(base===null?null:base*f.scale);
     },{informative:true,notes:baseFormula?[baseFormula]:[],sourceRefs:['result.memory:hybrid.cbsIbsBase','result.memory:regular.cbsIbsBase']}):undefined;
+    // Explain the two credit figures using the saved rows, never the current tax engine.
+    const consumptionDetails=generatedPurchaseCredits?[
+      ['consumptionDebit','Débito nas saídas (D)',['cbsDebit','ibsDebit']],
+      ['consumptionGenerated','Crédito gerado nas compras',['cbsGenerated','ibsGenerated']],
+      ['consumptionUsed','Crédito utilizado (C)',['cbsUsed','ibsUsed']],
+      ['consumptionBalance','Crédito não utilizado no período',['cbsGenerated','ibsGenerated','cbsUsed','ibsUsed']]
+    ].map(([key,label,fields])=>{
+      const detail=row(key,label,'detail',f=>{
+        if(key!=='consumptionBalance')return signedConsumption(f,fields);
+        const generated=signedConsumption(f,fields.slice(0,2)),used=signedConsumption(f,fields.slice(2));
+        if(generated.value===null||used.value===null||used.value>generated.value)return missing('Créditos gerados e utilizados não conciliados.');
+        return good((Math.round(generated.value*100)-Math.round(used.value*100))/100);
+      },{informative:true,sourceRefs:fields.map(field=>`result.regimes[].dre.${field}`)});
+      return key==='consumptionDebit'?opposite(detail):detail;
+    }):[];
+    // With unused credits, split the cost reduction into two additive lines.
+    // Do not also print the full credit as a third line in the subtotal.
+    const unusedCredit=consumptionDetails.find(detail=>detail.key==='consumptionBalance');
+    const splitCredits=unusedCredit&&originals.some(({id})=>
+      [unusedCredit.values[id],...unusedCredit.monthlyValues[id]].some(value=>finite(value)&&value>0));
     const presumedRevenueNote={
       REVENUE_LESS_CBS_IBS_DEBITS:'No Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a receita de cada atividade após devoluções, menos os débitos de CBS e IBS sobre as vendas e os serviços.',
       CBS_IBS_BY_ACTIVITY:'Nesta versão do Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a base de CBS/IBS de cada atividade.'
     }[result.incomeTaxAssessment?.presumedRevenueBasis];
-    taxStatement={version:'DRE_TAX_STATEMENT_V1',label:'Impostos',taxRates,...(consumptionBase?{consumptionBase}:{}),
+    taxStatement={version:'DRE_TAX_STATEMENT_V1',label:'Impostos',taxRates,...(consumptionBase?{consumptionBase,hybridBasisNote,consumptionDetails}:{}),
       ...(presumedRevenueNote?{presumedRevenueNote}:{}),
       rows:[...assessedRows.map(item=>opposite(item)),taxTotal,
         display('taxBurden','% sobre a receita',{notes:['Total de impostos ÷ Receita Total utilizada no mesmo período e regime × 100.']}),
         display('netProfit','Resultado',{kind:'subtotal',notes:['Resultado final da DRE, reproduzido para comparação. Não é uma parcela do total de impostos.']}),
         display('netMargin','% sobre a receita',{notes:['Resultado ÷ Receita Total utilizada no mesmo período e regime × 100.']})],
-      note:'D = Débito; C = Crédito. Valores devidos são positivos; estornos são negativos. ICMS e CBS/IBS já estão líquidos dos créditos utilizados. Percentuais sobre a Receita Total utilizada no mesmo período e regime. O resultado é o mesmo da DRE.'};
+      note:'D = Débito; C = Crédito utilizado. Os percentuais usam a receita bruta de serviços e vendas do mesmo período e regime. Sem receita positiva, o percentual não se aplica.'};
     // The statement uses the purchase-credit basis of the saved model.
     // Tax settlement above always uses the captured credits actually applied.
     const icmsUsed=f=>{
@@ -590,7 +631,6 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     taxStatement.rows=taxStatement.rows.filter(item=>!['netProfit','netMargin'].includes(item.key));
     taxStatement.rows.push({...grossProfit,breakBefore:true},
       ebitda,ebitdaMargin,display('netProfit','Resultado líquido',{kind:'subtotal'}),display('netMargin','Resultado líquido (%)'));
-    taxStatement.note='D = Débito; C = Crédito. Impostos líquidos dos créditos utilizados. Percentuais: valor do indicador ÷ Receita bruta (serviços + vendas) do mesmo período e regime. Sem receita positiva, o percentual não se aplica.';
     statement={version:'DRE_STATEMENT_V1',layout:'FINAL_TWO_PAGES_V1',taxRates,
       sections:[
         {key:'revenue',label:'Receitas',rows:[display('revenue','Receita bruta'),display('services','Receitas de serviços'),display('sales','Receita de vendas')]},
@@ -600,7 +640,11 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
         {key:'costs',label:'Compras e Serviços',rows:[finalRow('costsWithAnticipation','Compras e Serviços','subtotal'),
           display('cmvSimple','Compras e serviços (do Simples)'),display('cmvRegular','Compras e serviços (fora do Simples)'),
           optionalTax('icmsAnticipation','Antecipação de ICMS nas compras',['Antecipação deduzida uma única vez.']),
-          finalRow('cbsIbsCredit','CBS/IBS Crédito'),finalRow('icmsCredit','ICMS Crédito'),grossProfit]},
+          ...(splitCredits?[
+            {...consumptionDetails.find(detail=>detail.key==='consumptionUsed'),key:'cbsIbsUsed',kind:'line',informative:false,label:'CBS/IBS Crédito utilizado (C)'},
+            {...unusedCredit,key:'cbsIbsBalance',kind:'line',informative:false,label:'CBS/IBS Crédito não utilizado'}
+          ]:[finalRow('cbsIbsCredit','CBS/IBS Crédito')]),
+          finalRow('icmsCredit','ICMS Crédito'),grossProfit]},
         {key:'expenses',label:'Outras despesas',rows:[finalRow('operatingExpensesWithPayroll','Outras despesas','subtotal'),
           display('salaries','Salários e pró-labore'),display('benefits','Benefícios e Encargos'),display('payroll','INSS'),
           display('rent','Aluguel'),display('cards','Taxas de cartão'),display('administrative','Outras despesas')]},
@@ -608,7 +652,8 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
           finalRow('resultBeforeIncomeTaxes','Resultado Antes do IRPJ/CSLL','subtotal','preTax'),
           display('irpj','IRPJ'),display('csll','CSLL'),display('netProfit','Resultado líquido')]}
       ],note:'Receita bruta = serviços + vendas utilizados no cenário (devoluções já tratadas na origem). '+
-        (generatedPurchaseCredits?'CBS/IBS Crédito mostra o crédito gerado pelas compras. O bloco Impostos considera o crédito utilizado em cada competência. ':'Deduções negativas; créditos utilizados positivos. ')+
+        (splitCredits?'Crédito gerado nas compras = utilizado (C) + não utilizado. Para conferir Impostos, subtraia do débito em valor absoluto somente o crédito utilizado. ':
+          generatedPurchaseCredits?'O bloco Impostos abate somente o crédito utilizado por tributo e competência. ':'Deduções negativas e créditos utilizados positivos. ')+
         'Resultado financeiro = receitas menos despesas financeiras. INSS representa os encargos de folha capturados, sem discriminação das parcelas.'};
   }
   const warnings=structuredClone((Array.isArray(result?.warnings)?result.warnings:[]).filter(item=>

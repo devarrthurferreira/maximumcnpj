@@ -112,7 +112,9 @@ class DreModelTests(unittest.TestCase):
             self.assertEqual(keys.count('taxesDeduction'), 0)
             self.assertEqual(keys.count('totalTaxes'), 0)
             self.assertTrue({'das', 'icmsDebit', 'cbsIbsDebit', 'irpj', 'csll', 'icmsAnticipation',
-                             'difal', 'payroll', 'icmsCredit', 'cbsIbsCredit', 'ebitda', 'financialResult'} <= set(keys))
+                             'difal', 'payroll', 'icmsCredit', 'ebitda', 'financialResult'} <= set(keys))
+            self.assertTrue(({'cbsIbsUsed', 'cbsIbsBalance'} if view.split_credits else {'cbsIbsCredit'}) <= set(keys))
+            self.assertEqual('cbsIbsCredit' in keys, not view.split_credits)
             tax_keys = [key for key, _ in view.tax_rows()]
             self.assertEqual(len(tax_keys), len(set(tax_keys)))
             self.assertEqual(tax_keys[:8], ['das', 'icmsNet', 'cbsIbsNet', 'irpj', 'csll', 'icmsAnticipation', 'difal', 'payroll'])
@@ -141,6 +143,10 @@ class DreModelTests(unittest.TestCase):
                         purchase_credit = sum(frame_result['credits'][tax]['potential'] for tax in ('cbs', 'ibs')) if regime['id'] != 'pure' else 0
                         used = dre['cbsUsed'] + dre['ibsUsed']
                         self.same(view.value(regime, 'cbsIbsCredit', index), purchase_credit)
+                        if view.split_credits:
+                            self.same(view.value(regime, 'cbsIbsUsed', index), used)
+                            self.same(view.value(regime, 'cbsIbsBalance', index), purchase_credit - used)
+                            self.same(-view.value(regime, 'cbsIbsDebit', index) - used, view.tax_value(regime, 'cbsIbsNet', index))
                         self.same(dre['revenue'] + dre['cmv'] + expenses - taxes + (purchase_credit - used), dre['netProfit'])
                         self.same(view.value(regime, 'taxBurden', index), taxes / dre['revenue'] if dre['revenue'] > 0 else None)
                         self.same(view.value(regime, 'netMargin', index), dre['netProfit'] / dre['revenue'] if dre['revenue'] > 0 else None)

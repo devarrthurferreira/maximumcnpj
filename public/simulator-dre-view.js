@@ -133,10 +133,12 @@ function finalReconciliations(options){return options.presentation.taxStatement?
 function consumptionBaseDetails(presentation,columns,showPercent){
   const row=presentation.taxStatement?.consumptionBase;
   if(!row||!columns.some(column=>column.id!=='pure'))return '';
+  const details=presentation.taxStatement.consumptionDetails||[];
   const notes=[...row.notes];
-  if(columns.some(column=>column.id==='hybrid'))notes.push('No Híbrido, a exclusão usa a parcela de ICMS e ISS no DAS ou o débito externo, conforme a opção do cenário.');
+  if(details.length)notes.push('D menos C é o imposto do período. O crédito não utilizado é a diferença entre o gerado e o utilizado. A simulação não transfere saldos automaticamente entre meses.');
+  if(columns.some(column=>column.id==='hybrid')&&presentation.taxStatement.hybridBasisNote)notes.push(presentation.taxStatement.hybridBasisNote);
   if(columns.some(column=>column.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)notes.push(presentation.taxStatement.presumedRevenueNote);
-  return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row],label:'Base gerencial de CBS/IBS por regime'})}</section>`;
+  return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row,...details],label:'Base gerencial de CBS/IBS por regime'})}</section>`;
 }
 /** A separate sibling statement; amounts and signs come directly from captured presentation rows. */
 function taxStatement({presentation,columns,showPercent=false,sourceMonth=null,screen=false,year=null,controls=''}){
@@ -145,7 +147,7 @@ function taxStatement({presentation,columns,showPercent=false,sourceMonth=null,s
   const monthly=columns.some(column=>column.mode==='month'),count=new Set(columns.map(column=>column.id)).size;
   const period=monthly?'Valores por competência':fixedPeriod(presentation)?'Consolidado Jan–Set':'Consolidado do período';
   const partialWarning=presentation.report?.warnings?.find(item=>item.code==='analysis-partial-sectors');
-  return `<section${screen?' id="tax-demonstrativo"':''} class="${screen?'card ':''}sim-dre dre-complete dre-tax-statement${screen?' dre-visual dre-fixed-complete':''}" data-tax-statement="${esc(statement.version)}" data-tax-period="${monthly?'monthly':'annual'}"${screen?` data-dre-visible-count="${count}" style="--dre-visible-count:${Math.max(1,count)};--dre-table-min-width:${260+count*165}px"`:''} aria-label="Impostos do período"><header class="dre-tax-heading"><div><span class="eyebrow">APURAÇÃO DOS TRIBUTOS</span><h2>${esc(statement.label||'Impostos')}</h2><p>${esc(period)}${year?' · cenário '+esc(year):''} · mesmos regimes da DRE</p></div></header>${controls}${statementRate(presentation,sourceMonth)}${partialWarning?`<p class="sim-difal-warning" data-partial-dre-warning role="status"><strong>${esc(partialWarning.title)}:</strong> ${esc(partialWarning.detail)}</p>`:''}<p class="dre-tax-legend"><strong>D = débito · C = crédito.</strong> Valores positivos são impostos devidos; valores negativos são estornos. Percentuais sobre a receita total utilizada no mesmo regime e período. — indica indisponível.</p>${table({presentation,columns,showPercent,rows:statement.rows,rowContext:'taxes',indicatorLabel:'Impostos',label:'Impostos por regime e período',className:'dre-tax-table'})}${`<details class="dre-tax-details"><summary>Conferir cálculo dos impostos e créditos</summary>${consumptionBaseDetails(presentation,columns,showPercent)}${irpjReconciliation({presentation,columns,showPercent})}${icmsReconciliation({presentation,columns,showPercent})}${appliedCredits(presentation,columns)}${screen?simplesDiagnostic(presentation,sourceMonth):''}</details>`}</section>`;
+  return `<section${screen?' id="tax-demonstrativo"':''} class="${screen?'card ':''}sim-dre dre-complete dre-tax-statement${screen?' dre-visual dre-fixed-complete':''}" data-tax-statement="${esc(statement.version)}" data-tax-period="${monthly?'monthly':'annual'}"${screen?` data-dre-visible-count="${count}" style="--dre-visible-count:${Math.max(1,count)};--dre-table-min-width:${260+count*165}px"`:''} aria-label="Impostos do período"><header class="dre-tax-heading"><div><span class="eyebrow">APURAÇÃO DOS TRIBUTOS</span><h2>${esc(statement.label||'Impostos')}</h2><p>${esc(period)}${year?' · cenário '+esc(year):''} · mesmos regimes da DRE</p></div></header>${controls}${statementRate(presentation,sourceMonth)}${partialWarning?`<p class="sim-difal-warning" data-partial-dre-warning role="status"><strong>${esc(partialWarning.title)}:</strong> ${esc(partialWarning.detail)}</p>`:''}<p class="dre-tax-legend"><strong>D = débito · C = crédito utilizado.</strong> Valores positivos indicam impostos devidos e negativos indicam estornos. Percentuais sobre a receita total utilizada no mesmo regime e período. — indica indisponível.</p>${table({presentation,columns,showPercent,rows:statement.rows,rowContext:'taxes',indicatorLabel:'Impostos',label:'Impostos por regime e período',className:'dre-tax-table'})}${`<details class="dre-tax-details"><summary>Conferir cálculo dos impostos e créditos</summary>${consumptionBaseDetails(presentation,columns,showPercent)}${irpjReconciliation({presentation,columns,showPercent})}${icmsReconciliation({presentation,columns,showPercent})}${appliedCredits(presentation,columns)}${screen?simplesDiagnostic(presentation,sourceMonth):''}</details>`}</section>`;
 }
 const percentControl=showPercent=>`<label class="dre-percent-control"><input id="dre-show-percent" type="checkbox" ${showPercent?'checked':''}>Mostrar % da receita</label>`;
 function reportOptions(reportPeriod='complete',fixed=false){
@@ -310,7 +312,7 @@ function visibleEvolution(presentation,calendar,monthly,month){
 const DRE_GROUPS=[
   ['revenue',['services','sales']],
   ['revenueTaxes',['das','icmsDebit','cbsIbsDebit','iss','difal']],
-  ['costsWithAnticipation',['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','icmsCredit']],
+  ['costsWithAnticipation',['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','cbsIbsUsed','cbsIbsBalance','icmsCredit']],
   ['operatingExpensesWithPayroll',['salaries','benefits','payroll','rent','cards','administrative']],
   ['resultBeforeIncomeTaxes',['irpj','csll']]
 ];
@@ -325,7 +327,7 @@ function finalPrintDocument(presentation,company,year){
     <section class="dre-final-page">
       ${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}
       ${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}
-      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
+      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${columns.some(column=>column.id==='hybrid')?esc(presentation.taxStatement.hybridBasisNote):''} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
       <aside class="dre-revenue-formation">
         <h3>Observações sobre a formação da receita</h3>
         <p>Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens e o resultado da DRE.</p>
