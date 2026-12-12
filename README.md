@@ -1,4 +1,12 @@
-# Maximum CNPJ · v0.71.0
+# Maximum CNPJ · v0.72.0
+
+No comparativo **Jan–Set**, o Lucro Presumido e o Lucro Real calculam IRPJ e CSLL sobre as bases acumuladas. O adicional de IRPJ tem limite de R$ 20.000 por competência incluída, ou R$ 180.000 nos nove meses. No Real, o prejuízo acumulado mantém IRPJ e CSLL em zero. Cada mês registra a variação da provisão, inclusive reversões. [Memória do cálculo gerencial](docs/irpj-adicional.md).
+
+A DRE usa **somente o crédito de CBS e IBS utilizado na competência**. Esse valor reduz o custo das compras e corresponde ao C do quadro de impostos. O simulador limita o crédito ao débito de cada tributo, por mês e regime. O mesmo critério vale para o resultado antes do IRPJ e da CSLL no Lucro Real. [Veja a conferência mensal](docs/calculadora-tributaria.md#conferência-de-cbs-e-ibs).
+
+O Simples Puro mantém o recolhimento no DAS. O Híbrido mantém a partilha própria de ICMS e ISS. O cálculo de ICMS permanece independente. As emissões anteriores conservam seus valores. Gere uma nova DRE para aplicar a regra atual.
+
+## v0.71.0
 
 A DRE e o quadro de impostos permitem conferir **CBS/IBS (D − C)** na tela, no PDF e no CSV. Se uma parte do crédito fica sem uso, a DRE separa em duas linhas o crédito utilizado (C) e o não utilizado. Juntas, elas compõem o crédito das compras. Para obter o imposto do período, desconte do débito em valor absoluto apenas a parcela utilizada. O Simples Puro mantém o recolhimento no DAS.
 
@@ -221,7 +229,7 @@ Regressão de referência: com resultado antes de IRPJ/CSLL **−R$ 29.522,86**,
 A DRE continua com todos os campos e o quadro separado **APURAÇÃO DOS TRIBUTOS**. O CSV, o PDF e a impressão devem usar exclusivamente o mesmo resultado versionado. A regra é **gerencial** e não equivale a cancelar tributos legalmente devidos nos trimestres positivos. Não se força zero quando houver dados indisponíveis; não se altera o Lucro Presumido nem os snapshots históricos.
 
 
-## Lucro Real negativo: IRPJ zero na comparação gerencial Jan–Set (04/11/2026)
+## Histórico de 04/11/2026 · Regra gerencial anterior à v0.72.0
 
 No comparativo fixo de janeiro a setembro, quando a soma **validada** do resultado antes do IRPJ/CSLL do Lucro Real é zero ou negativa, o sistema projeta IRPJ normal, adicional e CSLL em **R$ 0,00**, mesmo que um trimestre isolado tenha lucro. A exceção é marcada por `realAnnualLossZero: JAN_SEP_MANAGERIAL_V1` e verificada, competência por competência, por validadores independentes em JavaScript e Python; bases incompletas nunca são tratadas como zero. Os cálculos do Lucro Presumido e dos demais tributos permanecem inalterados.
 

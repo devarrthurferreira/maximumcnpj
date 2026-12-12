@@ -12,7 +12,8 @@ import math
 import re
 
 from .core import require, utcnow
-from .dre_model import captured_credit, reconcile_irpj, uses_generated_purchase_credits, uses_quarterly_income_tax
+from .dre_model import (captured_credit, reconcile_irpj, reconciled_credit, uses_applied_purchase_credits,
+                        uses_generated_purchase_credits, uses_jan_sep_income_tax, uses_quarterly_income_tax)
 
 UUID = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}')
 MONTH = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
@@ -99,12 +100,13 @@ def _regimes(result):
     _valid(_finite(result.get('annualRevenue')))
     credits = result.get('credits', {})
     _valid(isinstance(credits, dict))
+    applied = uses_applied_purchase_credits(result)
     for tax, credit in credits.items():
-        _valid(isinstance(tax, str) and isinstance(credit, dict) and
-               all(key in credit for key in ('debit', 'potential', 'used', 'due', 'balance')) and
+        with_balance = not applied or tax not in ('cbs', 'ibs', 'hybridCbs', 'hybridIbs')
+        _valid(isinstance(tax, str) and reconciled_credit(credit, with_balance=with_balance, matches=_close) and
                all(_finite(value) and value >= 0 for value in credit.values()))
-        _valid(_close(credit['debit'] - credit['used'], credit['due']) and
-               _close(credit['potential'] - credit['used'], credit['balance']))
+        if not with_balance and result.get('method') != 'REPORT_MONTHS_V1':
+            _valid(_close(credit['used'], min(credit['debit'], credit['potential'])))
     generated = uses_generated_purchase_credits(result)
     cost_rows = ('cbsGenerated', 'ibsGenerated') if generated else ('cbsUsed', 'ibsUsed')
     for regime in regimes:
@@ -112,6 +114,8 @@ def _regimes(result):
         dre = regime.get('dre')
         _valid(isinstance(dre, dict) and all(key in dre for key in (*BASE_ROWS, *cost_rows)))
         _valid(all(isinstance(key, str) and _finite(value) for key, value in dre.items()))
+        if applied:
+            _valid(not {'cbsGenerated', 'ibsGenerated', 'cbsBalance', 'ibsBalance'}.intersection(dre))
         for key in ('annualProfit', 'totalTaxes'):
             _valid(_finite(regime.get(key)))
         for key in ('margin', 'taxBurden'):
@@ -142,13 +146,16 @@ def _regimes(result):
             _valid(_close(dre['ebitda'] + dre.get('financialResult', 0), dre['preTax']))
         for tax in ('cbs', 'ibs'):
             credit = captured_credit(credits, regime['id'], tax)
-            if generated:
+            if generated or applied:
                 potential = 0 if regime['id'] == 'pure' else (credits.get(tax) or {}).get('potential')
-                _valid(_close(dre[tax + 'Generated'], potential))
+                if generated:
+                    _valid(_close(dre[tax + 'Generated'], potential))
                 if regime['id'] != 'pure':
                     if regime['id'] == 'hybrid':
                         _valid('hybrid' + tax.capitalize() in credits)
                     _valid(credit is not None and _close(credit['potential'], potential))
+                elif applied:
+                    _valid(dre[tax + 'Used'] == 0 and dre[tax + 'Debit'] == 0)
             if credit is not None:
                 _valid(_close(dre[tax + 'Used'], 0 if regime['id'] == 'pure' else credit['used']) and
                        _close(dre[tax + 'Debit'], 0 if regime['id'] == 'pure' else -credit['debit']))
@@ -315,6 +322,13 @@ def validate_dre_snapshot(snapshot):
             _valid(all(set(row['dre']) == set(regime['dre']) for row in values))
             _valid(all(_close(regime['dre'][key], sum(row['dre'][key] for row in values)) for key in regime['dre']))
             _valid(_close(regime['totalTaxes'], sum(row['totalTaxes'] for row in values)))
+    if uses_jan_sep_income_tax(result):
+        _valid(bool(monthly) and isinstance(result.get('analysisPeriod'), dict))
+        for identifier in ('presumed', 'actual'):
+            if regimes.get(identifier, {}).get('available') is True:
+                checked = reconcile_irpj(result, identifier, expected_source_months=list(monthly), expected_count=len(monthly))
+                _valid(checked['available'] and checked['scenarioYear'] == year,
+                       'O IRPJ e a CSLL acumulados não conciliam com os lançamentos salvos da DRE.')
     _calendar(snapshot, regimes, monthly)
     return snapshot
 

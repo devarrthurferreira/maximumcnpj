@@ -278,3 +278,72 @@ test('a positive year-end excess is split by the earlier excesses at full precis
     assert.equal(annual.provision[key], sumMovements(out,'presumed',key));
   }
 });
+
+const janSep=months=>assessQuarterlyIncomeTaxes({year:2028,months,janSepCumulative:true});
+const nineMonths=(sales,profit)=>Array.from({length:9},(_,index)=>month(index+1,sales[index]??0,0,profit[index]??0));
+
+test('Jan–Set uses one signed window for both regimes and does not restart the limit in April',()=>{
+  const months=nineMonths([1000000],[200000,0,0,-150000,0,0,0,0,50000]);
+  const result=janSep(months);
+  assert.equal(result.incomeTaxAssessment.method,'JAN_SEP_CUMULATIVE_PROVISION');
+  assert.equal(taxes(result,'actual').bases.irpjBase,100000);
+  assert.deepEqual(taxes(result,'actual').provision,{irpjNormalCents:1500000,irpjAdditionalCents:0,irpjTotalCents:1500000,csllCents:900000});
+  assert.deepEqual(taxes(result).provision,{irpjNormalCents:1200000,irpjAdditionalCents:0,irpjTotalCents:1200000,csllCents:1080000});
+  const byMonth=Object.values(result.monthlyAssessments);
+  assert.equal(byMonth[0].regimes.actual.provision.irpjTotalCents,4800000);
+  assert.equal(byMonth[3].regimes.actual.movement.irpjTotalCents,-3650000);
+  for(const id of ['actual','presumed']){
+    const totals=taxes(result,id);
+    assert.equal(totals.status,'CONFIRMED');
+    assert.equal(totals.bases.irpjAdditionalLimit,180000);
+    for(const key of Object.keys(totals.provision))assert.equal(sumMovements(result,id,key),totals.provision[key]);
+    for(const [index,row] of byMonth.entries()){
+      const current=row.regimes[id];
+      assert.equal(current.bases.irpjAdditionalLimit,(index+1)*20000);
+      assert.equal(current.closure.available,index===8);
+      if(index)assert.deepEqual(current.previousProvision,byMonth[index-1].regimes[id].provision);
+    }
+  }
+  assert.equal(taxes(assess(months),'actual').provision.irpjTotalCents,5150000,'A simulação trimestral mantém a regra original.');
+});
+
+test('o prejuízo posterior reverte somente a provisão acumulada e não reescreve os meses anteriores',()=>{
+  const r=janSep(nineMonths([300000],[120000,0,0,0,0,0,0,-130000]));
+  const start=janSep([month(1,300000,0,120000)]);
+  assert.deepEqual(r.monthlyAssessments['2025-01'],start.monthlyAssessments['2025-01']);
+  const a=taxes(r,'actual');
+  assert.equal(a.bases.preTax,-10000);
+  assert.equal(a.bases.irpjBase,0);
+  assert.equal(a.bases.csllBase,0);
+  assert.equal(a.provision.irpjTotalCents,0);
+  assert.equal(a.provision.csllCents,0);
+  assert.equal(sumMovements(r,'actual','irpjTotalCents'),0);
+  assert.equal(sumMovements(r,'actual','csllCents'),0);
+  assert.equal(taxes(r).provision.irpjTotalCents,360000);
+});
+
+test('a presunção acumulada mantém os acréscimos por atividade e as receitas financeiras uma única vez',()=>{
+  const months=nineMonths([1500000,0,0,750000,0,0,500000],[]);
+  months[3].financialIncome=1000;
+  const a=taxes(janSep(months));
+  assert.equal(a.bases.irpjIncrease,4000);
+  assert.equal(a.bases.irpjBase,225000);
+  assert.equal(a.bases.csllIncrease,6000);
+  assert.equal(a.bases.csllBase,337000);
+  assert.equal(a.provision.irpjTotalCents,3825000);
+  assert.equal(a.provision.csllCents,3033000);
+  months[3].salesRevenue=-50000;
+  assert.equal(taxes(janSep(months)).bases.irpjBase,161000);
+});
+
+test('o acumulado usa centavos sobre as bases totais e marca lacunas sem preencher meses ausentes',()=>{
+  const r=janSep([month(1,.42,0,.04),month(4,.42,0,.04),month(9,.42,0,.04)]);
+  const a=taxes(r);
+  assert.equal(a.status,'PROVISIONAL');
+  assert.equal(a.closure.available,false);
+  assert.equal(a.bases.irpjAdditionalLimit,60000);
+  assert.equal(a.provision.irpjTotalCents,2);
+  assert.equal(taxes(r,'actual').provision.irpjTotalCents,2);
+  assert.throws(()=>janSep([month(10,1000)]),/janeiro a setembro/);
+  assert.throws(()=>assessQuarterlyIncomeTaxes({year:2027,months:[month(1)],janSepCumulative:true,annualLossZeroForReal:true}),/janeiro a setembro/);
+});

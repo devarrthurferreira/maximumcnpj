@@ -100,29 +100,51 @@ test('CBS de 10,4% fica capturada em cada competência e soma apenas os meses Ja
  const calendar=buildMonthlyDre(out.result,2027);
  assert.deepEqual(calendar.months.filter(row=>row.sourceMonth).map(row=>row.sourceMonth),['2025-01','2025-04','2025-09']);
 });
-test('o crédito gerado nas compras reduz o CMV dos três regimes mesmo quando os débitos e créditos utilizados são zero',()=>{
+test('sem débito de CBS ou IBS, o custo integral permanece na DRE e na base trimestral do Real',()=>{
  const rows=[make(1,0,500000,1000000,0),make(2,0,100000,0,0)];
  const period=selectAnalysisPeriod(buildAnalysisPeriod({startMonth:'2025-01',endMonth:'2025-02',months:2},{startMonth:'2025-01',endMonth:'2025-02',months:2}),rows.map(row=>row.sourceMonth));
  const out=calculateMonthlySimulation({...draft,cbsIbsPercent:0},rows,rows.map(row=>baselineMonth(row)),'sales',null,period);
  const {result}=out;
  const calendar=buildMonthlyDre(result,2027);
  for(const regime of result.regimes){
-   const pure=regime.id==='pure',dre=regime.dre;
-   // Bases mensais de compras: R$ 4.100 e R$ 820, já excluído o ICMS de 18%.
-   close(dre.cbsGenerated,pure?0:511.68);close(dre.ibsGenerated,pure?0:4.92);
+   const dre=regime.dre;
    close(dre.cbsUsed,0);close(dre.ibsUsed,0);
-   close(dre.grossProfit,dre.netRevenue+dre.cmv+(pure?0:516.60));
+   close(dre.grossProfit,dre.netRevenue-6000);
    const captured=calendar.regimes.find(row=>row.id===regime.id).rows;
-   for(const [key,monthly] of [['cbsGenerated',[426.40,85.28]],['ibsGenerated',[4.10,.82]]]){
+   assert(!captured.some(row=>/^(cbs|ibs)(Generated|Balance)$/.test(row.key)));
+   for(const key of ['cbsUsed','ibsUsed']){
      const cells=captured.find(row=>row.key===key);
-     close(cells.annual,dre[key]);cells.months.forEach((value,index)=>close(value,pure?0:monthly[index]));
+     close(cells.annual,0);assert.deepEqual(cells.months,[0,0]);
    }
  }
  const actual=result.regimes.find(row=>row.id==='actual');
- // R$ 10.000 de serviços − R$ 500 de ISS − R$ 6.000 de compras + R$ 516,60 de crédito gerado.
- close(actual.dre.preTax,4016.60);close(actual.dre.irpj,-602.49);close(actual.dre.csll,-361.49);
- close(actual.totalTaxes,500+602.49+361.49);
- close(result.credits.cbs.balance,511.68);close(result.credits.ibs.balance,4.92);
+ // R$ 10.000 de serviços − R$ 500 de ISS − R$ 6.000 de compras.
+ close(actual.dre.preTax,3500);close(actual.dre.irpj,-525);close(actual.dre.csll,-315);
+ close(actual.totalTaxes,500+525+315);
+ close(result.credits.cbs.potential,511.68);close(result.credits.ibs.potential,4.92);
+});
+
+test('as compras de agosto sem débito não reduzem o imposto de setembro nem o custo consolidado',()=>{
+ const rows=[make(8,0,500000,0,0),make(9,1105000,0,0,0)];
+ const range={startMonth:'2025-08',endMonth:'2025-09',months:2};
+ const {result}=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',null,buildAnalysisPeriod(range,range));
+ const [aug,sep]=result.monthlyResults.map(month=>month.result);
+ for(const key of ['cbs','ibs','hybridCbs','hybridIbs']){
+   assert(aug.credits[key].potential>0 && sep.credits[key].debit>0);
+   close(aug.credits[key].debit,0);
+   close(sep.credits[key].potential,0);
+   close(result.credits[key].used,0);
+   close(result.credits[key].due,sep.credits[key].debit);
+ }
+ for(const frame of [aug,sep,result])for(const {dre} of frame.regimes){
+   close(dre.cbsUsed,0);close(dre.ibsUsed,0);
+   close(dre.grossProfit,dre.netRevenue+dre.cmv);
+ }
+ // Setembro: (R$ 11.050 − R$ 1.989 de ICMS) ÷ 1,105 = R$ 8.200.
+ const actual=result.regimes.find(row=>row.id==='actual');
+ close(result.credits.cbs.due,852.80);close(result.credits.ibs.due,8.20);
+ close(actual.dre.preTax,3200);close(actual.dre.irpj,-480);close(actual.dre.csll,-288);
+ close(actual.dre.netProfit,2432);
 });
 
 test('sem RBT12 mantém cada competência, calcula LP/LR e deixa somente o Simples pendente',()=>{
@@ -521,20 +543,21 @@ test('CBS/IBS fecha por competência, redução e tributo em operações mistas,
    const [pure,hybrid,presumed,actual]=frame.regimes;
    assert(frame.regimes.every(regime=>regime.available));
    assert.equal(pure.dre.cbsDebit+pure.dre.ibsDebit+pure.dre.cbsUsed+pure.dre.ibsUsed,0);
-   for(const field of ['cbsDebit','ibsDebit','cbsGenerated','ibsGenerated','cbsUsed','ibsUsed']){
+   for(const field of ['cbsDebit','ibsDebit','cbsUsed','ibsUsed']){
     assert.equal(cents(presumed.dre[field]),cents(actual.dre[field]));
-    if(icmsOutside||field.endsWith('Generated'))assert.equal(cents(hybrid.dre[field]),cents(presumed.dre[field]));
+    if(icmsOutside)assert.equal(cents(hybrid.dre[field]),cents(presumed.dre[field]));
    }
    for(const [tax,key] of [['cbs','hybridCbs'],['ibs','hybridIbs']]){
     if(icmsOutside)assert.deepEqual(frame.credits[key],frame.credits[tax]);
+    close(frame.credits[key].potential,frame.credits[tax].potential);
     for(const [regime,credit] of [[hybrid,frame.credits[key]],[presumed,frame.credits[tax]],[actual,frame.credits[tax]]]){
-     const {debit,used,potential,due,balance}=credit;
+     const {debit,used,potential,due}=credit;
+     assert(!Object.hasOwn(credit,'balance'));
      close(-regime.dre[tax+'Debit'],debit);
-     close(regime.dre[tax+'Generated'],potential);
      close(regime.dre[tax+'Used'],used);
      assert.equal(cents(debit)-cents(used),cents(due));
-     assert.equal(cents(potential)-cents(used),cents(balance));
-     assert(due>=0 && balance>=0);
+     if(frame!==result)assert.equal(cents(used),Math.min(cents(potential),cents(debit)));
+     assert(due>=0 && used>=0 && used<=potential);
     }
    }
    for(const {id,dre,totalTaxes} of [hybrid,presumed,actual]){
@@ -543,7 +566,7 @@ test('CBS/IBS fecha por competência, redução e tributo em operações mistas,
     if(frame===result)assert.equal(net,totals[id]);else totals[id]+=net;
     close(net/100,-dre.cbsDebit-dre.ibsDebit-dre.cbsUsed-dre.ibsUsed);
     close(totalTaxes,net/100-dre.das-dre.icmsNet-dre.iss-dre.payroll-dre.irpj-dre.csll);
-    close(dre.grossProfit,dre.netRevenue+dre.cmv+dre.cbsGenerated+dre.ibsGenerated);
+    close(dre.grossProfit,dre.netRevenue+dre.cmv+dre.cbsUsed+dre.ibsUsed);
    }
   }
   if(cbsIbsPercent===100){

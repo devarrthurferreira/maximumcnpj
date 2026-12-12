@@ -49,9 +49,9 @@ test('DRE distribui impostos sem duplicar o total nos regimes e períodos',()=>{
       if(get('netProfit')===null)continue;
       near(get('revenueTaxes'),get('das')+get('icmsDebit')+get('cbsIbsDebit')+get('iss')+get('difal'));
       near(get('netRevenueAfterTaxes'),get('revenue')+get('revenueTaxes'));
-      const split=groups.flatMap(group=>group.rows).some(row=>row.key==='cbsIbsUsed');
-      const credit=split?get('cbsIbsUsed')+get('cbsIbsBalance'):get('cbsIbsCredit');
-      near(due('cbsIbsNet'),-get('cbsIbsDebit')-(split?get('cbsIbsUsed'):credit));
+      const credit=get('cbsIbsCredit');
+      near(credit,get('cbsUsed')+get('ibsUsed'));
+      near(due('cbsIbsNet'),-get('cbsIbsDebit')-credit);
       near(get('costsWithAnticipation'),get('cmvSimple')+get('cmvRegular')-due('icmsAnticipation')+credit+get('icmsCredit'));
       near(get('grossAfterCosts'),get('netRevenueAfterTaxes')+get('costsWithAnticipation'));
       near(get('operatingExpensesWithPayroll'),get('salaries')+get('benefits')+get('administrative')+get('rent')+get('cards')-due('payroll'));
@@ -95,24 +95,24 @@ test('CBS/IBS consolida apuração mensal sem compensar crédito excedente entre
   const p=buildDrePresentation({...calculated,calendar:buildMonthlyDre(calculated.result,2027),source:{monthlyReports:reports}});
   const firstMonth=calculated.result.monthlyResults[0].result.credits;
   const generated=firstMonth.cbs.potential+firstMonth.ibs.potential;
-  const used=find(p,'cbsIbsUsed'),unused=find(p,'cbsIbsBalance'),debit=find(p,'cbsIbsDebit');
-  assert.equal(used.values.pure,0);assert.equal(unused.values.pure,0);
-  assert(!p.statement.sections.flatMap(s=>s.rows).some(r=>r.key==='cbsIbsCredit'));
+  const used=find(p,'cbsIbsCredit'),debit=find(p,'cbsIbsDebit');
+  assert.equal(used.values.pure,0);
+  assert.equal(used.label,'CBS/IBS Crédito utilizado (C)');
+  assert.equal(find(p,'cbsIbsBalance'),undefined);
+  assert.equal(find(p,'cbsIbsUsed'),undefined);
   for(const id of ['hybrid','presumed','actual']){
-    near(used.values[id]+unused.values[id],generated);
-    near(used.calendarAnnualValues[id]+unused.calendarAnnualValues[id],generated);
-    near(used.monthlyValues[id][0]+unused.monthlyValues[id][0],generated);
-    near(used.monthlyValues[id][1]+unused.monthlyValues[id][1],0);
+    assert(used.values[id]<generated);
+    near(used.values[id],-debit.monthlyValues[id][0]);
+    near(used.calendarAnnualValues[id],used.values[id]);
+    near(used.monthlyValues[id][0],used.values[id]);
+    near(used.monthlyValues[id][1],0);
     const row=tax(p,'cbsIbsNet'),base=p.taxStatement.consumptionBase.monthlyValues[id][1];
     assert(base>0);
     const due=(Math.round(base*10.4)+Math.round(base*.1))/100;
     near(row.monthlyValues[id][0],0);near(row.monthlyValues[id][1],due);near(row.values[id],due);
-    const balance=id==='hybrid'?firstMonth.hybridCbs.balance+firstMonth.hybridIbs.balance:firstMonth.cbs.balance+firstMonth.ibs.balance;
-    assert(balance>0);
-    near(unused.values[id],balance);
     near(-debit.values[id]-used.values[id],row.values[id]);
     for(const i of [0,1])near(-debit.monthlyValues[id][i]-used.monthlyValues[id][i],row.monthlyValues[id][i]);
-    const costs=['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsUsed','cbsIbsBalance','icmsCredit'];
+    const costs=['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','icmsCredit'];
     near(find(p,'costsWithAnticipation').values[id],costs.reduce((sum,key)=>sum+find(p,key).values[id],0));
   }
   assert.equal(tax(p,'cbsIbsNet').values.pure,0);
@@ -137,8 +137,10 @@ test('receita zero ou negativa mantém valores e deixa percentuais indisponívei
   const p=presentation(snapshot);assert.equal(tax(p,'cbsIbsNet').values.actual,null);assert.equal(tax(p,'totalTaxes').values.actual,null);assert.equal(tax(p,'totalTaxes').values.actual,null);
   assert(tax(p,'cbsIbsNet').reasonByRegime.actual);assert(tax(p,'totalTaxes').reasonByRegime.actual);
   assert(Number.isFinite(tax(p,'cbsIbsNet').monthlyValues.actual[0]),'Uma ausência consolidada não apaga uma competência completa.');
+  assert.equal(find(p,'cbsIbsCredit').values.actual,null);
+  assert.equal(find(p,'costsWithAnticipation').values.actual,null);
   const missingGenerated=drePdfFixture();
-  for(const row of missingGenerated.result.regimes){delete row.dre.cbsGenerated;delete row.dre.ibsGenerated;}
+  missingGenerated.result.version='1.32.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
   const withoutGenerated=presentation(missingGenerated);
   assert.equal(find(withoutGenerated,'cbsIbsCredit').values.actual,null);
   assert(Number.isFinite(tax(withoutGenerated,'cbsIbsNet').values.actual));
@@ -172,9 +174,14 @@ test('prejuízo acumulado Jan–Set não gera IRPJ/CSLL e mantém a DRE concilia
   const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:180000,values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
   const calculated=calculateMonthlySimulation(draft,reports,reports.map((row,index)=>baselineMonth(row,{rent:index===1?100000:0})),'synthetic-jan-sep-loss',null,analysisPeriod);
   const p=buildDrePresentation({...calculated,calendar:buildMonthlyDre(calculated.result,2027),source:{monthlyReports:reports}});
-  assert.equal(calculated.result.incomeTaxAssessment.realAnnualLossZero,'JAN_SEP_MANAGERIAL_V1');
+  assert.equal(calculated.result.incomeTaxAssessment.method,'JAN_SEP_CUMULATIVE_PROVISION');
   const column={id:'actual',mode:'month',month:1},value=key=>readDreValue(find(p,key),column),assessed=key=>readDreValue(tax(p,key),column);
-  for(const key of ['irpj','csll']){assert.equal(assessed(key),0);assert.equal(tax(p,key).values.actual,0);}
+  for(const key of ['irpj','csll']){
+    const first=tax(p,key).monthlyValues.actual[0];
+    assert(first>0);
+    assert.equal(assessed(key),-first);
+    assert.equal(tax(p,key).values.actual,0);
+  }
   near(sum(p.taxStatement.rows.filter(row=>taxComponentKeys.includes(row.key)).map(row=>readDreValue(row,column))),assessed('totalTaxes'));
   near(assessed('taxBurden'),assessed('totalTaxes')/value('revenue'));
   near(value('ebitda')+value('financialResult')-assessed('irpj')-assessed('csll'),value('netProfit'));

@@ -220,7 +220,7 @@ test('créditos por UF e devoluções conciliam uma vez no navegador, MongoDB, h
   expect(presumed.dre).toMatchObject({revenue:2700,cmv:-1400,icmsNet:-264,icmsUsed:114,icmsBalance:0,difal:0,icmsAnticipation:0});
   expect(pure.dre).toMatchObject({revenue:2700,cmv:-1400,icmsNet:0,icmsUsed:0,icmsBalance:0,difal:0,icmsAnticipation:-36.6});
   expect(presumed.dre.revenue+presumed.dre.cmv+presumed.dre.icmsNet).toBe(1036);
-  const otherTaxes=presumed.dre.das+presumed.dre.cbsDebit+presumed.dre.ibsDebit+presumed.dre.iss+presumed.dre.cbsGenerated+presumed.dre.ibsGenerated+presumed.dre.irpj+presumed.dre.csll;
+  const otherTaxes=presumed.dre.das+presumed.dre.cbsDebit+presumed.dre.ibsDebit+presumed.dre.iss+presumed.dre.cbsUsed+presumed.dre.ibsUsed+presumed.dre.irpj+presumed.dre.csll;
   expect(presumed.dre.netProfit).toBeCloseTo(1036+otherTaxes,8);
   expect(presumed.dre.netProfit).not.toBeCloseTo(1036+otherTaxes+114,2);
   expect(saved.result.monthlyResults[0].result.regimes.find((regime:any)=>regime.id==='presumed').dre).toEqual(presumed.dre);

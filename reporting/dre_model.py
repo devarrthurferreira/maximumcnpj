@@ -41,7 +41,7 @@ STATEMENT_SECTIONS = (
         ('difal', 'DIFAL sobre vendas'), ('netRevenueAfterTaxes', 'Receita líquida'))),
     ('Compras e Serviços', (('costsWithAnticipation', 'Compras e Serviços'), ('cmvSimple', 'Compras e serviços (do Simples)'),
         ('cmvRegular', 'Compras e serviços (fora do Simples)'), ('icmsAnticipation', 'Antecipação de ICMS nas compras'),
-        ('cbsIbsCredit', 'CBS/IBS Crédito'), ('icmsCredit', 'ICMS Crédito'),
+        ('cbsIbsCredit', 'CBS/IBS Crédito utilizado (C)'), ('icmsCredit', 'ICMS Crédito'),
         ('grossAfterCosts', 'Lucro bruto'))),
     ('Outras despesas', (('operatingExpensesWithPayroll', 'Outras despesas'),
         ('salaries', 'Salários e pró-labore'), ('benefits', 'Benefícios e Encargos'), ('payroll', 'INSS'),
@@ -79,6 +79,8 @@ IRPJ_ROWS = (
 )
 IRPJ_KEYS = tuple(key for key, _ in IRPJ_ROWS)
 INCOME_TAX_ASSESSMENT_VERSION = 'INCOME_TAX_ASSESSMENT_V2'
+QUARTERLY_METHOD = 'QUARTERLY_CUMULATIVE_PROVISION'
+JAN_SEP_METHOD = 'JAN_SEP_CUMULATIVE_PROVISION'
 IRPJ_RECONCILIATION_VERSION_V2 = 'IRPJ_RECONCILIATION_V2'
 IRPJ_V2_ROWS = (
     ('irpjTaxBase', 'Base tributável acumulada do IRPJ'),
@@ -120,12 +122,29 @@ def uses_generated_purchase_credits(result):
     return 'generated-credits' in str(result.get('version', ''))
 
 
+def uses_applied_purchase_credits(result):
+    return 'used-credits' in str(result.get('version', ''))
+
+
 def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
 def close(a, b):
     return finite(a) and finite(b) and abs(a - b) <= max(.011, 8 * math.ulp(max(abs(a), abs(b))))
+
+
+def reconciled_credit(credit, *, with_balance, matches):
+    """Check the saved contract. Only ICMS and older models contain a balance."""
+    if not isinstance(credit, dict) or not all(finite(credit.get(key)) and credit[key] >= 0
+                                               for key in ('debit', 'potential', 'used', 'due')):
+        return False
+    if not matches(credit['debit'] - credit['used'], credit['due']):
+        return False
+    if not with_balance:
+        return 'balance' not in credit and credit['used'] <= credit['potential']
+    return (finite(credit.get('balance')) and credit['balance'] >= 0 and
+            matches(credit['potential'] - credit['used'], credit['balance']))
 
 
 def total(values):
@@ -154,6 +173,11 @@ def _irpj_confirmed(values):
 def _irpj_v2_unavailable(reason=IRPJ_V2_INVALID_REASON, status='UNAVAILABLE'):
     return {'version': IRPJ_RECONCILIATION_VERSION_V2, 'available': False, 'status': status, 'reason': reason,
             'values': dict.fromkeys(IRPJ_V2_KEYS), 'componentMovements': None}
+
+
+def uses_jan_sep_income_tax(result):
+    # The version identifies the expected method even when evidence is missing.
+    return uses_applied_purchase_credits(result) and 'available-months' in str(result.get('version', ''))
 
 
 def uses_quarterly_income_tax(result):
@@ -403,7 +427,53 @@ def _verify_annual_excess(periods):
         _income_require(saved == expected)
 
 
-def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, rates, basis, real_annual_loss_zero=False, lc239=False):
+def _verify_jan_sep_bases(periods, regime_id, rates, bases, provision):
+    """Rebuild the signed year-to-date bases from the verified monthly inputs.
+
+    Quarter evidence is retained for LP uplifts only. Tax amounts are rounded
+    once on the cumulative bases, never added from the individual quarters.
+    """
+    inputs = [item for period in periods for item in period['inputs']]
+    months = [item['month'] for item in inputs]
+    _income_require(months == sorted(set(months)) and months[-1] <= 9, IRPJ_V2_PERIOD_REASON)
+
+    def summed(rows, key):
+        return sum((Fraction(str(row.get(key, 0))) for row in rows), Fraction(0))
+
+    def plain(rows, prefix):
+        activity = (summed(rows, 'presumedSalesRevenue') * Fraction(str(rates[prefix + 'Sales'])) +
+                    summed(rows, 'presumedServiceRevenue') * Fraction(str(rates[prefix + 'Services'])))
+        return max(Fraction(0), activity) + summed(rows, 'financialIncome')
+
+    sales, services = (summed(inputs, key) for key in _GROSS_ACTIVITY_KEYS)
+    signed = None
+    if all(row.get('actualAvailable') is not False and row.get('preTax') is not None for row in inputs):
+        signed = sum((_income_fraction(row['preTaxExact']) if row.get('preTaxExact') is not None
+                      else Fraction(str(row['preTax'])) for row in inputs), Fraction(0))
+    expected = {'salesRevenue': sales, 'serviceRevenue': services, 'revenue': sales + services, 'preTax': signed}
+    for tax, prefix in (('irpj', 'ir'), ('csll', 'cs')):
+        increase = Fraction(0)
+        if regime_id == 'actual':
+            _income_require(signed is not None)
+            base = max(Fraction(0), signed)
+        else:
+            base = plain(inputs, prefix)
+            for period in periods:
+                increase += _income_fraction(period['exactBases'][tax + 'Base']) - plain(period['inputs'], prefix)
+        expected.update({tax + 'BaseWithoutIncrease': base, tax + 'Increase': increase, tax + 'Base': base + increase})
+    limit = 20000 * len(inputs)
+    excess = max(Fraction(0), expected['irpjBase'] - limit)
+    expected.update(irpjAdditionalLimit=limit, irpjExcessBase=excess, irpjBaseWithinLimit=expected['irpjBase'] - excess)
+    for key, value in expected.items():
+        _income_require(bases.get(key) is None if value is None else irpj_close(bases.get(key), float(value)))
+    _income_require(provision['irpjNormalCents'] == _income_round_cents(expected['irpjBase'] * Fraction(15, 100))
+                    and provision['irpjAdditionalCents'] == _income_round_cents(excess * Fraction(10, 100))
+                    and provision['csllCents'] == _income_round_cents(expected['csllBase'] * Fraction(9, 100)))
+    return len(months) == 9
+
+
+def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, rates, basis,
+                       real_annual_loss_zero=False, lc239=False, jan_sep=False):
     _income_require(isinstance(assessment, dict))
     if assessment.get('available') is not True:
         _income_require(assessment.get('status') == 'UNAVAILABLE')
@@ -412,37 +482,41 @@ def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, ra
     periods = assessment.get('periods')
     _income_require(isinstance(periods, list) and 1 <= len(periods) <= 4
                     and len({period.get('quarter') for period in periods if isinstance(period, dict)}) == len(periods)
-                    and assessment.get('scope') in ('QUARTER', 'PERIOD', 'ANNUAL_ADJUSTMENT')
+                    and assessment.get('scope') in (('JAN_SEP', 'PERIOD') if jan_sep else ('QUARTER', 'PERIOD', 'ANNUAL_ADJUSTMENT'))
                     and type(assessment.get('complete')) is bool)
     verified = [_income_period(period, regime_id, scenario_year, inputs_by_month, rates, basis,
                                real_annual_loss_zero and regime_id == 'actual', lc239) for period in periods]
-    complete = all(period['complete'] for period in periods)
-    _income_require(assessment['complete'] == complete)
-    if lc239 and regime_id == 'presumed' and complete and len(periods) == 4:
-        _verify_annual_excess(periods)
     bases = assessment.get('bases')
     _income_require(isinstance(bases, dict))
-    for key in INCOME_TAX_BASE_KEYS:
-        values = [period_bases[key] for period_bases, _ in verified]
-        _income_require(bases.get(key) is None if any(value is None for value in values)
-                        else irpj_close(bases.get(key), sum(values)))
     provision = _income_amounts(assessment.get('provision'))
+    if jan_sep:
+        complete = _verify_jan_sep_bases(periods, regime_id, rates, bases, provision)
+        all_closed = complete
+    else:
+        complete = all(period['complete'] for period in periods)
+        if lc239 and regime_id == 'presumed' and complete and len(periods) == 4:
+            _verify_annual_excess(periods)
+        for key in INCOME_TAX_BASE_KEYS:
+            values = [period_bases[key] for period_bases, _ in verified]
+            _income_require(bases.get(key) is None if any(value is None for value in values)
+                            else irpj_close(bases.get(key), sum(values)))
+        _income_require(all(provision[key] == sum(amounts[key] for _, amounts in verified)
+                            for key in INCOME_TAX_AMOUNT_KEYS))
+        all_closed = all(period['closure']['available'] for period in periods)
+    _income_require(assessment['complete'] == complete)
     previous = _income_amounts(assessment.get('previousProvision'))
     movement = _income_amounts(assessment.get('movement'), signed=True)
-    for key in INCOME_TAX_AMOUNT_KEYS:
-        _income_require(provision[key] == sum(amounts[key] for _, amounts in verified)
-                        and movement[key] == provision[key] - previous[key])
+    _income_require(all(movement[key] == provision[key] - previous[key] for key in INCOME_TAX_AMOUNT_KEYS))
     _income_closure(assessment.get('closure'), provision, complete=complete)
-    all_closed = all(period['closure']['available'] for period in periods)
     _income_require(assessment['closure']['available'] == all_closed
                     and assessment.get('status') == ('CONFIRMED' if all_closed else 'PROVISIONAL'))
     return {'bases': bases, 'provision': provision, 'previous': previous, 'movement': movement, 'assessment': assessment}
 
 
-def _income_container(container, frame, source_months, rates=None):
+def _income_container(container, frame, source_months, rates=None, *, method=QUARTERLY_METHOD):
     _income_require(isinstance(container, dict)
                     and container.get('version') == INCOME_TAX_ASSESSMENT_VERSION
-                    and container.get('method') == 'QUARTERLY_CUMULATIVE_PROVISION'
+                    and container.get('method') == method
                     and container.get('rounding') == 'HALF_UP_COMPONENT_CENTS'
                     and container.get('frame') == frame and type(container.get('scenarioYear')) is int
                     and container['scenarioYear'] in (2027, 2028)
@@ -459,7 +533,7 @@ def _income_container(container, frame, source_months, rates=None):
 
 
 def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_months=None, expected_count=None):
-    """Verify new quarterly evidence only; the V1 read path is intentionally separate."""
+    """Prove saved quarterly and Jan–Sep V2 evidence without changing the V1 path."""
     try:
         container = result.get('incomeTaxAssessment')
         if not isinstance(container, dict):
@@ -503,11 +577,17 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
             _income_require(isinstance(expected_source_months, list) and len(expected_source_months) == len(sources)
                             and len(set(expected_source_months)) == len(expected_source_months)
                             and set(expected_source_months) == set(sources), IRPJ_V2_PERIOD_REASON)
-        _income_container(container, 'CONSOLIDATED', sources)
+        jan_sep = uses_jan_sep_income_tax(result)
+        method = JAN_SEP_METHOD if jan_sep else QUARTERLY_METHOD
+        if jan_sep:
+            period = result.get('analysisPeriod') or {}
+            _income_require(actual and period.get('version') == 'JAN_SEP_V1' and int(sources[-1][5:]) <= 9
+                            and period.get('includedMonths') == sources and list(entries) == sources, IRPJ_V2_PERIOD_REASON)
+        _income_container(container, 'CONSOLIDATED', sources, method=method)
         rates = container['presumptionRates']
         _income_require(container['basis'] == ('ACTUAL_REPORT_MONTHS' if actual else 'UNIFORM_PROJECTION'))
         for source, month_container in containers.items():
-            _income_container(month_container, 'MONTH', [source], rates)
+            _income_container(month_container, 'MONTH', [source], rates, method=method)
             _income_require(month_container['scenarioYear'] == container['scenarioYear']
                             and month_container['basis'] == container['basis'])
         policy = container.get('presumptionIncreasePolicy')
@@ -533,7 +613,7 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
                     _income_require(isinstance(regime, dict) and isinstance(regime.get('dre'), dict))
                     _capture_activity_revenue(revenue_basis, captured, values, regime, 1 if actual else 12)
         loss_rule = container.get('realAnnualLossZero')
-        _income_require(loss_rule in (None, 'JAN_SEP_MANAGERIAL_V1'))
+        _income_require(loss_rule is None if jan_sep else loss_rule in (None, 'JAN_SEP_MANAGERIAL_V1'))
         loss_zero = loss_rule == 'JAN_SEP_MANAGERIAL_V1'
         if loss_zero:
             _income_require(actual and (result.get('analysisPeriod') or {}).get('version') == 'JAN_SEP_V1')
@@ -555,24 +635,29 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
             return _irpj_v2_unavailable(reason if isinstance(reason, str) and reason else IRPJ_EMPTY_REASON)
         if regime_id in ('pure', 'hybrid'):
             if source_month is not None:
-                _income_container(containers[source_month], 'MONTH', [source_month])
+                _income_container(containers[source_month], 'MONTH', [source_month], method=method)
             _income_require((regime.get('dre') or {}).get('irpj') == 0)
             return _irpj_v2_unavailable(IRPJ_DAS_REASON, 'INCLUDED_IN_DAS')
         _income_require(regime_id in ('presumed', 'actual'))
         checked = {}
 
         def check_month(source):
-            # Only a quarter's own earlier provisions belong to its bridge;
-            # December's annual adjustment explicitly uses earlier movements.
+            # Jan–Sep carries the preceding provision across quarter boundaries.
+            # Legacy quarterly assessments still reset at the start of a quarter.
             if source in checked:
                 return checked[source]
             month_container = containers[source]
             assessed = _income_assessment(month_container['regimes'].get(regime_id), regime_id,
                                            container['scenarioYear'], inputs_by_month, rates, container['basis'],
-                                            real_annual_loss_zero=loss_zero, lc239=lc239)
+                                           real_annual_loss_zero=loss_zero, lc239=lc239, jan_sep=jan_sep)
             assessment = assessed['assessment']
             month_number, quarter = int(source[5:]), (int(source[5:]) - 1) // 3 + 1
-            if assessment['scope'] == 'ANNUAL_ADJUSTMENT':
+            if jan_sep:
+                observed = [item for period in assessment['periods'] for item in period['sourceMonths']]
+                expected = [item for item in sources if int(item[5:]) <= month_number]
+                _income_require(assessment['scope'] == 'JAN_SEP' and observed == expected, IRPJ_V2_PERIOD_REASON)
+                previous = check_month(expected[-2])['provision'] if len(expected) > 1 else dict.fromkeys(INCOME_TAX_AMOUNT_KEYS, 0)
+            elif assessment['scope'] == 'ANNUAL_ADJUSTMENT':
                 _income_require(month_number == 12 and regime_id == 'presumed'
                                 and [period['quarter'] for period in assessment['periods']] == [1, 2, 3, 4])
                 prior = [check_month(item) for item in sources if int(item[5:]) < month_number]
@@ -599,7 +684,7 @@ def _reconcile_irpj_v2(result, regime_id, *, source_month=None, expected_source_
         if source_month is None:
             assessed = _income_assessment(container['regimes'].get(regime_id), regime_id,
                                            container['scenarioYear'], inputs_by_month, rates, container['basis'],
-                                            real_annual_loss_zero=loss_zero, lc239=lc239)
+                                           real_annual_loss_zero=loss_zero, lc239=lc239, jan_sep=jan_sep)
             assessment = assessed['assessment']
             _income_require(assessment['scope'] == 'PERIOD'
                             and assessed['previous'] == dict.fromkeys(INCOME_TAX_AMOUNT_KEYS, 0)
@@ -678,8 +763,8 @@ def _irpj_period(result, regime_id, months):
 def reconcile_irpj(result, regime_id, *, source_month=None, expected_source_months=None, expected_count=None):
     """Explain immutable captured taxes with the same proof as irpj-reconciliation.js.
 
-    A consolidated managerial report sums independently checked monthly excesses;
-    an unused limit in another month cannot reduce a captured monthly additional.
+    New Jan–Sep simulations use the signed cumulative base. Historical captures
+    keep their own quarterly or monthly method.
     """
     if uses_quarterly_income_tax(result):
         return _reconcile_irpj_v2(result, regime_id, source_month=source_month,
@@ -766,6 +851,7 @@ class DreModel:
         self.emitted_at = meta['emittedAt']
         self.result = self.snapshot['result']
         self.generated_purchase_credits = uses_generated_purchase_credits(self.result)
+        self.applied_purchase_credits = uses_applied_purchase_credits(self.result)
         selection = (self.result.get('regimeSelection') or {}).get('selected')
         self.regimes = [row for row in self.result['regimes'] if not selection or row['id'] in selection]
         visible = self.options.get('regimeIds')
@@ -890,16 +976,9 @@ class DreModel:
             'creditsApplied': ['cbsUsed', 'ibsUsed', 'icmsUsed'],
             'cbsIbsNet': ['cbsDebit', 'ibsDebit', 'cbsUsed', 'ibsUsed'],
             'cbsIbsDebit': ['cbsDebit', 'ibsDebit'], 'cbsIbsCredit': cost_credits,
-            'cbsIbsUsed': ['cbsUsed', 'ibsUsed'],
             'operatingExpensesBeforePayroll': ['salaries', 'benefits', 'administrative', 'rent', 'cards'],
         }
-        if key == 'cbsIbsBalance':
-            generated = self.value(regime, 'cbsIbsCredit', index)
-            used = self.value(regime, 'cbsIbsUsed', index)
-            if not finite(generated) or not finite(used) or round(used * 100) > round(generated * 100):
-                return None
-            return (round(generated * 100) - round(used * 100)) / 100
-        if key in ('cbsIbsNet', 'cbsIbsUsed', 'cbsIbsCredit', 'cbsIbsDebit') and self.generated_purchase_credits:
+        if key in ('cbsIbsNet', 'cbsIbsCredit', 'cbsIbsDebit') and (self.generated_purchase_credits or self.applied_purchase_credits):
             # Match the saved cent amounts in the web and CSV statements.
             parts = [dre.get(part) for part in combinations[key]]
             if not all(finite(v) and irpj_close(round(v * 100) / 100, v) for v in parts):
@@ -923,19 +1002,12 @@ class DreModel:
             return value
         return value / revenue if finite(value) and finite(revenue) and revenue > 0 else None
 
-    @property
-    def split_credits(self):
-        return self.compact_statement and self.generated_purchase_credits and any(
-            (self.value(regime, 'cbsIbsBalance', index) or 0) > 0
-            for regime in self.regimes for index in (None, *range(len(self.months))))
-
     def sections(self):
-        split = self.split_credits
         for title, rows in STATEMENT_SECTIONS if self.compact_statement else SECTIONS:
-            if split and any(key == 'cbsIbsCredit' for key, _ in rows):
-                # These two items replace the full credit. Never add all three.
-                parts = [('cbsIbsUsed', 'CBS/IBS Crédito utilizado (C)'), ('cbsIbsBalance', 'CBS/IBS Crédito não utilizado')]
-                rows = [part for row in rows for part in (parts if row[0] == 'cbsIbsCredit' else [row])]
+            if self.generated_purchase_credits and self.compact_statement:
+                # Historical costs include the original credit and must not be relabelled as applied.
+                rows = [(key, 'CBS/IBS Crédito da emissão original' if key == 'cbsIbsCredit' else label)
+                        for key, label in rows]
             if self.generated_purchase_credits and not self.compact_statement:
                 generated_rows = {'cbsUsed': ('cbsGenerated', 'Crédito CBS gerado nas compras'),
                                   'ibsUsed': ('ibsGenerated', 'Crédito IBS gerado nas compras')}
@@ -1092,9 +1164,9 @@ class DreModel:
         if tax == 'cbsIbs':
             return total([self.credit('cbs', regime, field), self.credit('ibs', regime, field)])
         credit = captured_credit(self.result.get('credits') or {}, regime['id'], tax) or {}
-        if not all(finite(credit.get(key)) and credit[key] >= 0 for key in ('debit', 'potential', 'used', 'due', 'balance')):
+        if tax != 'icms' and field == 'balance':
             return None
-        if not close(credit['due'], credit['debit'] - credit['used']) or not close(credit['balance'], credit['potential'] - credit['used']):
+        if not reconciled_credit(credit, with_balance=tax == 'icms' or not self.applied_purchase_credits, matches=close):
             return None
         if not self.actual and not close(credit['used'], min(credit['debit'], credit['potential'])):
             return None
@@ -1165,6 +1237,8 @@ class DreModel:
             identifier = str(entry.get('id') or '')
             match = re.match(r'(?:(?:dre|summary)\.|difal\.(?:option|operations|status)\.)(pure|hybrid|presumed|actual)(?:\.|$)', identifier)
             regime = match.group(1) if match else identifier.split('.')[0] if identifier.startswith(('presumed.', 'actual.', 'hybrid.')) else None
+            if identifier in ('cbs.balance', 'ibs.balance', 'hybridCbs.balance', 'hybridIbs.balance'):
+                continue
             if not show_settlement and identifier.startswith(('cbs.', 'ibs.')):
                 continue
             if identifier.startswith('regular.') and not selected & {'presumed', 'actual'}:

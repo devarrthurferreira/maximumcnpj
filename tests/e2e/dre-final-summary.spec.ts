@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {drePdfFixture} from '../fixtures/dre-pdf.mjs';
 import {irpjQuarterlyFixture} from '../fixtures/irpj-quarterly.mjs';
-import {expectConsolidatedDre} from './dre-controls.ts';
+import {expectConsolidatedDre,readDreMonthlyCsv,dreMonthlyValues} from './dre-controls.ts';
 
 test('DRE parcial abre sem exigir relatórios ausentes e direciona ao setor pendente',async({page})=>{
   const saved:any=drePdfFixture();
@@ -40,6 +40,28 @@ test('DRE e impressão omitem o aviso de espécie presente na simulação salva'
   await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
   await expect(page.locator('#dre-print-document')).toBeAttached();
   await expect(page.locator('#dre-print-document')).not.toContainText('Reimporte o relatório de saídas');
+});
+
+test('compras acima da receita limitam o crédito de CBS/IBS nas compras e nos impostos',async({page})=>{
+  const saved=drePdfFixture({variant:'purchases-above-revenue'});
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{user:{_id:'synthetic',role:'viewer',name:'Conferência sintética'}}}));
+  await page.route('**/api/v4/simulations/'+saved._id,route=>route.fulfill({json:saved}));
+  await page.goto('/simulator.html?simulation='+saved._id);
+  await expectConsolidatedDre(page);
+  const values=['R$ 0,00','R$ 172.584,63','R$ 154.152,16','R$ 154.152,16'];
+  const omitted='[data-dre-row="cbsIbsBalance"],[data-dre-row="consumptionBalance"],[data-dre-row="consumptionGenerated"]';
+  await page.locator('.dre-tax-details > summary').click();
+  await expect(page.locator(omitted)).toHaveCount(0);
+  await expect(page.locator('#tax-demonstrativo [data-dre-row="consumptionUsed"] td')).toHaveText(values);
+  await expect(page.locator('#tax-demonstrativo [data-tax-row="cbsIbsNet"] td')).toHaveText(Array(4).fill('R$ 0,00'));
+  await expect(page.locator('#dre-demonstrativo [data-dre-row="cbsIbsCredit"] td')).toHaveText(values);
+  const csv=await readDreMonthlyCsv(page);
+  expect(dreMonthlyValues(csv,'Lucro Real','CBS/IBS Crédito utilizado (C)').at(-1)).toBe('154152,16');
+  expect(csv.flat().join(' ')).not.toMatch(/crédito não utilizado|saldo credor potencial de (CBS|IBS)/i);
+  await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
+  const printed=page.locator('#dre-print-document');
+  await expect(printed.locator('[data-dre-row="cbsIbsCredit"] td')).toHaveText(values);
+  await expect(printed.locator(omitted)).toHaveCount(0);
 });
 
 test('DRE e impressão usam devoluções no débito de ICMS e compras no crédito',async({page},info)=>{

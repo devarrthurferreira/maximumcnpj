@@ -29,22 +29,22 @@ function capturedAssessment(inputs){
       regimes:regimes(calculated.monthlyAssessments[input.sourceMonth]).map(regime=>({...regime,dre:{...regime.dre,sales:input.salesRevenue,services:input.serviceRevenue,preTax:input.preTax}}))}}))};
 }
 
-test('quarterly normal, additional and movement reconcile without summing monthly accumulations',()=>{
+test('Jan–Set normal, additional and movement reconcile without summing monthly accumulations',()=>{
   const saved=irpjQuarterlyFixture(),before=structuredClone(saved),p=presentation(saved),checked=reconcileIrpj(saved.result,'presumed');
   assert.equal(p.irpjReconciliation.version,'IRPJ_RECONCILIATION_V2');
   assert.deepEqual(p.irpjReconciliation.rows.map(item=>item.key),QUARTERLY_IRPJ_RECONCILIATION_KEYS);
-  assert.equal(checked.status,'CONFIRMED');assert.equal(checked.closure.available,true);
+  assert.equal(checked.status,'PROVISIONAL');assert.equal(checked.closure.available,false);
   assert.deepEqual(Object.values(checked.values),[82102.1328,60000,60000,22102.1328,12315.32,2210.21,14525.53,0,14525.53]);
-  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed,[6157.66,12472.98,14525.53]);
-  assert.deepEqual(row(p,'irpjCurrentMovement').monthlyValues.presumed,[6157.66,6315.32,2052.55]);
+  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed,[8262.77,14472.98,14525.53]);
+  assert.deepEqual(row(p,'irpjCurrentMovement').monthlyValues.presumed,[8262.77,6210.21,52.55]);
   assert.deepEqual(row(p,'irpjBasic').monthlyValues.presumed,[-6157.66,-4926.13,-1231.53]);
-  assert.deepEqual(row(p,'irpjAdditional').monthlyValues.presumed,[0,-1389.19,-821.02]);
-  assert.deepEqual(row(p,'irpj').monthlyValues.presumed,[-6157.66,-6315.32,-2052.55]);
-  assert.match(p.irpjReconciliation.note,/Não some os acumulados mensais/);
+  assert.deepEqual(row(p,'irpjAdditional').monthlyValues.presumed,[-2105.11,-1284.08,1178.98]);
+  assert.deepEqual(row(p,'irpj').monthlyValues.presumed,[-8262.77,-6210.21,-52.55]);
+  assert.deepEqual(row(p,'irpjAdditionalLimit').monthlyValues.presumed,[20000,40000,60000]);
   const keys=unifiedDreRows(p).map(item=>item.key);
   assert(keys.includes('irpj'),'O IRPJ está distribuído no resultado da DRE e no quadro de impostos.');
   const taxes=p.taxStatement.rows.filter(item=>item.key==='irpj');assert.equal(taxes.length,1);
-  assert.deepEqual(taxes[0].monthlyValues.presumed,[6157.66,6315.32,2052.55]);assert.equal(taxes[0].values.presumed,14525.53);
+  assert.deepEqual(taxes[0].monthlyValues.presumed,[8262.77,6210.21,52.55]);assert.equal(taxes[0].values.presumed,14525.53);
   for(const key of ['irpjBasic','irpjAdditional',...QUARTERLY_IRPJ_RECONCILIATION_KEYS])assert.equal(keys.filter(value=>value===key).length,1);
   assert.equal(keys.filter(value=>value==='taxesDeduction').length,0);
   assert.deepEqual(saved,before);
@@ -55,11 +55,11 @@ test('Real loss month reverses normal and additional provision without becoming 
   assert.deepEqual(saved.result.monthlyResults.map(entry=>Math.round(record(entry.result,'actual').dre.preTax*100)/100),[100000,-80000,0]);
   const feb=reconcileIrpj(saved.result,'actual',{sourceMonth:'2025-02'});
   assert.equal(feb.status,'PROVISIONAL');assert.equal(feb.closure.available,false);
-  assert.deepEqual(feb.componentMovements,{normal:-12000,additional:-4000,total:-16000});
-  assert.deepEqual([feb.values.irpjTaxBase,feb.values.irpjTotalAssessed,feb.values.irpjPreviousProvision,feb.values.irpjCurrentMovement],[20000,3000,19000,-16000]);
-  assert.deepEqual(row(p,'irpj').monthlyValues.actual,[-19000,16000,0]);
-  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.actual,[19000,3000,3000]);
-  assert.equal(row(p,'irpjAdditional').monthlyValues.actual[1],4000);
+  assert.deepEqual(feb.componentMovements,{normal:-12000,additional:-8000,total:-20000});
+  assert.deepEqual([feb.values.irpjTaxBase,feb.values.irpjTotalAssessed,feb.values.irpjPreviousProvision,feb.values.irpjCurrentMovement],[20000,3000,23000,-20000]);
+  assert.deepEqual(row(p,'irpj').monthlyValues.actual,[-23000,20000,0]);
+  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.actual,[23000,3000,3000]);
+  assert.equal(row(p,'irpjAdditional').monthlyValues.actual[1],8000);
   assert.equal(reconcileIrpj(saved.result,'actual').values.irpjTotalAssessed,3000);
   assert.equal(row(p,'totalTaxes').values.actual,record(saved.result,'actual').totalTaxes);
 });
@@ -80,7 +80,7 @@ test('Lucro Real com base trimestral negativa ou nula não calcula IRPJ e CSLL n
   }
 });
 
-test('prejuízo acumulado do Real usa IRPJ zero e mantém prova mensal e memória',()=>{
+test('histórico com prejuízo acumulado do Real usa IRPJ zero e mantém prova mensal e memória',()=>{
   const values=[50000,20000,10000,-180000,-10000,-5000,-5000,-5000,-5000];
   const months=values.map((v,index)=>month(index+1,100000,0,v));
   const resultTax=assessQuarterlyIncomeTaxes({year:2027,months,annualLossZeroForReal:true});
@@ -89,7 +89,7 @@ test('prejuízo acumulado do Real usa IRPJ zero e mantém prova mensal e memóri
     return {id,available:assessed.available,dre:{irpj:movement?-movement.irpjTotalCents/100:null,
       csll:movement?-movement.csllCents/100:null}};
   });
-  const result={version:'1.20.0-quarterly-income-tax',analysisPeriod:{version:'JAN_SEP_V1'},
+  const result={version:'1.32.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1',analysisPeriod:{version:'JAN_SEP_V1'},
     incomeTaxAssessment:resultTax.incomeTaxAssessment,regimes:regimeRows(resultTax.incomeTaxAssessment),
     monthlyResults:months.map(m=>({sourceMonth:m.sourceMonth,month:m.month,
       result:{incomeTaxAssessment:resultTax.monthlyAssessments[m.sourceMonth],
@@ -107,17 +107,96 @@ test('prejuízo acumulado do Real usa IRPJ zero e mantém prova mensal e memóri
   assert.equal(reconcileIrpj(tampered,'actual').available,false);
 });
 
-test('partial quarter uses the full quarterly limit and missing months stay missing',()=>{
+test('Jan–Set counts only captured months when calculating the cumulative limit',()=>{
   const saved=irpjQuarterlyFixture({sales:[1000000,100000],rents:[],months:[1,3]}),p=presentation(saved);
   const checked=reconcileIrpj(saved.result,'presumed');
   assert.equal(checked.available,true);assert.equal(checked.status,'PROVISIONAL');assert.equal(checked.closure.taxes,null);
-  assert.equal(checked.values.irpjAdditionalLimit,60000);assert.equal(checked.values.irpjAdditionalAssessed,2114.32);
+  assert.equal(checked.values.irpjAdditionalLimit,40000);assert.equal(checked.values.irpjAdditionalAssessed,4114.32);
   assert.deepEqual(p.months.map(value=>value.sourceMonth),['2025-01','2025-03']);
   assert.equal(row(p,'irpjTaxBase').monthlyValues.presumed.length,2);
   const jan=reconcileIrpj(saved.result,'presumed',{sourceMonth:'2025-01'});
-  assert.equal(jan.values.irpjAdditionalLimit,60000);assert.equal(jan.values.irpjAdditionalAssessed,1376.65);
+  assert.equal(jan.values.irpjAdditionalLimit,20000);assert.equal(jan.values.irpjAdditionalAssessed,5376.65);
   assert.equal(reconcileIrpj(saved.result,'presumed',{sourceMonth:'2025-02'}).available,false);
-  assert.match(p.irpjReconciliation.frames.presumed.period.reason,/fechamento incompleto/);
+  assert.match(p.irpjReconciliation.frames.presumed.period.reason,/2 de 9/);
+});
+
+test('Jan–Set mantém a provisão do mês anterior entre trimestres e fecha só na nona competência',()=>{
+  for(const [rent,base,irpj,csll] of [[50000,16787.38,251811,151086],[90000,0,0,0]]){
+    const {result}=irpjQuarterlyFixture({sales:Array(9).fill(10000),rents:[0,0,0,rent]});
+    assert.equal(result.incomeTaxAssessment.method,'JAN_SEP_CUMULATIVE_PROVISION');
+    assert.equal(result.incomeTaxAssessment.realAnnualLossZero,undefined);
+    for(const id of ['actual','presumed']){
+      const checked=reconcileIrpj(result,id);
+      assert.equal(checked.available,true,checked.reason);
+      assert.equal(checked.scope,'PERIOD');assert.equal(checked.status,'CONFIRMED');
+      assert.equal(checked.values.irpjTaxBase,id==='actual'?base:6638.9904);
+      assert.equal(checked.values.irpjAdditionalLimit,180000);
+      assert.equal(checked.closure.taxes.irpjTotalCents,id==='actual'?irpj:99585);
+      assert.equal(checked.closure.taxes.csllCents,id==='actual'?csll:89626);
+      let prior=0;
+      for(const {sourceMonth,month} of result.monthlyResults){
+        const current=reconcileIrpj(result,id,{sourceMonth});
+        assert.equal(current.available,true,current.reason);assert.equal(current.scope,'JAN_SEP');
+        assert.equal(current.complete,month===9);assert.equal(current.closure.available,month===9);
+        assert.equal(current.values.irpjAdditionalLimit,20000*month);
+        assert.equal(current.values.irpjPreviousProvision,prior);
+        prior=current.values.irpjTotalAssessed;
+      }
+      assert.equal(prior,checked.values.irpjCurrentMovement);
+    }
+    const april=reconcileIrpj(result,'actual',{sourceMonth:'2025-04'});
+    assert.equal(april.values.irpjPreviousProvision,3339.37);
+    assert.equal(april.values.irpjCurrentMovement,-3339.37);
+    assert.deepEqual(result.incomeTaxAssessment.regimes.actual.periods.map(p=>p.provision.irpjTotalCents),[333937,0,333937]);
+  }
+});
+
+test('Presumido deduz devoluções entre trimestres e preserva os acréscimos exatos na base acumulada',()=>{
+  const {result}=irpjQuarterlyFixture({sales:[500000,500000,500000,-100000,0,0,400000,400000,400000],rents:[]});
+  const checked=reconcileIrpj(result,'presumed');
+  assert.equal(checked.available,true,checked.reason);
+  assert.equal(checked.values.irpjTaxBase,194857.92024);
+  assert.deepEqual(checked.closure.taxes,{irpjNormalCents:2922869,irpjAdditionalCents:148579,irpjTotalCents:3071448,csllCents:2613984});
+  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2025-04'}).values.irpjCurrentMovement,-4000);
+});
+
+test('Jan–Set recusa troca de método, períodos omitidos, encerramento antecipado e saldos adulterados',()=>{
+  const {result}=irpjQuarterlyFixture({sales:[100000,100000,100000,100000],rents:[]});
+  const april=r=>frame(r,'2025-04','actual');
+  const mutations=[
+    r=>{delete r.analysisPeriod;},
+    r=>{r.analysisPeriod.includedMonths.shift();},
+    r=>{r.incomeTaxAssessment.method='QUARTERLY_CUMULATIVE_PROVISION';},
+    r=>{r.monthlyResults[3].result.incomeTaxAssessment.method='QUARTERLY_CUMULATIVE_PROVISION';},
+    r=>{r.incomeTaxAssessment.realAnnualLossZero='JAN_SEP_MANAGERIAL_V1';},
+    r=>{april(r).scope='QUARTER';},
+    r=>{april(r).annualAdjustmentApplied=true;},
+    r=>{april(r).periods.shift();},
+    r=>{april(r).bases.preTax+=1;},
+    r=>{april(r).bases.irpjAdditionalLimit=60000;},
+    r=>{r.incomeTaxAssessment.regimes.actual.bases.irpjBase-=.01;},
+    r=>{r.incomeTaxAssessment.regimes.actual.bases.salesRevenue-=.01;},
+    r=>{const a=april(r);a.complete=true;a.status='CONFIRMED';a.closure={available:true,status:'CONFIRMED',taxes:a.provision};}
+  ];
+  for(const [index,mutate] of mutations.entries()){
+    const changed=structuredClone(result);mutate(changed);
+    assert.equal(reconcileIrpj(changed,'actual').available,false,`mutation ${index}`);
+  }
+  // A locally balanced movement must still tie to the preceding quarter's final month.
+  const changed=structuredClone(result),a=april(changed);
+  a.previousProvision.csllCents++;a.movement.csllCents--;
+  record(changed.monthlyResults[3].result,'actual').dre.csll+=.01;
+  assert.equal(reconcileIrpj(changed,'actual',{sourceMonth:'2025-04'}).available,false);
+  assert.equal(reconcileIrpj(changed,'actual').available,false);
+});
+
+test('o histórico trimestral incompleto preserva o limite original de R$ 60 mil',()=>{
+  const result=capturedAssessment([month(1,1000000),month(3,100000)]);
+  const checked=reconcileIrpj(result,'presumed');
+  assert.equal(checked.available,true,checked.reason);
+  assert.equal(checked.values.irpjAdditionalLimit,60000);
+  assert.equal(checked.values.irpjAdditionalAssessed,2800);
+  assert.equal(checked.status,'PROVISIONAL');
 });
 
 test('a complete fourth quarter can retain a valid provision while annual closure is unavailable',()=>{
@@ -237,8 +316,8 @@ test('CSV, display and print label provision and movement, preserving signs, sel
   const saved=irpjQuarterlyFixture(),p=presentation(saved),before=structuredClone(p);
   const csv=buildDreCsv({presentation:p,period:'complete',visibleRegimeIds:['actual']});
   assert.equal(csv.split('\r\n').filter(line=>line.startsWith('"Memória informativa do IRPJ";')).length,9);
-  assert(csv.includes('"Movimento de IRPJ no mês";"detail";"BRL";19000,00;-16000,00;0,00;3000,00;'));
-  assert(!csv.includes("'-16000,00"));assert(csv.includes('"Provisão mensal do IRPJ";"Lucro Real";"2025-02";'));
+  assert(csv.includes('"Movimento de IRPJ no mês";"detail";"BRL";23000,00;-20000,00;0,00;3000,00;'));
+  assert(!csv.includes("'-20000,00"));assert(csv.includes('"Provisão mensal do IRPJ";"Lucro Real";"2025-02";'));
   const options={presentation:p,calendar:saved.monthlyDre,year:2027,visibleRegimeIds:['actual'],showPercent:true};
   for(const html of [renderAnnualDre(options),renderCompleteMonthlyDre({...options,month:1})]){
     assert.equal((html.match(/data-irpj-reconciliation="dre"/g)||[]).length,1);
@@ -251,9 +330,9 @@ test('CSV, display and print label provision and movement, preserving signs, sel
   const screen=renderCompleteMonthlyDre({...options,month:1});
   assert.equal(screen,renderAnnualDre(options));assert.doesNotMatch(screen,/id="dre-display-period"/);
   const monthly=renderDreCompleteDetails({...options,monthly:true,month:1});
-  assert.match(monthly,/data-irpj-provisional/);assert.match(monthly,/Movimento de IRPJ no mês/);assert.match(monthly,/-R\$ 16\.000,00/);
+  assert.match(monthly,/data-irpj-provisional/);assert.match(monthly,/Movimento de IRPJ no mês/);assert.match(monthly,/-R\$ 20\.000,00/);
   const monthlyIrpj=monthly.match(/data-tax-row="irpj"[^>]*>([\s\S]*?)<\/tr>/)?.[1];
-  assert.match(monthlyIrpj,/-R\$ 16\.000,00/,'O quadro de impostos mantém o estorno negativo no relatório mensal.');
+  assert.match(monthlyIrpj,/-R\$ 20\.000,00/,'O quadro de impostos mantém o estorno negativo no relatório mensal.');
   assert.deepEqual(p,before);
 });
 

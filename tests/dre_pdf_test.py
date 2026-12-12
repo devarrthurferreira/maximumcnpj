@@ -8,8 +8,8 @@ from functools import lru_cache
 
 import pymupdf
 
-from dre_data_test import fixture, ROOT
-from reporting.core import MAX_RESPONSE_BYTES
+from dre_data_test import fixture, ROOT, validate_dre_snapshot
+from reporting.core import MAX_RESPONSE_BYTES, ReportError
 from reporting.dre_pdf import render_dre_pdf
 
 
@@ -73,12 +73,14 @@ class DrePdfTests(unittest.TestCase):
             self.assertIn('RBT12 / RBT12p', text)
             self.assertIn('Média de 4 meses de atividade × 12: R$ 40.000,00 ÷ 4 × 12', text)
 
-    def test_pdf_presents_equal_purchase_credits_and_preserves_each_tax_assessment(self):
+    def test_only_applied_credit_reduces_costs_when_purchases_exceed_revenue(self):
         saved = fixture('purchases-above-revenue')
         credits = saved['result']['credits']
         generated = sum(credits[tax]['potential'] for tax in ('cbs', 'ibs'))
         regular = sum(credits[tax]['used'] for tax in ('cbs', 'ibs'))
         hybrid = sum(credits[tax]['used'] for tax in ('hybridCbs', 'hybridIbs'))
+        for tax in ('cbs', 'ibs', 'hybridCbs', 'hybridIbs'):
+            self.assertNotIn('balance', credits[tax])
         self.assertGreater(generated, hybrid)
         self.assertGreater(hybrid, regular)
         with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
@@ -86,7 +88,9 @@ class DrePdfTests(unittest.TestCase):
             dre_text = normalized(pdf[1].get_text())
             applied = [hybrid, regular, regular]
             self.assertIn('CBS/IBS Crédito utilizado (C) 0,00 ' + ' '.join(amount(c) for c in applied), dre_text)
-            self.assertIn('CBS/IBS Crédito não utilizado 0,00 ' + ' '.join(amount(generated-c) for c in applied), dre_text)
+            self.assertNotIn('não utilizado', dre_text)
+            self.assertNotIn(amount(generated), dre_text)
+            self.assertIn('Lucro bruto -1.176.148,58 -1.120.341,13 -951.475,81 -951.475,81', dre_text)
             self.assertNotIn('CBS/IBS Crédito 0,00', dre_text)
             tax_text = normalized(pdf[0].get_text())
             self.assertIn('No Híbrido, a partilha de ICMS e ISS', tax_text)
@@ -95,6 +99,37 @@ class DrePdfTests(unittest.TestCase):
                 by_regime.append(amount(sum(credits[tax]['due'] for tax in pair)))
             self.assertIn('CBS/IBS (D - C) ' + ' '.join(by_regime), tax_text)
 
+    def test_original_costs_and_results_stay_identifiable_on_previously_saved_statements(self):
+        # Reproduce the old purchase-credit contract with the synthetic loss case.
+        saved = fixture('purchases-above-revenue')
+        del saved['monthlyDre']
+        for result in [saved['result'], *(entry['result'] for entry in saved['result']['monthlyResults'])]:
+            result['version'] = result['version'].replace('used-credits', 'generated-credits')
+            result.pop('incomeTaxAssessment', None)
+            for tax, credit in result['credits'].items():
+                if tax != 'icms':
+                    credit['balance'] = round(credit['potential'] - credit['used'], 2)
+            for regime in result['regimes']:
+                dre = regime['dre']
+                for tax in ('cbs', 'ibs'):
+                    dre[tax + 'Generated'] = 0 if regime['id'] == 'pure' else result['credits'][tax]['potential']
+                extra = sum(dre[tax + 'Generated'] - dre[tax + 'Used'] for tax in ('cbs', 'ibs'))
+                for key in ('grossProfit', 'ebitda', 'preTax', 'netProfit'):
+                    dre[key] = round(dre[key] + extra, 2)
+                regime.update(annualProfit=dre['netProfit'], margin=dre['netProfit'] / dre['revenue'])
+        before = copy.deepcopy(saved)
+        with pymupdf.open(stream=render(validate_dre_snapshot(saved)), filetype='pdf') as pdf:
+            taxes, dre = [normalized(page.get_text()) for page in pdf]
+            self.assertIn('CBS/IBS (D - C) 0,00 0,00 0,00 0,00', taxes)
+            self.assertIn('CBS/IBS Crédito da emissão original 0,00 198.241,11 198.241,11 198.241,11', dre)
+            self.assertNotIn('não utilizado', dre)
+            self.assertIn('Lucro bruto -1.176.148,58 -1.094.684,65 -907.386,86 -907.386,86', dre)
+            self.assertIn('Nesta emissão anterior', dre)
+        self.assertEqual(saved, before)
+        del saved['result']['regimes'][0]['dre']['ibsGenerated']
+        with self.assertRaises(ReportError):
+            validate_dre_snapshot(saved)
+
     def test_each_regime_closes_both_pages_using_its_captured_debit_and_credit(self):
         saved = fixture()
         with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
@@ -102,7 +137,24 @@ class DrePdfTests(unittest.TestCase):
             taxes, dre = [normalized(page.get_text()) for page in pdf]
             self.assertIn('CBS/IBS (D - C) 0,00 123.024,34 104.591,87 104.591,87', taxes)
             self.assertIn('CBS/IBS Débito 0,00 -172.584,63 -154.152,16 -154.152,16', dre)
-            self.assertIn('CBS/IBS Crédito 0,00 ' + ' '.join(['49.560,29'] * 3), dre)
+            self.assertIn('CBS/IBS Crédito utilizado (C) 0,00 ' + ' '.join(['49.560,29'] * 3), dre)
+
+    def test_managerial_note_and_zero_operating_expenses_are_scoped_to_visible_regimes(self):
+        from dre_irpj_quarter_test import quarter_fixture
+        saved = quarter_fixture(sales=[100000] * 9, rents=[])
+        validate_dre_snapshot(saved)
+        for ids in (['actual'], ['presumed'], ['pure', 'hybrid'], ['pure', 'hybrid', 'presumed', 'actual']):
+            with self.subTest(ids=ids):
+                content = render(saved, regime_ids=ids)
+                self.verify_document(content)
+                with pymupdf.open(stream=content, filetype='pdf') as pdf:
+                    first = normalized(pdf[0].get_text())
+                    self.assertEqual('IRPJ e CSLL usam o acumulado' in first, bool({'actual', 'presumed'} & set(ids)))
+                    self.assertEqual('Despesas operacionais zeradas. Confira a base do IRPJ e da CSLL no Lucro Real.' in first,
+                                     'actual' in ids)
+        for variant in ('zero', 'complete'):
+            with pymupdf.open(stream=render(fixture(variant)), filetype='pdf') as pdf:
+                self.assertNotIn('Despesas operacionais zeradas', normalized(pdf[0].get_text()))
 
     def test_unconfirmed_fiscal_preserves_warning_without_claiming_fiscal_values_are_missing(self):
         for sectors in (['fiscal'], ['fiscal', 'accounting']):
@@ -210,7 +262,9 @@ class DrePdfTests(unittest.TestCase):
             self.assertIn('Lucro bruto', document[1].get_text())
             self.assertIn('Outras despesas', document[1].get_text())
             for page in document:
-                self.assertNotRegex(normalized(page.get_text()).lower(), 'margem bruta|margem de contribuição|despesas operacionais')
+                body = normalized(page.get_text()).replace(
+                    'Despesas operacionais zeradas. Confira a base do IRPJ e da CSLL no Lucro Real.', '')
+                self.assertNotRegex(body.lower(), 'margem bruta|margem de contribuição|despesas operacionais')
             self.assertGreaterEqual(gross_profit.y0 - burden.y1, 15,
                                     'A linha em branco deve separar a carga tributária dos indicadores.')
             self.assertNotIn('Memória de cálculo', normalized(' '.join(page.get_text() for page in document)))

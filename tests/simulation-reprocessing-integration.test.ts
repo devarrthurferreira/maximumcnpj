@@ -181,7 +181,10 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    try{
     await assert.rejects(refreshSimulation(operator,original._id,{}),code('NOT_FOUND'));
     const current=await refreshSimulation(actor,child._id,{});
-    assert.deepEqual(current.simulation,child);assert.equal(current.updated,false);assert.equal(current.originalId,child._id);
+    // The competing refresh may read the child before the publisher finishes
+    // pruning the parent. This read-time flag must be true after both return.
+    assert.deepEqual(current.simulation,{...child,parentSimulationDeleted:true});
+    assert.equal(current.updated,false);assert.equal(current.originalId,child._id);
    }finally{for(const mock of mocks)mock.mock.restore();}
   });
 

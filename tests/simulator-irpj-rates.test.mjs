@@ -96,8 +96,8 @@ test('CSV distinguishes monthly movements from the accumulated IRPJ components a
   assert(taxRows[0].startsWith('"Impostos";'));assert(taxRows[1].startsWith('"Lucro Presumido";'));assert(taxRows[2].startsWith('"Lucro Real";'));
   assert.match(csv,/IRPJ normal · movimento do período/);
   assert.match(csv,/Adicional de IRPJ · movimento do período/);
-  assert.match(csv,/IRPJ normal · 15% por trimestre/);
-  assert.match(csv,/Adicional de IRPJ · 10% por trimestre/);
+  assert.match(csv,/IRPJ normal · 15% da base acumulada/);
+  assert.match(csv,/Adicional de IRPJ · 10% do excedente/);
   const rows=unifiedDreRows(presentation);
   assert.equal(rows.filter(row=>row.key==='irpj').length,1);
   for(const key of ['irpjBasic','irpjAdditional'])assert.equal(rows.filter(row=>row.key===key).length,1);

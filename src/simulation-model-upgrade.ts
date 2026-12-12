@@ -19,6 +19,7 @@ const netPresumptionModels=new Set<string>([
   '1.29.0-quarterly-income-tax-lc239-net-revenue-generated-credits-v1','1.29.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-v1',
   '1.30.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1','1.30.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-v1',
   '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1','1.31.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1',
+  '1.32.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1','1.32.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1',
   MONTHLY_MODEL_VERSION,JAN_SEP_MODEL_VERSION
 ]);
 const batchId=(version:string)=>'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,version]));
@@ -94,8 +95,7 @@ export function presumedBaseEligibility(snapshot:Doc):'eligible'|'outOfScope'|'c
 function unchangedDreLines(before:any,after:any){
   const rows=(result:any)=>[result,...result.monthlyResults.map((row:any)=>row.result)].map(frame=>frame.regimes.map((regime:any)=>{
     const dre={...regime.dre};
-    // Earlier reports recognized the utilized amount in purchases. Compare that
-    // amount with the generated credit recognized by the newer report.
+    // Normalize the amount recognized in purchases across both credit policies.
     if (!frame.version?.includes('generated-credits')) {
       dre.cbsGenerated = dre.cbsUsed;
       dre.ibsGenerated = dre.ibsUsed;

@@ -8,7 +8,8 @@ from functools import lru_cache
 
 import pymupdf
 
-from dre_data_test import ROOT, fixture
+from dre_data_test import ROOT, fixture, validate_dre_snapshot
+from reporting.core import ReportError
 from dre_model_test import model
 from dre_pdf_test import amount, render, section_text
 from reporting.dre_model import (IRPJ_KEYS, IRPJ_V2_KEYS, IRPJ_V2_ROWS, IRPJ_V2_EMPTY_REASON,
@@ -131,17 +132,18 @@ process.stdout.write(JSON.stringify(saved));
             self.assertEqual(reconcile_irpj(saved['result'], identifier, source_month='2025-01')['values']['irpjAdditionalLimit'], 20000)
         self.assertEqual(saved, before)
 
-    def test_quarterly_lp_uses_adjusted_activity_revenue_and_one_deduction(self):
+    def test_jan_sep_lp_uses_adjusted_activity_revenue_and_one_deduction(self):
         saved = quarter_fixture()
         before = copy.deepcopy(saved)
         checked = reconcile_irpj(saved['result'], 'presumed')
         self.assertTrue(checked['available'])
-        self.assertEqual(checked['status'], 'CONFIRMED')
+        self.assertEqual(checked['status'], 'PROVISIONAL')
+        self.assertFalse(checked['complete'])
         self.assertEqual(list(checked['values'].values()), [82102.1328, 60000, 60000, 22102.1328, 12315.32, 2210.21, 14525.53, 0, 14525.53])
         view = model(saved)
         regime = next(row for row in view.regimes if row['id'] == 'presumed')
-        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [6157.66, 12472.98, 14525.53])
-        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-6157.66, -6315.32, -2052.55])
+        self.assertEqual([view.irpj(regime, index)['values']['irpjTotalAssessed'] for index in range(3)], [8262.77, 14472.98, 14525.53])
+        self.assertEqual([view.value(regime, 'irpj', index) for index in range(3)], [-8262.77, -6210.21, -52.55])
         self.assertAlmostEqual(sum(view.value(regime, 'irpj', index) for index in range(3)), regime['dre']['irpj'])
         self.assertEqual(saved, before)
 
@@ -176,9 +178,9 @@ process.stdout.write(JSON.stringify(saved));
         checked = view.irpj(regime, 1)
         self.assertEqual(checked['status'], 'PROVISIONAL')
         self.assertIsNone(checked['closure']['taxes'])
-        self.assertEqual(checked['componentMovements'], {'normal': -12000, 'additional': -4000, 'total': -16000})
-        self.assertEqual([checked['values'][key] for key in ('irpjTaxBase', 'irpjTotalAssessed', 'irpjPreviousProvision', 'irpjCurrentMovement')], [20000, 3000, 19000, -16000])
-        self.assertEqual([view.value(regime, key, 1) for key in ('irpjBasic', 'irpjAdditional', 'irpj')], [12000, 4000, 16000])
+        self.assertEqual(checked['componentMovements'], {'normal': -12000, 'additional': -8000, 'total': -20000})
+        self.assertEqual([checked['values'][key] for key in ('irpjTaxBase', 'irpjTotalAssessed', 'irpjPreviousProvision', 'irpjCurrentMovement')], [20000, 3000, 23000, -20000])
+        self.assertEqual([view.value(regime, key, 1) for key in ('irpjBasic', 'irpjAdditional', 'irpj')], [12000, 8000, 20000])
         self.assertEqual(view.irpj(regime)['values']['irpjTotalAssessed'], 3000)
 
     def test_partial_quarter_is_known_provision_without_fabricating_a_missing_month(self):
@@ -189,9 +191,69 @@ process.stdout.write(JSON.stringify(saved));
         self.assertFalse(checked['complete'])
         self.assertFalse(checked['closure']['available'])
         self.assertIsNone(checked['closure']['taxes'])
-        self.assertEqual(checked['values']['irpjAdditionalLimit'], 60000)
-        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 2114.32)
+        self.assertEqual(checked['values']['irpjAdditionalLimit'], 40000)
+        self.assertEqual(checked['values']['irpjAdditionalAssessed'], 4114.32)
         self.assert_unavailable(reconcile_irpj(saved['result'], 'presumed', source_month='2025-02'))
+
+    def test_jan_sep_real_loss_reverses_earlier_quarter_and_preserves_the_provision_history(self):
+        saved = quarter_fixture(sales=[556500] + [0] * 8, rents=[312968.32, 0, 0, 120000])
+        result = validate_dre_snapshot(saved)['result']
+        self.assertEqual(result['incomeTaxAssessment']['method'], 'JAN_SEP_CUMULATIVE_PROVISION')
+        self.assertNotIn('realAnnualLossZero', result['incomeTaxAssessment'])
+        checked = reconcile_irpj(result, 'actual')
+        self.assertTrue(checked['available'] and checked['complete'] and checked['closure']['available'])
+        self.assertEqual(checked['values']['irpjAdditionalLimit'], 180000)
+        self.assertEqual(checked['values']['irpjTotalAssessed'], 0)
+        self.assertEqual(checked['closure']['taxes']['csllCents'], 0)
+        # January pre-tax profit is R$ 100,000, April loss is R$ 120,000.
+        actual = next(row for row in result['regimes'] if row['id'] == 'actual')
+        self.assertEqual([actual['dre'][key] for key in ('preTax', 'irpj', 'csll')], [-20000, 0, 0])
+        view = model(saved)
+        self.assertEqual([view.tax_value(actual, 'irpj', index) for index in range(4)], [23000, -2000, -2000, -19000])
+        self.assertEqual([view.tax_value(actual, 'csll', index) for index in range(4)], [9000, 0, 0, -9000])
+        april = view.irpj(actual, 3)
+        self.assertEqual(april['values']['irpjPreviousProvision'], 19000)
+        self.assertEqual(april['values']['irpjCurrentMovement'], -19000)
+
+    def test_jan_sep_presumed_returns_reduce_the_signed_base_across_quarters(self):
+        saved = quarter_fixture(sales=[556500, 0, 0, -100000, 0, 0, 0, 0, 0], rents=[])
+        result = validate_dre_snapshot(saved)['result']
+        checked = reconcile_irpj(result, 'presumed')
+        self.assertEqual(checked['status'], 'CONFIRMED')
+        # (R$ 513,138.32 net sales in January - R$ 100,000 returned in April) × 8%.
+        self.assertEqual(checked['values']['irpjTaxBase'], 33051.0656)
+        self.assertEqual(checked['values']['irpjTotalAssessed'], 4957.66)
+        self.assertEqual(checked['closure']['taxes']['csllCents'], 446189)
+        april = reconcile_irpj(result, 'presumed', source_month='2025-04')
+        self.assertEqual(april['values']['irpjCurrentMovement'], -1200)
+
+    def test_jan_sep_rejects_altered_tax_coverage_limit_amounts_or_previous_provision(self):
+        for change in ('method', 'limit', 'scope', 'prior', 'coverage', 'loss_rule', 'csll', 'closure'):
+            with self.subTest(change=change):
+                saved = fixture()
+                result = saved['result']
+                root = result['incomeTaxAssessment']
+                april = result['monthlyResults'][3]['result']['incomeTaxAssessment']['regimes']['actual']
+                if change == 'method':
+                    root['method'] = 'QUARTERLY_CUMULATIVE_PROVISION'
+                elif change == 'limit':
+                    april['bases']['irpjAdditionalLimit'] = 60000
+                elif change == 'scope':
+                    april['scope'] = 'QUARTER'
+                elif change == 'prior':
+                    april['previousProvision']['csllCents'] -= 1
+                    april['movement']['csllCents'] += 1
+                elif change == 'coverage':
+                    april['periods'].pop(0)
+                elif change == 'loss_rule':
+                    root['realAnnualLossZero'] = 'JAN_SEP_MANAGERIAL_V1'
+                elif change == 'csll':
+                    root['regimes']['actual']['provision']['csllCents'] -= 1
+                else:
+                    root['regimes']['actual']['closure']['taxes']['csllCents'] += 1
+                self.assert_unavailable(reconcile_irpj(result, 'actual'))
+                with self.assertRaises(ReportError):
+                    validate_dre_snapshot(saved)
 
     def test_quarter_rule_does_not_reuse_the_legacy_monthly_excess(self):
         result = assessment_result([month(1, pre_tax=28000), month(2, pre_tax=16000), month(3, pre_tax=16000)])

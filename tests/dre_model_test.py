@@ -113,8 +113,8 @@ class DreModelTests(unittest.TestCase):
             self.assertEqual(keys.count('totalTaxes'), 0)
             self.assertTrue({'das', 'icmsDebit', 'cbsIbsDebit', 'irpj', 'csll', 'icmsAnticipation',
                              'difal', 'payroll', 'icmsCredit', 'ebitda', 'financialResult'} <= set(keys))
-            self.assertTrue(({'cbsIbsUsed', 'cbsIbsBalance'} if view.split_credits else {'cbsIbsCredit'}) <= set(keys))
-            self.assertEqual('cbsIbsCredit' in keys, not view.split_credits)
+            self.assertEqual(keys.count('cbsIbsCredit'), 1)
+            self.assertNotIn('cbsIbsBalance', keys)
             tax_keys = [key for key, _ in view.tax_rows()]
             self.assertEqual(len(tax_keys), len(set(tax_keys)))
             self.assertEqual(tax_keys[:8], ['das', 'icmsNet', 'cbsIbsNet', 'irpj', 'csll', 'icmsAnticipation', 'difal', 'payroll'])
@@ -139,15 +139,11 @@ class DreModelTests(unittest.TestCase):
                         self.same(view.value(regime, 'taxesDeduction', index), -taxes)
                         self.same(view.tax_value(regime, 'cbsIbsNet', index), -combined)
                         self.same(sum(view.tax_value(regime, key, index) for key in tax_keys if key in TAX_COMPONENT_KEYS), taxes)
-                        frame_result = saved['result'] if index is None else saved['result']['monthlyResults'][index]['result']
-                        purchase_credit = sum(frame_result['credits'][tax]['potential'] for tax in ('cbs', 'ibs')) if regime['id'] != 'pure' else 0
                         used = dre['cbsUsed'] + dre['ibsUsed']
-                        self.same(view.value(regime, 'cbsIbsCredit', index), purchase_credit)
-                        if view.split_credits:
-                            self.same(view.value(regime, 'cbsIbsUsed', index), used)
-                            self.same(view.value(regime, 'cbsIbsBalance', index), purchase_credit - used)
-                            self.same(-view.value(regime, 'cbsIbsDebit', index) - used, view.tax_value(regime, 'cbsIbsNet', index))
-                        self.same(dre['revenue'] + dre['cmv'] + expenses - taxes + (purchase_credit - used), dre['netProfit'])
+                        self.same(view.value(regime, 'cbsIbsCredit', index), used)
+                        self.same(-view.value(regime, 'cbsIbsDebit', index) - used, view.tax_value(regime, 'cbsIbsNet', index))
+                        self.same(dre['netRevenue'] + dre['cmv'] + used, dre['grossProfit'])
+                        self.same(dre['revenue'] + dre['cmv'] + expenses + dre['financialResult'] - taxes, dre['netProfit'])
                         self.same(view.value(regime, 'taxBurden', index), taxes / dre['revenue'] if dre['revenue'] > 0 else None)
                         self.same(view.value(regime, 'netMargin', index), dre['netProfit'] / dre['revenue'] if dre['revenue'] > 0 else None)
             self.assertEqual(saved, before)
@@ -172,17 +168,17 @@ class DreModelTests(unittest.TestCase):
         saved = quarter_fixture()
         view = model(saved)
         regime = next(row for row in view.regimes if row['id'] == 'actual')
-        self.assertEqual(view.value(regime, 'irpj', 1), 16000)
-        self.assertEqual(view.tax_value(regime, 'irpj', 1), -16000)
+        self.assertEqual(view.value(regime, 'irpj', 1), 20000)
+        self.assertEqual(view.tax_value(regime, 'irpj', 1), -20000)
         self.assertEqual(view.tax_value(regime, 'csll', 1), -7200)
         self.assertEqual(view.tax_value(regime, 'totalTaxes', 1), view.value(regime, 'totalTaxes', 1))
         self.assertEqual(view.value(regime, 'taxesDeduction', 1), -view.tax_value(regime, 'totalTaxes', 1))
         reversal = model(quarter_fixture(sales=[400000, 0, 100000], rents=[182400, 80000, 70600]))
         actual = next(row for row in reversal.regimes if row['id'] == 'actual')
-        # February reverses R$ 17,443.26 of IRPJ and R$ 7,200 of CSLL.
-        self.assertEqual(reversal.tax_value(actual, 'totalTaxes', 1), -24643.26)
-        self.assertEqual(reversal.value(actual, 'taxesDeduction', 1), 24643.26)
-        self.assertAlmostEqual(reversal.value(actual, 'netProfit', 1), -55356.74, places=7)
+        # February reverses R$ 21,443.26 of IRPJ and R$ 7,200 of CSLL.
+        self.assertEqual(reversal.tax_value(actual, 'totalTaxes', 1), -28643.26)
+        self.assertEqual(reversal.value(actual, 'taxesDeduction', 1), 28643.26)
+        self.assertAlmostEqual(reversal.value(actual, 'netProfit', 1), -51356.74, places=7)
         self.assertIsNone(reversal.tax_ratio(actual, 'totalTaxes', 1))
 
     def test_legacy_projection_keeps_detailed_statement_order(self):
@@ -247,12 +243,14 @@ class DreModelTests(unittest.TestCase):
     def test_combined_credit_is_sum_of_reconciled_cbs_and_ibs_without_new_compensation(self):
         view = model(fixture())
         for regime in view.regimes:
-            for field in ('debit', 'potential', 'used', 'due', 'balance'):
+            self.assertIsNone(view.credit('cbsIbs', regime, 'balance'))
+            for field in ('debit', 'potential', 'used', 'due'):
                 left, right = view.credit('cbs', regime, field), view.credit('ibs', regime, field)
                 expected = left + right if left is not None and right is not None else None
                 self.same(view.credit('cbsIbs', regime, field), expected)
             due = view.credit('cbsIbs', regime, 'due')
-            if due is not None:
+            if regime['id'] != 'pure':
+                self.assertIsNotNone(due)
                 self.same(due, -view.value(regime, 'cbsIbsNet'))
 
     def test_rates_match_captured_screen_assumptions_and_preserve_absence_and_changes(self):

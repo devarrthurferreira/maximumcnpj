@@ -66,18 +66,57 @@ test('CBS/IBS totalmente compensado fecha em zero exato na tela, no calendário 
   assert(!buildDreCsv({presentation,visibleRegimeIds:['pure']}).includes('Conferência de CBS/IBS'));
   for(const id of ['hybrid','presumed','actual']){
     const dre=sim.result.regimes.find(row=>row.id===id).dre;
-    assert(dre.cbsGenerated+dre.ibsGenerated>dre.cbsUsed+dre.ibsUsed);
+    assert(sim.result.credits.cbs.potential+sim.result.credits.ibs.potential>dre.cbsUsed+dre.ibsUsed);
     assert.equal(net.values[id],0);
     assert.equal(detail.consumptionDebit[id],detail.consumptionUsed[id]);
-    near(detail.consumptionGenerated[id],dre.cbsGenerated+dre.ibsGenerated);
-    near(detail.consumptionBalance[id],detail.consumptionGenerated[id]-detail.consumptionUsed[id]);
+    near(detail.consumptionUsed[id],dre.cbsUsed+dre.ibsUsed);
+    near(dre.grossProfit,dre.netRevenue+dre.cmv+detail.consumptionUsed[id]);
     assert.equal(net.calendarAnnualValues[id],0);
     assert.equal(net.monthlyValues[id][0],0);
   }
   const html=renderAnnualDre({presentation,calendar,year:2027});
+  assert.deepEqual(Object.keys(detail),['consumptionDebit','consumptionUsed']);
+  for(const output of [html,csv,renderDrePrintDocument({presentation,calendar,year:2027})]){
+    assert.match(output,/CBS\/IBS Crédito utilizado \(C\)/);
+    assert.doesNotMatch(output,/crédito não utilizado|saldo credor potencial de (CBS|IBS)|consumptionBalance|cbsIbsBalance/i);
+  }
   assert.match(html,/D = débito · C = crédito utilizado/);
   assert.doesNotMatch(html.match(/data-tax-row="cbsIbsNet".*?<\/tr>/)[0],/-R\$ 0,00/);
   assert.match(buildDreCsv({presentation}),/"CBS\/IBS \(D − C\)";"line";"BRL";0,00;0,00;0,00;0,00;/);
+});
+test('histórico preserva os custos da emissão sem reintroduzir saldo na DRE, na memória ou na exportação',()=>{
+  const saved=drePdfFixture({variant:'purchases-above-revenue'});
+  saved.result.version='1.32.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
+  for(const result of [saved.result,...saved.result.monthlyResults.map(entry=>entry.result)]){
+    for(const tax of ['cbs','ibs','hybridCbs','hybridIbs']){
+      const credit=result.credits[tax];
+      credit.balance=credit.potential-credit.used;
+      result.memory.push({id:tax+'.balance',section:'Apuração',label:'Crédito não utilizado',
+        formula:'Memória original',value:credit.balance,unit:'currency'});
+    }
+    for(const {id,dre} of result.regimes){
+      dre.cbsGenerated=id==='pure'?0:result.credits.cbs.potential;
+      dre.ibsGenerated=id==='pure'?0:result.credits.ibs.potential;
+      const difference=dre.cbsGenerated+dre.ibsGenerated-dre.cbsUsed-dre.ibsUsed;
+      for(const field of ['grossProfit','ebitda','preTax','netProfit'])dre[field]+=difference;
+    }
+  }
+  const calendar=buildMonthlyDre(saved.result,2027),before=structuredClone(saved);
+  const presentation=buildDrePresentation({...saved,calendar});
+  const rows=presentation.statement.sections.flatMap(section=>section.rows);
+  const actual=saved.result.regimes.find(row=>row.id==='actual').dre;
+  near(rows.find(row=>row.key==='cbsIbsCredit').values.actual,actual.cbsGenerated+actual.ibsGenerated);
+  near(rows.find(row=>row.key==='grossAfterCosts').values.actual,actual.grossProfit);
+  near(presentation.taxStatement.consumptionDetails.find(row=>row.key==='consumptionUsed').values.actual,actual.cbsUsed+actual.ibsUsed);
+  assert(actual.cbsGenerated>actual.cbsUsed);
+  const options={presentation,calendar,year:2027};
+  for(const doc of [renderAnnualDre(options),renderDrePrintDocument(options),buildDreCsv(options)]){
+    assert.match(doc,/Crédito da emissão original/);
+    assert.match(doc,/Gere uma nova DRE/);
+    assert.doesNotMatch(doc,/Crédito não utilizado|consumptionBalance|cbsIbsBalance/i);
+  }
+  assert(dreReportMemory(presentation,{includeDre:true}).filter(item=>item.id.endsWith('.balance')).every(item=>item.id==='icms.balance'));
+  assert.deepEqual(saved,before);
 });
 test('a memória de CBS/IBS acompanha a base capturada de cada regime na tela e no CSV',()=>{
   const saved=drePdfFixture(),presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
@@ -87,7 +126,8 @@ test('a memória de CBS/IBS acompanha a base capturada de cada regime na tela e 
   for(const id of ['hybrid','presumed','actual']){
     const get=key=>consumptionDetails.find(row=>row.key===key).values[id];
     near(net.values[id],get('consumptionDebit')-get('consumptionUsed'));
-    near(get('consumptionGenerated'),get('consumptionUsed')+get('consumptionBalance'));
+    const credit=presentation.statement.sections.flatMap(section=>section.rows).find(row=>row.key==='cbsIbsCredit');
+    assert.equal(get('consumptionUsed'),credit.values[id]);
   }
   const documents=visibleRegimeIds=>{
     const options={presentation,calendar:saved.monthlyDre,year:saved.year,visibleRegimeIds};

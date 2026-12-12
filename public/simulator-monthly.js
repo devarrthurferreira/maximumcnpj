@@ -1,4 +1,4 @@
-import {assessQuarterlyIncomeTaxes,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
+import {assessQuarterlyIncomeTaxes,JAN_SEP_INCOME_TAX_METHOD,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
 import {REPORT_GROUPS} from './simulator-projection.js';
 import {calculateSimulation, draftToInput, postedTaxes, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION, RENTAL_ISS_POLICY_VERSION} from './simulator-engine.js';
 import {sumPosted} from './simulator-decimal.js';
@@ -7,7 +7,7 @@ import {resolveRegimeSelection,requiresSimplesReference} from './regime-selectio
 import {JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
 import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
 
-export const MONTHLY_MODEL_VERSION='1.32.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
+export const MONTHLY_MODEL_VERSION='1.33.0-quarterly-income-tax-lc239-net-revenue-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
 export const MONTHLY_VERSION='REPORT_MONTHS_V1';
 export const MONTHLY_FIELDS=Object.freeze([...REPORT_GROUPS,'serviceRevenueCents']);
 const sum=values=>values.reduce((a,b)=>a+b,0);
@@ -18,7 +18,7 @@ const IRPJ_MONTHLY_FORMULAS={
   'presumed.irBasic':'Movimento da provisão normal: base acumulada do trimestre × 15%, em centavos, menos a provisão anterior.',
   'presumed.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
   'presumed.irTotal':'Movimentos do IRPJ normal e adicional da competência.',
-  'actual.preTax':'Receita da competência menos custos, despesas, encargos e débitos das saídas, mais os créditos de CBS e IBS gerados nas compras e o resultado financeiro.',
+  'actual.preTax':'Receita da competência menos custos, despesas, encargos e débitos das saídas, mais os créditos de CBS e IBS utilizados na competência e o resultado financeiro.',
   'actual.base':'Máximo(0; soma dos resultados com sinal no trimestre); sem ajustes fiscais ou compensações.',
   'actual.irBasic':'Movimento da provisão normal: base positiva acumulada do trimestre × 15%, em centavos, menos a provisão anterior.',
   'actual.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
@@ -47,6 +47,7 @@ const rbt12Explanation=row=>row?.method==='STARTUP_FIRST_BAND'?
   `Soma das 12 receitas mensais de ${row?.startMonth} a ${row?.endMonth}; janela legal do PA de origem${row?.referenceLagMonths===2?', encerrada no mês anterior ao mês precedente ao PA':''}.`;
 /** Capture monthly movements and their cumulative-quarter explanation together. */
 function applyIncomeTaxAssessment(result,container,monthly){
+  const cumulative=container.method===JAN_SEP_INCOME_TAX_METHOD;
   const setMemory=(id,value,label,formula,reason='')=>{
     const item=result.memory.find(entry=>entry.id===id);if(!item)return;
     if(reason){Object.assign(item,{unit:'text',value:'Conferência necessária',availability:'UNAVAILABLE',label,formula:reason});return;}
@@ -62,7 +63,7 @@ function applyIncomeTaxAssessment(result,container,monthly){
     // must not carry a positive IRPJ/CSLL in the refreshed Jan–Set DRE.
     if(available && !monthly && id==='actual' && result.analysisPeriod?.version==='JAN_SEP_V1' &&
        Number.isFinite(regime.dre.preTax) && regime.dre.preTax<=0){
-      check(container.realAnnualLossZero==='JAN_SEP_MANAGERIAL_V1' &&
+      check(cumulative &&
         t.irpjNormalCents===0 && t.irpjAdditionalCents===0 &&
         t.irpjTotalCents===0 && t.csllCents===0,
         'DRE do Lucro Real negativo não concilia: IRPJ e CSLL devem ser zero neste cenário gerencial.');
@@ -75,15 +76,18 @@ function applyIncomeTaxAssessment(result,container,monthly){
       regime.annualProfit=d.netProfit;regime.monthlyProfit=monthly?d.netProfit:null;
       regime.margin=result.annualRevenue>0?d.netProfit/result.annualRevenue:null;
       regime.taxBurden=result.annualRevenue>0?regime.totalTaxes/result.annualRevenue:null;
-      regime.status=container.realAnnualLossZero&&id==='actual'?'Prejuízo acumulado Jan–Set: IRPJ e CSLL zerados no cenário gerencial; isso não cancela imposto trimestral devido.':assessment.status==='PROVISIONAL'?'Provisão trimestral disponível; fechamento incompleto.':id==='actual'?'Estimativa gerencial dos trimestres capturados; sujeita aos ajustes fiscais.':'Trimestres capturados conciliados; simulação sujeita ao enquadramento.';
+      regime.status=cumulative?assessment.reason:assessment.status==='PROVISIONAL'?'Provisão trimestral disponível; fechamento incompleto.':id==='actual'?'Estimativa gerencial dos trimestres capturados; sujeita aos ajustes fiscais.':'Trimestres capturados conciliados; simulação sujeita ao enquadramento.';
     }else{
       // Numeric legacy-shaped fields remain unconfirmed behind available=false.
       // Metadata and memory carry null/unavailable rather than certifying a zero.
       regime.available=false;regime.status=reason;regime.margin=null;regime.taxBurden=null;
     }
-    const baseLabel=monthly?(assessment.scope==='ANNUAL_ADJUSTMENT'?'das apurações ajustadas no ano':'acumulada do trimestre'):'dos trimestres do período';
-    const baseFormula=monthly?'Base acumulada das competências conhecidas do trimestre; receitas e resultados mantêm o sinal antes do mínimo zero.':'Soma das bases finais de cada trimestre capturado, sem somar novamente os acumulados mensais.';
-    const taxFormula=monthly?'Movimento em centavos = provisão cumulativa arredondada − provisão anterior; pode ser negativo em uma reversão.':'Soma dos movimentos mensais em centavos; concilia com os componentes arredondados de cada trimestre.';
+    const baseLabel=cumulative?'do acumulado Jan–Set':monthly?(assessment.scope==='ANNUAL_ADJUSTMENT'?'das apurações ajustadas no ano':'acumulada do trimestre'):'dos trimestres do período';
+    const baseFormula=cumulative?'Base acumulada nas competências incluídas desde janeiro. O piso zero é aplicado após somar os valores com sinal.':monthly?'Base acumulada das competências conhecidas do trimestre; receitas e resultados mantêm o sinal antes do mínimo zero.':'Soma das bases finais de cada trimestre capturado, sem somar novamente os acumulados mensais.';
+    const taxFormula=cumulative?
+      (monthly?'Movimento do mês = provisão acumulada menos provisão anterior. ':'Consolidado gerencial de janeiro a setembro. ')+
+      'IRPJ de 15% e adicional de 10% sobre a base acima de R$ 20.000 por competência incluída. CSLL de 9% sobre a respectiva base.':
+      monthly?'Movimento em centavos = provisão cumulativa arredondada − provisão anterior; pode ser negativo em uma reversão.':'Soma dos movimentos mensais em centavos; concilia com os componentes arredondados de cada trimestre.';
     for(const [suffix,key,label] of [['irBasic','irpjNormalCents','IRPJ normal'],['irAdditional','irpjAdditionalCents','Adicional de IRPJ'],['irTotal','irpjTotalCents','IRPJ total'],['csTotal','csllCents','CSLL']]){
       setMemory(`${id}.${suffix}`,t?.[key]/100,`${label}: ${monthly?'movimento da competência':'total do período'}`,taxFormula,reason);
     }
@@ -223,7 +227,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   });
   const incomeTaxes=assessQuarterlyIncomeTaxes({year:draft.year,basis:'ACTUAL_REPORT_MONTHS',
     regimeIds:regimeSelection.selected.filter(id=>['presumed','actual'].includes(id)),
-    annualLossZeroForReal:analysisPeriod?.version==='JAN_SEP_V1',
+    janSepCumulative:analysisPeriod?.version==='JAN_SEP_V1',
     months:monthlyResults.map(row=>{
       const actual=row.result.regimes.find(regime=>regime.id==='actual');
       const uniform=row.result.incomeTaxAssessment.monthlyAssessments[`${draft.year}-01`].regimes;
@@ -299,7 +303,9 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     memory.push({id:'icms.nfceSales',section:'Apuração de ICMS',label:'Vendas NFC-e classificadas como internas',formula:`${nfceLines} linha(s) identificada(s) pela espécie na coluna D. A UF original do destinatário é preservada; no ICMS, a venda usa a UF da empresa.`,value:nfceBase/100,unit:'currency'});
   }
   warnings.push({code:'actual-months',severity:'info',title:'Valores por competência',detail:`Compras, vendas e serviços seguem cada mês da coluna H.${hasSimples?` O DIFAL de saída permanece desativado. A antecipação das compras respeita as opções de cada regime. ${rbt12Schedule?'A RBT12 de cada competência usa a janela legal do mês de origem. O início de atividade confirmado aplica a proporcionalização ou a primeira faixa, conforme a vigência; meses de atividade sem receita explícita permanecem pendentes.':first.rbt12Source==='NOT_PROVIDED'?'RBT12 não informada; os cenários do Simples permanecem sem cálculo confirmado.':'RBT12 fixa informada para o cenário.'}`:''} ${analysisPeriod?'O consolidado é a soma efetiva de janeiro a setembro. Outubro a dezembro permanecem fora do cálculo; a referência de RBT12 usa seu próprio período legal.':'Total anual é a soma dos meses importados. Meses fora do período não têm dados.'} Não há compensação automática de créditos entre competências.`});
-  warnings.push({code:'monthly-model-scope',severity:'info',title:'Escopo do cálculo por competência',detail:'IRPJ e CSLL acumulam as bases do trimestre; a DRE mensal reconhece a diferença da provisão, inclusive reversões. O limite do adicional é R$ 60.000 por trimestre, sem redução por meses ausentes. Compras/CMV simplificam o custo; o Lucro Real é gerencial, sem estoques, ajustes fiscais ou compensação de prejuízos. Fechamentos incompletos permanecem pendentes.'});
+  if(analysisPeriod)warnings.push({code:'monthly-model-scope',severity:'info',title:'IRPJ e CSLL acumulados de janeiro a setembro',
+    detail:'Simulação gerencial. Cada mês registra a variação da provisão acumulada. O limite do adicional é de R$ 20.000 por competência incluída. O Lucro Real usa o resultado acumulado positivo, sem ajustes fiscais ou estoques. Confira a apuração fiscal separadamente.'});
+  else warnings.push({code:'monthly-model-scope',severity:'info',title:'Escopo do cálculo por competência',detail:'IRPJ e CSLL acumulam as bases do trimestre; a DRE mensal reconhece a diferença da provisão, inclusive reversões. O limite do adicional é R$ 60.000 por trimestre, sem redução por meses ausentes. Compras/CMV simplificam o custo; o Lucro Real é gerencial, sem estoques, ajustes fiscais ou compensação de prejuízos. Fechamentos incompletos permanecem pendentes.'});
   if(incomeTaxes.incomeTaxAssessment.regimes.presumed?.periods.some(period=>(period.lc224?.excessRevenue??0)>0))warnings.push({code:'presumption-increase',severity:'warning',title:'Acréscimo trimestral dos coeficientes de presunção',detail:`No cenário ${draft.year}, o limite da receita bruta é de R$ 5 milhões por ano. A provisão usa R$ 1.250.000 de limite por trimestre, mais o saldo anterior conhecido. ${PRESUMED_INCREASE_FORMULA}`});
   let simplesDiagnostic;
   if(hasSimples){

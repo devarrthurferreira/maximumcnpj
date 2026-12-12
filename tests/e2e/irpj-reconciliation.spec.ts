@@ -32,7 +32,7 @@ async function captureIrpj(page:Page,table:Locator,panel:Locator,info:TestInfo,n
   }
 }
 
-test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e os quatro regimes',async({page},info)=>{
+test('Impostos fica fora da DRE consolidada e conserva a memória acumulada Jan–Set e os quatro regimes',async({page},info)=>{
   const saved:any=irpjQuarterlyFixture(),before=JSON.stringify(saved),writes:string[]=[],errors:string[]=[];
   const presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
   const rows=presentation.irpjReconciliation!.rows;
@@ -75,7 +75,10 @@ test('Impostos fica fora da DRE consolidada e conserva a memória trimestral e o
   await expect(table.locator('[data-dre-row="totalTaxes"] td')).toHaveText(money(actual.totalTaxes));
   await expect(dre.locator('[data-dre-row="netProfit"] td')).toHaveText(money(actual.dre.netProfit));
   await expect(table.locator('[data-dre-row="netProfit"] td')).toHaveText(money(actual.dre.netProfit));
-  await expect(panel.locator('[data-irpj-provisional]')).toHaveCount(0);
+  await expect(panel.locator('[data-irpj-provisional]')).toContainText('3 de 9 competências');
+  await expect(panel).toContainText('ACUMULADO JAN–SET');
+  await expect(panel).toContainText('R$ 20.000 por competência incluída');
+  await expect(panel).not.toContainText('IRPJ normal · 15% por trimestre');
   await captureIrpj(page,table,panel,info,'desktop-1440-impostos');
   const raw=JSON.parse(await downloadText(page,'#export-simulation'));
   expect(raw.result).toEqual(saved.result);expect(raw.monthlyDre).toEqual(saved.monthlyDre);
@@ -101,11 +104,12 @@ test('CSV e impressão distinguem acumulados e movimentos e preservam o regime v
   expect(lines.some(line=>line.startsWith('"DRE";')&&line.includes(';"IRPJ";'))).toBe(false);
   const parts=lines.filter(line=>line.startsWith('"Detalhamento informativo";"Composição do IRPJ";'));
   expect(parts).toHaveLength(2);expect(parts[0]).toContain(';-3000,00;');expect(parts[1]).toContain(';0,00;');
-  expect(csv).toContain('"Movimento de IRPJ no mês";"detail";"BRL";19000,00;-16000,00;0,00;3000,00;');
+  expect(csv).toContain('"Movimento de IRPJ no mês";"detail";"BRL";23000,00;-20000,00;0,00;3000,00;');
   expect(csv).toContain('"Provisão mensal do IRPJ";"Lucro Real";"2025-02";');
   await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
   const printed=page.locator('#dre-print-document'),pages=printed.locator('.dre-final-page');
   await expect(pages).toHaveCount(2);
+  await expect(pages.first()).toContainText('IRPJ e CSLL acumulados de janeiro a setembro');
   await expect(pages.first().locator('thead th')).toHaveText(['Impostos','Lucro Real']);
   await expect(pages.first().locator('[data-dre-row="irpj"] td')).toHaveText('R$ 3.000,00');
   await expect(pages.last().locator('[data-dre-row="irpj"] td')).toHaveText('-R$ 3.000,00');
@@ -113,7 +117,7 @@ test('CSV e impressão distinguem acumulados e movimentos e preservam o regime v
   await expect(printed).toHaveCount(0);
 });
 
-test('captura trimestral ausente e Simples pendente preservam indisponibilidade e total salvo',async({page})=>{
+test('captura da provisão acumulada ausente e Simples pendente preservam indisponibilidade e total salvo',async({page})=>{
   const saved:any=irpjQuarterlyFixture({rbt12:null});
   delete saved.result.incomeTaxAssessment.regimes.presumed;
   const total=saved.result.regimes.find((item:any)=>item.id==='presumed').dre.irpj;
@@ -156,7 +160,9 @@ test('Lucro Presumido exibe os tributos do excesso com a transição da CSLL em 
   const table = taxes.locator(':scope > .dre-tax-table');
   await expect(table.locator('[data-dre-row="irpj"] td').nth(2)).toHaveText('R$ 26.335,55');
   await expect(table.locator('[data-dre-row="csll"] td').nth(2)).toHaveText('R$ 17.182,69');
+  await expect(taxes.locator('[data-actual-expenses-warning]')).toContainText('Despesas operacionais zeradas. Confira a base do IRPJ e da CSLL no Lucro Real.');
   await showDreRegimes(page,['presumed']);
+  await expect(taxes.locator('[data-actual-expenses-warning]')).toHaveCount(0);
   const csv = await downloadText(page,'#export-dre-csv');
   const taxLine = (tax:string) => csv.split('\r\n').find(line=>line.startsWith('"Impostos";"Impostos";"'+tax+'";'));
   expect(taxLine('IRPJ')).toContain(';26335,55;');

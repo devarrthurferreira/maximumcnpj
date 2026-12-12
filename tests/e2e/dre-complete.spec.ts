@@ -42,7 +42,7 @@ test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',a
   for(let visit=0;visit<2;visit++){
     if(visit)await page.reload();
     await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsDebit"] td').nth(3)).toContainText(money(-debit));
-    await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsGenerated"] td').nth(3)).toContainText(money(credit));
+    await expect(page.locator('[data-dre-row="cbsGenerated"],[data-dre-row="cbs.balance"]')).toHaveCount(0);
     await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsUsed"] td').nth(3)).toContainText(money(credit));
     await page.locator('[data-simulation-detail="memory"] > summary').click();
     await expect(page.locator('[data-memory-id="rate.cbs"]')).toContainText(rateLabel);
@@ -53,8 +53,8 @@ test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',a
   const csv=(await downloadText(page,'#export-dre-csv')).text,lines=csv.split('\r\n');
   const cells=(label:string,scope='DRE')=>lines.find(line=>line.startsWith(`"${scope}";`)&&line.includes(label))!.split(';').slice(5,9);
   expect(cells('Débito de CBS')).toEqual(['0,00',...[-hybridDebit,-debit,-debit].map(value=>value.toFixed(2).replace('.',','))]);
-  expect(cells('Crédito de CBS gerado nas compras')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
-  expect(cells('Crédito de CBS utilizado na apuração','Detalhamento informativo')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
+  expect(cells('Crédito CBS utilizado')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
+  expect(csv).not.toMatch(/Saldo credor potencial de (CBS|IBS)|Crédito não utilizado/i);
   expect(lines.find(line=>line.startsWith('"Memória";')&&line.includes('CBS de saída'))!.split(';')[4]).toBe('10,40');
   const exported=JSON.parse((await downloadText(page,'#export-simulation')).text);
   expect(exported.engineInput).toEqual(saved.engineInput);expect(exported.result).toEqual(saved.result);expect(exported.monthlyDre).toEqual(saved.monthlyDre);
@@ -136,7 +136,7 @@ test('DRE única conserva composição, escolhas, exportação e impressão anua
   const saved=fixture();saved.result.regimes[0].dre.netProfit=123456.78;saved.result.regimes[0].annualProfit=123456.78;
   await open(page,saved);
   await expect(page.locator('.dre-complete > .dre-table-wrap > table')).toHaveCount(1);await expect(page.locator('.dre-complete > .dre-table-wrap > table > tbody')).toHaveCount(1);
-  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(54);
+  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(50);
   await expect(page.locator('[data-revenue-reconciliation="dre"] table')).toHaveCount(1);await expect(page.locator('[data-revenue-reconciliation="dre"] [data-dre-row]')).toHaveCount(5);
   await expect(page.locator('[data-revenue-reconciliation="dre"] [data-revenue-unavailable]')).toContainText('projeção histórica');
   await expect(page.locator('.dre-complete details,.dre-section-row')).toHaveCount(0);
@@ -368,8 +368,9 @@ test('crédito de ICMS fica no quadro final em anual, mensal, CSV e PDF sem alte
   const before=JSON.stringify(saved),writes:string[]=[],errors:string[]=[];
   const money=(value:number)=>value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' ');
   const keys=['icms.debit','icms.potential','icms.purchaseCredit','icms.returnCredit','icms.used','icms.due','icms.balance'];
-  const omitted=['cbs.potential','cbs.used','ibs.potential','ibs.used'];
-  const retained=['cbs.debit','cbs.due','cbs.balance','ibs.debit','ibs.due','ibs.balance','cbsUsed','ibsUsed'];
+  const memoryOnly=['cbs.potential','cbs.used','ibs.potential','ibs.used'];
+  const omitted=[...memoryOnly,'cbs.balance','ibs.balance','cbsGenerated','ibsGenerated'];
+  const retained=['cbs.debit','cbs.due','ibs.debit','ibs.due','cbsUsed','ibsUsed'];
   page.on('pageerror',error=>errors.push(error.message));page.on('request',request=>{if(request.url().includes('/api/')&&!['GET','HEAD'].includes(request.method()))writes.push(request.method());});
   await open(page,saved);await page.locator('#dre-regime').selectOption('actual');
   const section=page.locator('#dre-demonstrativo [data-icms-reconciliation="dre"]');
@@ -426,7 +427,7 @@ test('crédito de ICMS fica no quadro final em anual, mensal, CSV e PDF sem alte
   await expect(page.locator('[data-dre-summary="result"]')).toHaveText(money(january('netProfit')));
   await page.setViewportSize({width:1440,height:1100});await page.locator('#dre-report-period').selectOption('complete');
   const csv=(await downloadText(page,'#export-dre-csv')).text.split('\r\n'),scope='Apuração do crédito de ICMS';
-  for(const key of omitted){
+  for(const key of memoryOnly){
     const captured=saved.result.memory.find(row=>row.id===key)!;
     expect(csv.filter(row=>row.includes('"Detalhamento informativo";')).some(row=>row.includes(`"${captured.label}"`))).toBe(false);
     expect(csv.some(row=>row.startsWith('"Memória";')&&row.includes(`"${captured.label}"`))).toBe(true);
@@ -439,7 +440,7 @@ test('crédito de ICMS fica no quadro final em anual, mensal, CSV e PDF sem alte
     const printed=page.locator('#dre-print-document');await expect(printed.locator('[data-icms-reconciliation="dre"]')).toHaveCount(count);
     for(const key of omitted){
       await expect(printed.locator(`[data-dre-row="${key}"]`)).toHaveCount(0);
-      await expect(printed.locator(`[data-report-memory="${key}"]`)).toHaveCount(1);
+      await expect(printed.locator(`[data-report-memory="${key}"]`)).toHaveCount(memoryOnly.includes(key)?1:0);
     }
     for(const key of retained)await expect(printed.locator(`[data-dre-row="${key}"]`)).toHaveCount(count);
     for(const key of keys)await expect(printed.locator(`[data-dre-row="${key}"]`)).toHaveCount(count);

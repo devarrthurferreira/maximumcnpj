@@ -1,4 +1,25 @@
-# IRPJ e CSLL: apuração trimestral e movimentos mensais
+# IRPJ e CSLL na comparação gerencial
+
+## Janeiro a setembro na v0.72.0
+
+As novas simulações com janela fixa de janeiro a setembro usam o método `JAN_SEP_CUMULATIVE_PROVISION`. O objetivo é comparar os regimes sobre o mesmo período. Esse cenário gerencial não substitui a apuração fiscal trimestral nem a opção anual com estimativas do Lucro Real.
+
+| Parcela | Cálculo acumulado |
+| --- | --- |
+| Base do Lucro Real | Soma dos resultados antes do IRPJ e da CSLL com seus sinais. Se a soma for negativa, a base é zero. |
+| Base do Lucro Presumido | Vendas e serviços líquidos dos débitos de CBS e IBS da atividade, ponderados pelos coeficientes próprios de cada tributo. Aplica-se o piso zero à soma das atividades. Acrescentam-se as receitas financeiras e os acréscimos de presunção já calculados por trimestre. |
+| IRPJ normal | 15% da base acumulada do IRPJ |
+| Adicional de IRPJ | 10% da parcela da base acumulada que exceder R$ 20.000 por competência incluída, até R$ 180.000 nos nove meses |
+| CSLL | 9% da base acumulada da CSLL |
+| Movimento do mês | Provisão acumulada atual menos a provisão acumulada anterior. Diferenças negativas revertem provisões da simulação. |
+
+O sistema arredonda cada componente acumulado uma vez, em centavos. A mudança de trimestre mantém a provisão anterior. Um mês de prejuízo pode reduzir o resultado acumulado até zerar IRPJ e CSLL no Real. Isso preserva os valores demonstrados nos meses anteriores e evita atribuir a eles informação que só surgiu depois.
+
+A lista de períodos trimestrais documenta os dados de origem e os acréscimos dos coeficientes. O quadro de impostos usa a provisão acumulada, sem somar os tributos de cada trimestre. Um relatório com menos de nove competências mostra uma provisão parcial, usando somente os meses incluídos. O cálculo de uma simulação fora dessa janela mantém o método trimestral. Versões salvas usam a regra capturada.
+
+Por exemplo, uma empresa com lucro de R$ 100.000 no primeiro trimestre e prejuízo de R$ 80.000 no segundo tem R$ 20.000 no acumulado de junho. Nesse cenário, o IRPJ acumulado é R$ 3.000 e a CSLL é R$ 1.800. As reversões da simulação não cancelam tributos devidos em apurações fiscais anteriores.
+
+Referências para distinguir a simulação da apuração fiscal incluem a [Lei 9.249/1995, art. 3º](https://www.planalto.gov.br/ccivil_03/leis/l9249.htm) e a [Lei 9.430/1996, arts. 1º e 2º](https://www.planalto.gov.br/ccivil_03/leis/l9430compilada.htm).
 
 ## Receita das atividades na v0.65.0
 

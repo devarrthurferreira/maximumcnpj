@@ -323,7 +323,7 @@ class Report:
             sections += [('Evolução mês a mês', 'Série por competência, variação e margens.')]
         sections += [('Impostos' if self.model.compact_statement else 'Tributos, encargos e créditos',
                       'Valores capturados e detalhamento do IRPJ.'),
-                     ('Conferência dos créditos', 'Débitos, créditos utilizados e saldos potenciais.'),
+                     ('Conferência dos créditos', 'Débitos, créditos utilizados e valores a recolher.'),
                      ('Receitas e compras na origem', 'Composição documental e conciliação com a DRE.')]
         if self.model.period != 'annual':
             sections += [('DRE mensal por regime', 'Anexo de contas por competência e cenário.')]
@@ -558,15 +558,18 @@ class Report:
                            'A receita é sempre a do mesmo regime e período.' if m.compact_statement else
                            'O ICMS desta tabela já é líquido do crédito utilizado.')))
         self.irpj_reconciliation()
-        self.title('Conferência dos créditos', 'Débito - crédito utilizado = valor a recolher. Crédito potencial - utilizado = saldo potencial.')
+        self.title('Conferência dos créditos', 'Débito - crédito utilizado = valor a recolher.')
         for tax in ('cbsIbs', 'icms') if m.compact_statement else ('cbs', 'ibs', 'icms'):
             tax_label = 'CBS/IBS' if tax == 'cbsIbs' else tax.upper()
             self.add(self.p(tax_label, 'h2'))
-            definitions = [('debit', 'Débito'), ('potential', 'Crédito potencial'), ('used', 'Crédito utilizado'),
-                           ('due', 'Valor líquido a recolher'), ('balance', 'Saldo credor potencial')]
+            definitions = [('debit', 'Débito'), ('used', 'Crédito utilizado'), ('due', 'Valor líquido a recolher')]
+            if tax == 'icms':
+                definitions.insert(1, ('potential', 'Crédito potencial'))
+                definitions.append(('balance', 'Saldo credor potencial'))
             rows = [[label] + [self.number(m.credit(tax, regime, field), bold=field == 'due') for regime in m.regimes] for field, label in definitions]
             self.add(self.table(['Apuração de ' + tax_label] + [row['name'] for row in m.regimes], rows,
-                                [177] + [(WIDTH - 177) / len(m.regimes)] * len(m.regimes), highlights=[3], small=True))
+                                [177] + [(WIDTH - 177) / len(m.regimes)] * len(m.regimes),
+                                highlights=[i for i, (field, _) in enumerate(definitions) if field == 'due'], small=True))
         if m.compact_statement and any('icmsAnticipation' in regime['dre'] for regime in m.regimes):
             self.add(self.p('Antecipação de ICMS', 'h2'))
             self.add(self.table(['Conferência - já incluída nos tributos'] + [row['name'] for row in m.regimes],
@@ -575,12 +578,10 @@ class Report:
                 [177] + [(WIDTH - 177) / len(m.regimes)] * len(m.regimes), small=True))
             self.add(self.p('A antecipação é uma obrigação tributária, não um crédito. Este quadro confere o valor já incluído '
                             'uma vez no total de tributos e no resultado; não soma nem compensa novamente.', 'small'))
-        balance_note = ('O saldo de CBS e IBS corresponde aos créditos gerados nas compras que ainda não foram '
-                        'utilizados na apuração. A DRE já reconhece o crédito gerado no custo das compras.'
-                        if m.generated_purchase_credits else
-                        'Saldo credor potencial é informativo: não aumenta o lucro nem representa restituição automática.')
-        self.add(self.note('Os créditos são exibidos somente quando aplicáveis ao regime e conciliados com a versão salva. '
-                           + balance_note))
+        credit_note = ('Nesta emissão anterior, o custo das compras considera o crédito gerado de CBS e IBS. '
+                       'O imposto considera apenas o crédito utilizado.' if m.generated_purchase_credits else
+                       'Somente o crédito utilizado de CBS e IBS reduz o custo das compras.')
+        self.add(self.note(credit_note + ' O saldo credor potencial de ICMS é informativo.'))
         icms = m.result.get('credits', {}).get('icms', {})
         # Duplicate memory identifiers cannot silently override one another.
         origins = {}

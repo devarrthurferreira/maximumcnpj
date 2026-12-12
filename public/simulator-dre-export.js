@@ -124,8 +124,8 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     if(Number.isFinite(rates.reduction))textLine(['Redução aplicada às alíquotas de saída',percentage(rates.reduction)]);
     if(rates.combined===null)for(const rate of rates.monthly||[])textLine(['CBS/IBS por competência',rate.sourceMonth,`CBS ${percentage(rate.cbs)} + IBS ${percentage(rate.ibs)} = CBS/IBS ${percentage(rate.combined)}`]);
   }
-  const quarterlyIrpj=presentation.irpjReconciliation?.version==='IRPJ_RECONCILIATION_V2';
-  textLine(['Arredondamento', quarterlyIrpj?'IRPJ e CSLL: bases sem arredondamento intermediário; provisões fechadas por componente em centavos (metade para cima). Movimentos mensais são diferenças dessas provisões. Demais valores preservam a precisão capturada.':`Exibição com duas casas decimais; a soma dos meses exibidos pode diferir por centavos do ${fixed?'consolidado Jan–Set':'total anual'} preservado.`]);
+  const provisionedIrpj=presentation.irpjReconciliation?.version==='IRPJ_RECONCILIATION_V2';
+  textLine(['Arredondamento', provisionedIrpj?'IRPJ e CSLL: bases sem arredondamento intermediário; provisões fechadas por componente em centavos (metade para cima). Movimentos mensais são diferenças dessas provisões. Demais valores preservam a precisão capturada.':`Exibição com duas casas decimais; a soma dos meses exibidos pode diferir por centavos do ${fixed?'consolidado Jan–Set':'total anual'} preservado.`]);
   const coverage=dreReportCoverage(presentation);
   textLine(['Cobertura dos relatórios',coverage.label,coverage.detail]);
   if(coverage.actual)textLine(['Competências de origem',coverage.sourceMonths.join(', ')]);
@@ -149,11 +149,11 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   if (presentation.revenueReconciliation?.note) textLine(['Fechamento da receita',presentation.revenueReconciliation.note]);
   if (presentation.icmsReconciliation?.note) textLine(['Critério do crédito de ICMS',presentation.icmsReconciliation.note]);
   if (presentation.irpjReconciliation?.note) textLine(['Critério do IRPJ',presentation.irpjReconciliation.note]);
-  if(quarterlyIrpj){
+  if(provisionedIrpj){
     textLine(['Ponte do IRPJ','Normal + adicional = provisão acumulada. Provisão acumulada − provisão anterior = movimento na DRE. A memória não deve ser somada novamente.']);
     for(const regime of regimes){
       const frames=presentation.irpjReconciliation.frames?.[regime.id];
-      if(frames?.period?.available)textLine(['Fechamento do IRPJ',regime.name,frames.period.closed?'Períodos confirmados':'Provisão parcial; fechamento indisponível',frames.period.reason]);
+      if(frames?.period?.available)textLine(['Fechamento do IRPJ',regime.name,frames.period.closed?'Períodos confirmados':presentation.irpjReconciliation.cumulativeJanSep?'Provisão parcial de janeiro a setembro':'Provisão parcial; fechamento indisponível',frames.period.reason]);
       for(const [index,state] of (frames?.months||[]).entries())if(state.available&&state.status==='PROVISIONAL')textLine([
         'Provisão mensal do IRPJ',regime.name,presentation.months?.[index]?.sourceMonth||presentation.months?.[index]?.period||MONTHS[index],state.reason]);
     }

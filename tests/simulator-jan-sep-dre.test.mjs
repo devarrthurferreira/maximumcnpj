@@ -83,7 +83,8 @@ test('prejuízo consolidado do Lucro Real zera IRPJ/CSLL na DRE, impostos e expo
   assert.equal(actual.available,true);assert(actual.dre.preTax<0,'A fixture deve apresentar prejuízo antes dos tributos.');
   assert.equal(actual.dre.irpj,0);assert.equal(actual.dre.csll,0);
   near(actual.dre.netProfit,actual.dre.preTax);
-  assert.equal(input.result.incomeTaxAssessment.realAnnualLossZero,'JAN_SEP_MANAGERIAL_V1');
+  assert.equal(input.result.incomeTaxAssessment.method,'JAN_SEP_CUMULATIVE_PROVISION');
+  assert.equal(input.result.incomeTaxAssessment.realAnnualLossZero,undefined);
   assert.equal(tax(input.presentation,'irpj').values.actual,0);
   assert.equal(tax(input.presentation,'csll').values.actual,0);
   near(row(input.presentation,'resultBeforeIncomeTaxes').values.actual,actual.dre.preTax);
@@ -101,6 +102,31 @@ test('prejuízo consolidado do Lucro Real zera IRPJ/CSLL na DRE, impostos e expo
   assert.match(html,/data-tax-row="irpj"/);
   assert.match(csv,/"IRPJ";"line";"BRL";0,00/);
   assert.deepEqual(input,before);
+});
+
+test('a memória gerencial mantém a provisão anterior ao mudar de trimestre e fecha somente com nove competências',()=>{
+  const input=fixture(),memory=input.presentation.irpjReconciliation;
+  assert.equal(memory.cumulativeJanSep,true);
+  assert.match(input.calendar.rounding,/componente acumulado de janeiro a setembro/);
+  for(const id of ['presumed','actual']){
+    const values=key=>row(input.presentation,key).monthlyValues[id];
+    assert.deepEqual(values('irpjAdditionalLimit'),[20000,40000,60000,80000,100000,120000,140000,160000,180000]);
+    assert.deepEqual(values('irpjPreviousProvision'),[0,...values('irpjTotalAssessed').slice(0,-1)]);
+    assert.equal(row(input.presentation,'irpjPreviousProvision').values[id],0);
+    near(sum(values('irpjCurrentMovement')),tax(input.presentation,'irpj').values[id]);
+    near(sum(tax(input.presentation,'csll').monthlyValues[id]),tax(input.presentation,'csll').values[id]);
+    assert.equal(memory.frames[id].period.closed,true);
+    assert.equal(memory.frames[id].period.scope,'PERIOD');
+    assert(memory.frames[id].months.every((frame,i)=>frame.scope==='JAN_SEP'&&frame.closed===(i===8)));
+  }
+  const partial=fixture({selectedMonths:['2026-01','2026-04','2026-09']});
+  assert.equal(partial.presentation.irpjReconciliation.frames.actual.period.closed,false);
+  assert.deepEqual(row(partial.presentation,'irpjAdditionalLimit').monthlyValues.actual,[20000,40000,60000]);
+  assert.match(renderAnnualDre(partial),/data-irpj-provisional/);
+  const historical=fixture({legacy:true});
+  assert.match(renderAnnualDre(historical),/CONFERÊNCIA DO IRPJ · TRIMESTRAL/);
+  assert.match(buildDreCsv(historical),/IRPJ normal · 15% por trimestre/);
+  assert.doesNotMatch(historical.calendar.rounding,/componente acumulado de janeiro a setembro/);
 });
 
 test('DRE V4 contém nove competências e conserva RBT12 própria, resultados e devoluções capturados',()=>{

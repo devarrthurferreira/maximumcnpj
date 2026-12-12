@@ -95,8 +95,10 @@ test('devoluções maiores que vendas mantêm receita negativa, mostram débito 
   assert.equal(out.result.annualRevenue,-1500);assert(out.result.regimes.every(row=>row.available));
   const regime=out.result.regimes.find(row=>row.id==='actual');
   assert.equal(regime.dre.revenue,-1500);assert.equal(regime.dre.cmv,-2000);
-  // Compras interestaduais geram (2.000 − 240) × 10,50% mesmo sem débito nas vendas.
-  assert.equal(Math.round(regime.dre.netProfit*100),-331520);
+  // Sem débito no mês, o valor potencial de (2.000 − 240) × 10,50% não reduz o custo.
+  assert.equal(Math.round((out.result.credits.cbs.potential+out.result.credits.ibs.potential)*100),18480);
+  assert.equal(regime.dre.grossProfit,-3500);
+  assert.equal(regime.dre.netProfit,-3500);
   assert.equal(regime.dre.cbsUsed+regime.dre.ibsUsed,0);
   assert.equal(regime.dre.icmsUsed,0);assert.equal(regime.dre.icmsBalance,240);
   assert(out.result.warnings.some(row=>row.code==='icms-return-debit-floor'));

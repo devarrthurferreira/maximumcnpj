@@ -1,5 +1,13 @@
 # Histórico de alterações
 
+## [0.72.0] - 2026-12-12
+
+- Calcula o IRPJ e a CSLL de janeiro a setembro no acumulado gerencial por regime. O adicional considera R$ 20.000 por competência incluída. As provisões mensais reconhecem somente a variação acumulada, inclusive ao mudar de trimestre. No Real, prejuízo acumulado mantém os dois tributos zerados.
+- Preserva a memória de apuração anterior, a regra de acréscimo dos coeficientes de presunção e os demais períodos de simulação. Sinaliza despesas operacionais zeradas ao conferir o Lucro Real.
+- Limita os créditos que reduzem as compras na DRE ao valor utilizado por tributo, regime e competência. Alinha o lucro bruto, o resultado operacional e a base simulada do Lucro Real com esse critério.
+- Remove o cálculo e a linha de crédito não utilizado de CBS/IBS do simulador, do PDF, da impressão e do CSV. Mantém as alíquotas, o ICMS e o ISS do Híbrido e o tratamento do ICMS nos demais regimes.
+- Identifica o critério de custo das DREs históricas e preserva os valores das emissões. A atualização não substitui publicações em lote.
+
 ## [0.71.0] - 2026-12-12
 
 - Concilia, por regime e competência, débitos, créditos gerados, valores utilizados e saldo de CBS/IBS. Quando há excedente, discrimina as duas parcelas do crédito nas compras sem duplicar o custo ou abater o saldo novamente no quadro de impostos.

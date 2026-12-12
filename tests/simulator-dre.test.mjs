@@ -36,8 +36,9 @@ test('apresentação preserva linhas e resultados, sem mutar entradas ou recalcu
   near(find(p,key).monthlyValues[r.id][0],expected);
  }
  for(const tax of ['cbs','ibs']){
-  assert.deepEqual(p.details.find(group=>group.key===tax+'Credits').rows.map(row=>row.key),[tax+'.debit',tax+'Used',tax+'.due',tax+'.balance']);
-  for(const field of ['potential','used'])assert.equal(find(p,tax+'.'+field),undefined);
+  assert.deepEqual(p.details.find(group=>group.key===tax+'Credits').rows.map(row=>row.key),[tax+'.debit',tax+'.due']);
+  for(const field of ['potential','used','balance'])assert.equal(find(p,tax+'.'+field),undefined);
+  assert.equal(allRows(p).filter(item=>item.key===tax+'Used').length,1);
  }
  assert.deepEqual(p.report.memory,input.result.memory);
  for(const row of allRows(p)){assert.equal(row.monthlyValues.actual.length,12);assert(Array.isArray(row.notes));assert(Array.isArray(row.sourceRefs));}
@@ -209,7 +210,7 @@ test('subtotais conciliam uma única vez CMV, pessoal, créditos, DIFAL e tribut
  assert.equal(find(p,'grossMargin'),undefined);
  for(const r of input.result.regimes){const d=r.dre;
   near(find(p,'revenueDeductions').values[r.id],d.netRevenue-d.revenue);
-  near(find(p,'cmvNetCredits').values[r.id],d.cmv+d.cbsGenerated+d.ibsGenerated);
+  near(find(p,'cmvNetCredits').values[r.id],d.cmv+d.cbsUsed+d.ibsUsed);
   near(find(p,'operatingExpenses').values[r.id],d.personnel+d.administrative+d.rent+d.cards);
   near(find(p,'incomeTaxes').values[r.id],d.irpj+d.csll);
   near(find(p,'totalTaxes').values[r.id],r.totalTaxes);

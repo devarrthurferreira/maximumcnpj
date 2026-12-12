@@ -30,9 +30,9 @@ function cell(row,column,{presentation,showPercent,highlightId}){
 function tableRow(row,columns,options){
   const total=TOTALS.has(row.key),kind=row.kind||'line';
   const irpjComponent=['irpjBasic','irpjAdditional'].includes(row.key);
-  const quarterly=options.presentation?.irpjReconciliation?.version==='IRPJ_RECONCILIATION_V2';
+  const provisioned=options.presentation?.irpjReconciliation?.version==='IRPJ_RECONCILIATION_V2';
   const taxRow=options.rowContext==='taxes';
-  const note=options.presentation?.statement?.layout==='FINAL_TWO_PAGES_V1'?'':row.key==='irpj'?`<small class="dre-irpj-total-note">${taxRow?'Normal e adicional incluídos; confira a memória abaixo.':quarterly?'No mês: provisão acumulada menos provisão anterior. Normal e adicional já incluídos.':'Normal e adicional já incluídos neste valor.'}</small>`:
+  const note=options.presentation?.statement?.layout==='FINAL_TWO_PAGES_V1'?'':row.key==='irpj'?`<small class="dre-irpj-total-note">${taxRow?'Normal e adicional incluídos; confira a memória abaixo.':provisioned?'No mês: provisão acumulada menos provisão anterior. Normal e adicional já incluídos.':'Normal e adicional já incluídos neste valor.'}</small>`:
     row.key==='taxesDeduction'&&row.informative?'<small class="dre-composition-label">Conferência · já deduzido nos grupos acima</small>':row.kind==='detail'&&!irpjComponent?'<small class="dre-composition-label">Composição</small>':'';
   const label=taxRow||options.presentation?.statement?.version==='DRE_STATEMENT_V1'&&options.rowContext==='dre'&&row.key==='irpj'?row.label:irpjRowLabel(row,options.presentation,columns.some(column=>column.mode==='month'));
   const denominator=taxRow&&row.unit==='percent'?row.key==='taxBurden'?'Total de impostos sobre a receita total utilizada':'Resultado sobre a receita total utilizada':null;
@@ -104,7 +104,12 @@ function icmsReconciliation({presentation,columns,showPercent,summaryColumn=null
 function irpjReconciliation({presentation,columns,showPercent}){
   const reconciliation=presentation.irpjReconciliation;
   if(!['IRPJ_RECONCILIATION_V1','IRPJ_RECONCILIATION_V2'].includes(reconciliation?.version)||!reconciliation.rows?.length)return '';
-  const quarterly=reconciliation.version==='IRPJ_RECONCILIATION_V2';
+  const provisioned=reconciliation.version==='IRPJ_RECONCILIATION_V2';
+  const cumulative=reconciliation.cumulativeJanSep&&columns.some(column=>['presumed','actual'].includes(column.id));
+  const title=cumulative?' · ACUMULADO JAN–SET':provisioned&&!reconciliation.cumulativeJanSep?' · TRIMESTRAL':'';
+  const actualNote=cumulative&&columns.some(column=>column.id==='actual')?
+    ' No Lucro Real, a base é a soma dos resultados antes dos tributos, incluindo prejuízos. Se o acumulado for zero ou negativo, IRPJ e CSLL acumulados ficam zerados.':'';
+  const method=cumulative?`<p class="dre-irpj-method">${esc(reconciliation.note+actualNote)}</p>`:'';
   const reasons=new Set();
   for(const row of reconciliation.rows)for(const column of columns){
     if(readDreValue(row,column)!==null||irpjIncludedInDas(presentation,row,column))continue;
@@ -119,14 +124,14 @@ function irpjReconciliation({presentation,columns,showPercent}){
   const monthly=columns.some(column=>column.mode==='month');
   const states=new Set();
   let annualAdjustment=false;
-  if(quarterly)for(const column of columns){
+  if(provisioned)for(const column of columns){
     const frames=reconciliation.frames?.[column.id],state=column.mode==='month'?frames?.months?.[column.month]:frames?.period;
     if(!state?.available)continue;
     const regime=presentation.regimes.find(item=>item.id===column.id)?.name||column.id;
-    if(state.status==='PROVISIONAL')states.add(`${regime}: provisão parcial; fechamento indisponível. ${state.reason}`);
+    if(state.status==='PROVISIONAL')states.add(cumulative?state.reason||'Provisão parcial. Confira as competências incluídas.':`${regime}: provisão parcial; fechamento indisponível. ${state.reason}`);
     if(state.scope==='ANNUAL_ADJUSTMENT')annualAdjustment=true;
   }
-  return `<section class="dre-irpj-reconciliation" data-irpj-reconciliation="dre" data-irpj-version="${esc(reconciliation.version)}" data-irpj-period="${monthly?'monthly':'annual'}" aria-label="${esc(reconciliation.label)}"><header><span class="eyebrow">CONFERÊNCIA DO IRPJ${quarterly?' · TRIMESTRAL':''}</span><h3>${esc(reconciliation.label)}</h3></header>${presumptionNote?`<p class="dre-irpj-method">${esc(presumptionNote)}</p>`:''}${annualAdjustment?'<p class="dre-irpj-method" data-irpj-annual-adjustment>Ajuste anual de presunção: as bases abrangem os trimestres recalculados; a provisão anterior reúne o valor já reconhecido até novembro.</p>':''}${table({presentation,columns,showPercent:false,rows:reconciliation.rows,label:'Base, limite e cálculo do IRPJ por regime e período',className:'dre-irpj-table',indicatorLabel:'Conferência do IRPJ'})}${includesDas?'<p class="dre-irpj-das-note">No DAS: o IRPJ já integra o Simples. Não há outra parcela a somar nesta DRE.</p>':''}${states.size?`<p class="dre-irpj-unavailable" data-irpj-provisional>${[...states].map(esc).join(' ')}</p>`:''}${reasons.size?`<p class="dre-irpj-unavailable" data-irpj-unavailable>${[...reasons].map(esc).join(' ')}</p>`:''}<p class="dre-irpj-note">${quarterly?'Normal + adicional = IRPJ acumulado. Acumulado − provisão anterior = movimento reconhecido na DRE. Movimento negativo é reversão de provisão; não é restituição automática.':'A base dentro do limite e a base excedente explicam a base do IRPJ. Somente o excedente recebe o adicional. Normal + adicional = IRPJ total apurado.'}</p></section>`;
+  return `<section class="dre-irpj-reconciliation" data-irpj-reconciliation="dre" data-irpj-version="${esc(reconciliation.version)}" data-irpj-period="${monthly?'monthly':'annual'}" aria-label="${esc(reconciliation.label)}"><header><span class="eyebrow">CONFERÊNCIA DO IRPJ${title}</span><h3>${esc(reconciliation.label)}</h3></header>${method}${presumptionNote?`<p class="dre-irpj-method">${esc(presumptionNote)}</p>`:''}${annualAdjustment?'<p class="dre-irpj-method" data-irpj-annual-adjustment>Ajuste anual de presunção: as bases abrangem os trimestres recalculados; a provisão anterior reúne o valor já reconhecido até novembro.</p>':''}${table({presentation,columns,showPercent:false,rows:reconciliation.rows,label:'Base, limite e cálculo do IRPJ por regime e período',className:'dre-irpj-table',indicatorLabel:'Conferência do IRPJ'})}${includesDas?'<p class="dre-irpj-das-note">No DAS: o IRPJ já integra o Simples. Não há outra parcela a somar nesta DRE.</p>':''}${states.size?`<p class="dre-irpj-unavailable" data-irpj-provisional>${[...states].map(esc).join(' ')}</p>`:''}${reasons.size?`<p class="dre-irpj-unavailable" data-irpj-unavailable>${[...reasons].map(esc).join(' ')}</p>`:''}<p class="dre-irpj-note">${provisioned?'Normal + adicional = IRPJ acumulado. Acumulado − provisão anterior = movimento reconhecido na DRE. Movimento negativo é reversão de provisão; não é restituição automática.':'A base dentro do limite e a base excedente explicam a base do IRPJ. Somente o excedente recebe o adicional. Normal + adicional = IRPJ total apurado.'}</p></section>`;
 }
 function finalReconciliations(options){return options.presentation.taxStatement?revenueReconciliation(options):irpjReconciliation(options)+revenueReconciliation(options)+icmsReconciliation(options);}
 
@@ -135,19 +140,28 @@ function consumptionBaseDetails(presentation,columns,showPercent){
   if(!row||!columns.some(column=>column.id!=='pure'))return '';
   const details=presentation.taxStatement.consumptionDetails||[];
   const notes=[...row.notes];
-  if(details.length)notes.push('D menos C é o imposto do período. O crédito não utilizado é a diferença entre o gerado e o utilizado. A simulação não transfere saldos automaticamente entre meses.');
+  if(details.length)notes.push('O imposto do período é o débito menos o crédito utilizado. A simulação limita o crédito ao débito de cada tributo na competência.');
   if(columns.some(column=>column.id==='hybrid')&&presentation.taxStatement.hybridBasisNote)notes.push(presentation.taxStatement.hybridBasisNote);
   if(columns.some(column=>column.id==='presumed')&&presentation.taxStatement.presumedRevenueNote)notes.push(presentation.taxStatement.presumedRevenueNote);
   return `<section><h3>Base de cálculo de CBS/IBS</h3><p>${esc(notes.join(' '))}</p>${table({presentation,columns,showPercent,rows:[row,...details],label:'Base gerencial de CBS/IBS por regime'})}</section>`;
 }
+function actualExpensesWarning(presentation,columns,print=false){
+  const warning=presentation.report?.warnings?.find(item=>item.code==='actual-expenses-zero');
+  if(!warning||!columns.some(column=>column.id==='actual'))return '';
+  return print?`<strong data-actual-expenses-warning>${esc(warning.detail)}</strong>`:
+    `<p class="sim-difal-warning" data-actual-expenses-warning role="status">${esc(warning.detail)}</p>`;
+}
+function incomeTaxNote(presentation,columns){
+  return columns.some(column=>['actual','presumed'].includes(column.id))?esc(presentation.taxStatement?.incomeTaxNote):'';
+}
 /** A separate sibling statement; amounts and signs come directly from captured presentation rows. */
 function taxStatement({presentation,columns,showPercent=false,sourceMonth=null,screen=false,year=null,controls=''}){
   const statement=presentation.taxStatement;
-  if(statement?.version!=='DRE_TAX_STATEMENT_V1'||!statement.rows?.length)return '';
+  if(statement?.version!=='DRE_TAX_STATEMENT_V1'||!statement.rows?.length)return actualExpensesWarning(presentation,columns);
   const monthly=columns.some(column=>column.mode==='month'),count=new Set(columns.map(column=>column.id)).size;
   const period=monthly?'Valores por competência':fixedPeriod(presentation)?'Consolidado Jan–Set':'Consolidado do período';
   const partialWarning=presentation.report?.warnings?.find(item=>item.code==='analysis-partial-sectors');
-  return `<section${screen?' id="tax-demonstrativo"':''} class="${screen?'card ':''}sim-dre dre-complete dre-tax-statement${screen?' dre-visual dre-fixed-complete':''}" data-tax-statement="${esc(statement.version)}" data-tax-period="${monthly?'monthly':'annual'}"${screen?` data-dre-visible-count="${count}" style="--dre-visible-count:${Math.max(1,count)};--dre-table-min-width:${260+count*165}px"`:''} aria-label="Impostos do período"><header class="dre-tax-heading"><div><span class="eyebrow">APURAÇÃO DOS TRIBUTOS</span><h2>${esc(statement.label||'Impostos')}</h2><p>${esc(period)}${year?' · cenário '+esc(year):''} · mesmos regimes da DRE</p></div></header>${controls}${statementRate(presentation,sourceMonth)}${partialWarning?`<p class="sim-difal-warning" data-partial-dre-warning role="status"><strong>${esc(partialWarning.title)}:</strong> ${esc(partialWarning.detail)}</p>`:''}<p class="dre-tax-legend"><strong>D = débito · C = crédito utilizado.</strong> Valores positivos indicam impostos devidos e negativos indicam estornos. Percentuais sobre a receita total utilizada no mesmo regime e período. — indica indisponível.</p>${table({presentation,columns,showPercent,rows:statement.rows,rowContext:'taxes',indicatorLabel:'Impostos',label:'Impostos por regime e período',className:'dre-tax-table'})}${`<details class="dre-tax-details"><summary>Conferir cálculo dos impostos e créditos</summary>${consumptionBaseDetails(presentation,columns,showPercent)}${irpjReconciliation({presentation,columns,showPercent})}${icmsReconciliation({presentation,columns,showPercent})}${appliedCredits(presentation,columns)}${screen?simplesDiagnostic(presentation,sourceMonth):''}</details>`}</section>`;
+  return `<section${screen?' id="tax-demonstrativo"':''} class="${screen?'card ':''}sim-dre dre-complete dre-tax-statement${screen?' dre-visual dre-fixed-complete':''}" data-tax-statement="${esc(statement.version)}" data-tax-period="${monthly?'monthly':'annual'}"${screen?` data-dre-visible-count="${count}" style="--dre-visible-count:${Math.max(1,count)};--dre-table-min-width:${260+count*165}px"`:''} aria-label="Impostos do período"><header class="dre-tax-heading"><div><span class="eyebrow">APURAÇÃO DOS TRIBUTOS</span><h2>${esc(statement.label||'Impostos')}</h2><p>${esc(period)}${year?' · cenário '+esc(year):''} · mesmos regimes da DRE</p></div></header>${controls}${statementRate(presentation,sourceMonth)}${partialWarning?`<p class="sim-difal-warning" data-partial-dre-warning role="status"><strong>${esc(partialWarning.title)}:</strong> ${esc(partialWarning.detail)}</p>`:''}${actualExpensesWarning(presentation,columns)}<p class="dre-tax-legend"><strong>D = débito · C = crédito utilizado.</strong> Valores positivos indicam impostos devidos e negativos indicam estornos. Percentuais sobre a receita total utilizada no mesmo regime e período. — indica indisponível. ${incomeTaxNote(presentation,columns)}</p>${table({presentation,columns,showPercent,rows:statement.rows,rowContext:'taxes',indicatorLabel:'Impostos',label:'Impostos por regime e período',className:'dre-tax-table'})}${`<details class="dre-tax-details"><summary>Conferir cálculo dos impostos e créditos</summary>${consumptionBaseDetails(presentation,columns,showPercent)}${irpjReconciliation({presentation,columns,showPercent})}${icmsReconciliation({presentation,columns,showPercent})}${appliedCredits(presentation,columns)}${screen?simplesDiagnostic(presentation,sourceMonth):''}</details>`}</section>`;
 }
 const percentControl=showPercent=>`<label class="dre-percent-control"><input id="dre-show-percent" type="checkbox" ${showPercent?'checked':''}>Mostrar % da receita</label>`;
 function reportOptions(reportPeriod='complete',fixed=false){
@@ -312,7 +326,7 @@ function visibleEvolution(presentation,calendar,monthly,month){
 const DRE_GROUPS=[
   ['revenue',['services','sales']],
   ['revenueTaxes',['das','icmsDebit','cbsIbsDebit','iss','difal']],
-  ['costsWithAnticipation',['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','cbsIbsUsed','cbsIbsBalance','icmsCredit']],
+  ['costsWithAnticipation',['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','icmsCredit']],
   ['operatingExpensesWithPayroll',['salaries','benefits','payroll','rent','cards','administrative']],
   ['resultBeforeIncomeTaxes',['irpj','csll']]
 ];
@@ -327,7 +341,7 @@ function finalPrintDocument(presentation,company,year){
     <section class="dre-final-page">
       ${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}
       ${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}
-      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${columns.some(column=>column.id==='hybrid')?esc(presentation.taxStatement.hybridBasisNote):''} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
+      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${incomeTaxNote(presentation,columns)} ${actualExpensesWarning(presentation,columns,true)} ${columns.some(column=>column.id==='hybrid')?esc(presentation.taxStatement.hybridBasisNote):''} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
       <aside class="dre-revenue-formation">
         <h3>Observações sobre a formação da receita</h3>
         <p>Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens e o resultado da DRE.</p>

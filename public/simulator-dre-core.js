@@ -1,4 +1,4 @@
-import {dreRows, MONTH_NAMES} from './simulator-calendar.js';
+import {dreRows, hasJanSepIncomeTax, MONTH_NAMES} from './simulator-calendar.js';
 import {buildRevenueReconciliation} from './revenue-reconciliation.js';
 import {financialWarningDetail} from './financial-alerts-view.js';
 import {resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
@@ -145,8 +145,8 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
   const capturedRbt12Source=rbt12Source??result?.rbt12Source??calendar?.rbt12Source;
   const originals = (Array.isArray(result?.regimes) ? result.regimes : []).filter(regime=>!regimeSelection||regimeSelection.selected.includes(regime.id));
   const actual=result?.method==='REPORT_MONTHS_V1';
-  const quarterlyIrpj=usesQuarterlyIncomeTax(result);
-  const uniformQuarterly=quarterlyIrpj&&!actual&&result?.incomeTaxAssessment?.basis==='UNIFORM_PROJECTION';
+  const provisionedIrpj=usesQuarterlyIncomeTax(result),cumulativeJanSep=hasJanSepIncomeTax(result);
+  const uniformQuarterly=provisionedIrpj&&!actual&&result?.incomeTaxAssessment?.basis==='UNIFORM_PROJECTION';
   const analysisPeriod=actual&&result.analysisPeriod?.version==='JAN_SEP_V1'?structuredClone(result.analysisPeriod):null;
   const hasCalendar = calendar != null;
   const validCalendar = Array.isArray(calendar?.months) && (analysisPeriod?
@@ -214,8 +214,11 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       reasonByRegime,calendarReasonByRegime,monthlyReasonByRegime,notes:[...notes],informative,...(parentKey?{parentKey}:{}),sourceRefs:[...sourceRefs]};
   }
   const baseRows=dreRows({...result,regimes:originals}),labels=new Map(baseRows);
-  const generatedPurchaseCredits=labels.has('cbsGenerated');
-  const purchaseCreditKeys=generatedPurchaseCredits?['cbsGenerated','ibsGenerated']:['cbsUsed','ibsUsed'];
+  // Older saved statements deducted the generated amount from purchases. Keep their
+  // captured costs and profit intact, and identify that basis on the historical row.
+  const legacyGeneratedCredits=labels.has('cbsGenerated');
+  const appliedPurchaseCredits=result?.version?.includes('used-credits');
+  const purchaseCreditKeys=legacyGeneratedCredits?['cbsGenerated','ibsGenerated']:['cbsUsed','ibsUsed'];
   labels.set('cmvSimple','− Compras e serviços (do Simples)');
   labels.set('cmvRegular','− Compras e serviços (fora do Simples)');
   labels.set('benefits','− Benefícios e Encargos');
@@ -283,8 +286,12 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     const credits=(f.monthResult||result)?.credits;
     const hybridKey=tax==='cbs'?'hybridCbs':tax==='ibs'?'hybridIbs':null;
     const credit=id==='hybrid'&&hybridKey&&Object.hasOwn(credits||{},hybridKey)?credits[hybridKey]:credits?.[tax];
-    if(!['debit','potential','used','due','balance'].every(key=>finite(credit?.[key])&&credit[key]>=0)||
-      (!actual&&!close(credit.used,Math.min(credit.debit,credit.potential)))||!close(credit.due,credit.debit-credit.used)||!close(credit.balance,credit.potential-credit.used))return missing('A apuração do crédito não está disponível ou não concilia.');
+    const withBalance=tax==='icms'||!appliedPurchaseCredits;
+    if(!['debit','potential','used','due'].every(key=>finite(credit?.[key])&&credit[key]>=0)||
+      (!actual&&!close(credit.used,Math.min(credit.debit,credit.potential)))||!close(credit.due,credit.debit-credit.used)||
+      (withBalance?(!finite(credit.balance)||credit.balance<0||!close(credit.balance,credit.potential-credit.used)):
+        (Object.hasOwn(credit,'balance')||credit.used>credit.potential)))
+      return missing('A apuração do crédito não está disponível ou não concilia.');
     const d=f.regime.dre;
     const matches=tax==='icms'?close(d?.icmsUsed,credit.used)&&close(d?.icmsBalance,credit.balance)&&close(f.get('icmsNet'),-credit.due*f.scale):
       close(f.get(tax+'Debit'),-credit.debit*f.scale)&&close(f.get(tax+'Used'),credit.used*f.scale);
@@ -293,7 +300,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
   const creditFields=[['debit','Débito'],['potential','Crédito potencial'],['used','Crédito utilizado'],['due','Valor líquido a recolher'],['balance','Saldo credor potencial']];
   const creditDetails=['cbs','ibs','icms'].map(tax=>{
     const parentKey=tax==='icms'?'icmsNet':tax+'Debit';
-    const fields=tax==='icms'?creditFields:creditFields.filter(([field])=>field!=='potential'&&(field!=='used'||generatedPurchaseCredits));
+    const fields=tax==='icms'?creditFields:creditFields.filter(([field])=>field!=='potential'&&field!=='balance'&&(field!=='used'||legacyGeneratedCredits));
     const rows=fields.map(([field,label])=>{
       if(field==='used'&&tax!=='icms'){
         const key=tax+'Used';
@@ -349,7 +356,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     const assessed=irpjCache.get(key);
     if(!assessed.available)return assessed;
     const movement=assessed.componentMovements?.total??assessed.values.irpjTotalAssessed;
-    const scale=quarterlyIrpj?1:f.scale;
+    const scale=provisionedIrpj?1:f.scale;
     if((!(uniformQuarterly&&f.kind==='month')&&!close(-movement,f.regime.dre?.irpj))||
        !close(-movement*scale,f.get('irpj')))
       return {available:false,reason:'A memória do IRPJ não concilia com o total do calendário salvo.'};
@@ -357,53 +364,58 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
   };
   const irpjValue=(key,sign=1)=>f=>{
     const assessed=irpjAssessment(f);
-    return assessed.available?{value:sign*assessed.values[key]*(quarterlyIrpj?1:f.scale),
-      reason:quarterlyIrpj&&assessed.status==='PROVISIONAL'?assessed.reason:''}:missing(assessed.reason);
+    return assessed.available?{value:sign*assessed.values[key]*(provisionedIrpj?1:f.scale),
+      reason:provisionedIrpj&&assessed.status==='PROVISIONAL'?assessed.reason:''}:missing(assessed.reason);
   };
   const irpjDetail=part=>f=>{
     const assessed=irpjAssessment(f);
     if(!assessed.available)return missing(assessed.reason);
-    return quarterlyIrpj?{value:assessed.componentMovements[part==='basic'?'normal':'additional']===0?0:-assessed.componentMovements[part==='basic'?'normal':'additional'],
+    return provisionedIrpj?{value:assessed.componentMovements[part==='basic'?'normal':'additional']===0?0:-assessed.componentMovements[part==='basic'?'normal':'additional'],
       reason:assessed.status==='PROVISIONAL'?assessed.reason:''}:
       good(-assessed.values[part==='basic'?'irpjNormalAssessed':'irpjAdditionalAssessed']*f.scale);
   };
-  const irpjReconciliation={key:'irpjReconciliation',version:quarterlyIrpj?QUARTERLY_IRPJ_RECONCILIATION_VERSION:IRPJ_RECONCILIATION_VERSION,label:'Memória de cálculo do IRPJ',
-    note:quarterlyIrpj?(result.incomeTaxAssessment?.realAnnualLossZero==='JAN_SEP_MANAGERIAL_V1'?'Lucro Real com prejuízo acumulado Jan–Set: IRPJ e CSLL zerados somente nesta comparação gerencial, sem cancelar tributos trimestrais devidos. ':'')+'IRPJ e CSLL por trimestre civil. No mês, a memória mostra a provisão acumulada no trimestre e desconta a provisão anterior para explicar o movimento lançado na DRE. O limite do adicional permanece R$ 60.000 por trimestre, inclusive na provisão parcial. Não some os acumulados mensais: o consolidado usa o último acumulado de cada trimestre, com centavos fechados por componente. Competências ausentes não viram zero: provisão parcial não é fechamento confirmado. O Real é uma estimativa gerencial, sem ajustes fiscais, estoques ou compensação de prejuízos.':actual?'Estimativa gerencial mensal histórica. O consolidado soma os cálculos de cada competência. O limite não utilizado em um mês não reduz o excedente de outro. Base dentro do limite + base excedente = base do IRPJ. IRPJ normal + adicional = IRPJ total. Estes valores são informativos e já estão incluídos nos tributos da DRE.':
+  const irpjReconciliation={key:'irpjReconciliation',version:provisionedIrpj?QUARTERLY_IRPJ_RECONCILIATION_VERSION:IRPJ_RECONCILIATION_VERSION,label:'Memória de cálculo do IRPJ',
+    ...(cumulativeJanSep?{cumulativeJanSep:true}:{}),
+    note:cumulativeJanSep?
+      'Simulação gerencial de janeiro a setembro. O IRPJ normal corresponde a 15% da base acumulada. O adicional de 10% incide sobre a parcela acima do limite acumulado. O limite cresce R$ 20.000 por competência incluída e atinge R$ 180.000 nas nove competências. A CSLL corresponde a 9% da respectiva base acumulada. O mês registra a diferença entre a provisão atual e a anterior, inclusive na mudança de trimestre. Não some os acumulados mensais. Confira a apuração fiscal separadamente.':
+      provisionedIrpj?(result.incomeTaxAssessment?.realAnnualLossZero==='JAN_SEP_MANAGERIAL_V1'?'Lucro Real com prejuízo acumulado Jan–Set: IRPJ e CSLL zerados somente nesta comparação gerencial, sem cancelar tributos trimestrais devidos. ':'')+'IRPJ e CSLL por trimestre civil. No mês, a memória mostra a provisão acumulada no trimestre e desconta a provisão anterior para explicar o movimento lançado na DRE. O limite do adicional permanece R$ 60.000 por trimestre, inclusive na provisão parcial. Não some os acumulados mensais: o consolidado usa o último acumulado de cada trimestre, com centavos fechados por componente. Competências ausentes não viram zero: provisão parcial não é fechamento confirmado. O Real é uma estimativa gerencial, sem ajustes fiscais, estoques ou compensação de prejuízos.':actual?'Estimativa gerencial mensal histórica. O consolidado soma os cálculos de cada competência. O limite não utilizado em um mês não reduz o excedente de outro. Base dentro do limite + base excedente = base do IRPJ. IRPJ normal + adicional = IRPJ total. Estes valores são informativos e já estão incluídos nos tributos da DRE.':
       'Projeção anual capturada: limite de R$ 240.000 para o adicional. A visualização mensal divide a projeção por 12, com limite equivalente a R$ 20.000; não representa movimentos históricos. Base dentro do limite + base excedente = base do IRPJ. As parcelas já estão incluídas nos tributos da DRE.',
     rows:[
       row('irpjTaxBase','Base do IRPJ','detail',irpjValue('irpjTaxBase'),{informative:true,
-        notes:[quarterlyIrpj?'No mês: base acumulada nas competências conhecidas do trimestre. No consolidado: soma das bases de cada período. Real: resultado com sinal agregado antes do piso de zero.':'Presumido: base presumida total capturada. Real: base positiva capturada do resultado anterior ao IRPJ/CSLL.'],
+        notes:[cumulativeJanSep?'A base acumula as competências incluídas desde janeiro. O resultado do Real considera lucros e prejuízos antes da aplicação do piso zero.':provisionedIrpj?'No mês: base acumulada nas competências conhecidas do trimestre. No consolidado: soma das bases de cada período. Real: resultado com sinal agregado antes do piso de zero.':'Presumido: base presumida total capturada. Real: base positiva capturada do resultado anterior ao IRPJ/CSLL.'],
         sourceRefs:['result.memory:presumed.irTotalBase','result.memory:actual.base']}),
       row('irpjAdditionalLimit','Limite do adicional','detail',irpjValue('irpjAdditionalLimit'),{informative:true,
-        notes:[quarterlyIrpj?'R$ 60.000 por trimestre civil. Meses ausentes não reduzem esse limite; o consolidado soma os limites dos períodos.':'R$ 20.000 por competência calculada; o consolidado mostra a soma dos limites mensais. Projeção anual: R$ 240.000.'],
+        notes:[cumulativeJanSep?'R$ 20.000 × número de competências incluídas até o mês. Com nove competências, o limite é R$ 180.000.':provisionedIrpj?'R$ 60.000 por trimestre civil. Meses ausentes não reduzem esse limite; o consolidado soma os limites dos períodos.':'R$ 20.000 por competência calculada; o consolidado mostra a soma dos limites mensais. Projeção anual: R$ 240.000.'],
         sourceRefs:['result.method','result.monthlyResults[].sourceMonth']}),
       row('irpjBaseWithinLimit','Base dentro do limite','detail',irpjValue('irpjBaseWithinLimit'),{informative:true,
-        notes:[quarterlyIrpj?'Menor valor entre a base acumulada e o limite do trimestre; no consolidado, soma das parcelas de cada período.':'Menor valor entre a base e o limite, calculado antes de somar as competências.'],
+        notes:[cumulativeJanSep?'Menor valor entre a base acumulada e o limite acumulado do adicional.':provisionedIrpj?'Menor valor entre a base acumulada e o limite do trimestre; no consolidado, soma das parcelas de cada período.':'Menor valor entre a base e o limite, calculado antes de somar as competências.'],
         sourceRefs:['result.memory:presumed.irTotalBase','result.memory:actual.base']}),
       row('irpjExcessBase','Base excedente ao limite','detail',irpjValue('irpjExcessBase'),{informative:true,
-        notes:[quarterlyIrpj?'Máximo(0; base acumulada do IRPJ − R$ 60.000), calculado por trimestre antes de somar os períodos.':'Máximo(0; base do IRPJ − limite), calculado por competência antes da soma.'],
+        notes:[cumulativeJanSep?'Parcela positiva da base acumulada acima do limite acumulado.':provisionedIrpj?'Máximo(0; base acumulada do IRPJ − R$ 60.000), calculado por trimestre antes de somar os períodos.':'Máximo(0; base do IRPJ − limite), calculado por competência antes da soma.'],
         sourceRefs:['result.memory:presumed.irTotalBase','result.memory:actual.base']}),
       row('irpjNormalAssessed','IRPJ normal · 15% da base','detail',irpjValue('irpjNormalAssessed'),{informative:true,
-        notes:[quarterlyIrpj?'Base acumulada × 15%; provisão arredondada por componente. No consolidado, soma das parcelas de cada período.':'Base do IRPJ × 15%; parcela capturada conferida contra a base.'],
+        notes:[cumulativeJanSep?'15% da base acumulada, com arredondamento em centavos após a multiplicação.':provisionedIrpj?'Base acumulada × 15%; provisão arredondada por componente. No consolidado, soma das parcelas de cada período.':'Base do IRPJ × 15%; parcela capturada conferida contra a base.'],
         sourceRefs:['result.memory:presumed.irBasic','result.memory:actual.irBasic']}),
       row('irpjAdditionalAssessed','Adicional de IRPJ · 10% do excedente','detail',irpjValue('irpjAdditionalAssessed'),{informative:true,
-        notes:[quarterlyIrpj?'Excedente do trimestre × 10%; provisão arredondada por componente. Não é o movimento isolado do mês.':'Base excedente ao limite × 10%; parcela capturada conferida em cada competência.'],
+        notes:[cumulativeJanSep?'10% da parcela acima do limite acumulado, com arredondamento em centavos após a multiplicação.':provisionedIrpj?'Excedente do trimestre × 10%; provisão arredondada por componente. Não é o movimento isolado do mês.':'Base excedente ao limite × 10%; parcela capturada conferida em cada competência.'],
         sourceRefs:['result.memory:presumed.irAdditional','result.memory:actual.irAdditional']}),
       row('irpjTotalAssessed','IRPJ total apurado','detail',irpjValue('irpjTotalAssessed'),{informative:true,
-        notes:[quarterlyIrpj?'Normal + adicional acumulados. Subtraia a provisão anterior para chegar ao movimento reconhecido na DRE.':'IRPJ normal + adicional; mesmo imposto da DRE, apresentado como valor positivo para conferência.'],
+        notes:[provisionedIrpj?'Normal + adicional acumulados. Subtraia a provisão anterior para chegar ao movimento reconhecido na DRE.':'IRPJ normal + adicional; mesmo imposto da DRE, apresentado como valor positivo para conferência.'],
         sourceRefs:['result.memory:presumed.irTotal','result.memory:actual.irTotal','result.regimes[].dre.irpj']})
-      ,...(quarterlyIrpj?[
+      ,...(provisionedIrpj?[
         row('irpjPreviousProvision','Provisão anterior','detail',irpjValue('irpjPreviousProvision'),{informative:true,
-          notes:['No mês: valor já reconhecido no trimestre. No consolidado: zero na ponte com a soma dos períodos.'],sourceRefs:['result.incomeTaxAssessment.regimes[].previousProvision']}),
+          notes:[cumulativeJanSep?'Provisão da competência anterior incluída, mesmo ao mudar de trimestre. O consolidado começa em zero.':'No mês: valor já reconhecido no trimestre. No consolidado: zero na ponte com a soma dos períodos.'],sourceRefs:['result.incomeTaxAssessment.regimes[].previousProvision']}),
         row('irpjCurrentMovement','Movimento reconhecido na DRE','detail',irpjValue('irpjCurrentMovement'),{informative:true,
           notes:['IRPJ acumulado − provisão anterior. Valor negativo é reversão de provisão; não é restituição automática. A DRE usa o sinal oposto uma única vez.'],sourceRefs:['result.incomeTaxAssessment.regimes[].movement','result.regimes[].dre.irpj']})
       ]:[])
     ]};
-  if(quarterlyIrpj){
+  if(provisionedIrpj){
     const assessment=result.incomeTaxAssessment;
     if(assessment?.presumptionIncreasePolicy==='LC239_2026'&&assessment.regimes?.presumed){
-      irpjReconciliation.presumptionNote='No Lucro Presumido, os coeficientes aumentam 20% sobre a parcela da receita acima de R$ 5 milhões anuais. O limite de referência é R$ 1,25 milhão por trimestre.'+
-        (assessment.scenarioYear===2027?' Em 2027, o IRPJ usa o acréscimo de 20% desde janeiro. A CSLL usa 10% em janeiro e fevereiro e 20% a partir de março.':'');
+      irpjReconciliation.presumptionNote=(cumulativeJanSep?
+        'No Lucro Presumido, receitas financeiras entram integralmente na base. O acréscimo aos coeficientes de presunção segue o excedente de receita bruta, com referência de R$ 1,25 milhão por trimestre e saldo anterior conhecido.':
+        'No Lucro Presumido, os coeficientes aumentam 20% sobre a parcela da receita acima de R$ 5 milhões anuais. O limite de referência é R$ 1,25 milhão por trimestre.')+
+        (assessment.scenarioYear===2027?' Em 2027, o IRPJ usa o acréscimo de 20% desde janeiro. A CSLL usa 10% em janeiro e fevereiro e 20% a partir de março.':cumulativeJanSep?' O acréscimo é de 20% para IRPJ e CSLL.':'');
     }
     for(const item of irpjReconciliation.rows)item.sourceRefs=[...new Set([...item.sourceRefs,
       'result.incomeTaxAssessment.regimes[].periods','result.monthlyResults[].result.incomeTaxAssessment',
@@ -502,7 +514,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     const signedConsumption = (frame,keys) => {
       const parts=keys.map(key=>frame.get(key));
       if(!parts.every(finite))return missing('Os débitos e créditos de CBS/IBS não estão completos nesta versão.');
-      if(!generatedPurchaseCredits)return good(sum(parts));
+      if(!legacyGeneratedCredits&&!appliedPurchaseCredits)return good(sum(parts));
       // Each captured tax is in cents. Full compensation must produce an exact zero.
       let cents=0;
       for(const value of parts){
@@ -565,31 +577,21 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       const base=memory((f.regime.id==='hybrid'?'hybrid':'regular')+'.cbsIbsBase',f);
       return currency(base===null?null:base*f.scale);
     },{informative:true,notes:baseFormula?[baseFormula]:[],sourceRefs:['result.memory:hybrid.cbsIbsBase','result.memory:regular.cbsIbsBase']}):undefined;
-    // Explain the two credit figures using the saved rows, never the current tax engine.
-    const consumptionDetails=generatedPurchaseCredits?[
+    const consumptionDetails=[
       ['consumptionDebit','Débito nas saídas (D)',['cbsDebit','ibsDebit']],
-      ['consumptionGenerated','Crédito gerado nas compras',['cbsGenerated','ibsGenerated']],
-      ['consumptionUsed','Crédito utilizado (C)',['cbsUsed','ibsUsed']],
-      ['consumptionBalance','Crédito não utilizado no período',['cbsGenerated','ibsGenerated','cbsUsed','ibsUsed']]
+      ['consumptionUsed','Crédito utilizado (C)',['cbsUsed','ibsUsed']]
     ].map(([key,label,fields])=>{
-      const detail=row(key,label,'detail',f=>{
-        if(key!=='consumptionBalance')return signedConsumption(f,fields);
-        const generated=signedConsumption(f,fields.slice(0,2)),used=signedConsumption(f,fields.slice(2));
-        if(generated.value===null||used.value===null||used.value>generated.value)return missing('Créditos gerados e utilizados não conciliados.');
-        return good((Math.round(generated.value*100)-Math.round(used.value*100))/100);
-      },{informative:true,sourceRefs:fields.map(field=>`result.regimes[].dre.${field}`)});
+      const detail=row(key,label,'detail',f=>signedConsumption(f,fields),{
+        informative:true,sourceRefs:fields.map(field=>`result.regimes[].dre.${field}`)});
       return key==='consumptionDebit'?opposite(detail):detail;
-    }):[];
-    // With unused credits, split the cost reduction into two additive lines.
-    // Do not also print the full credit as a third line in the subtotal.
-    const unusedCredit=consumptionDetails.find(detail=>detail.key==='consumptionBalance');
-    const splitCredits=unusedCredit&&originals.some(({id})=>
-      [unusedCredit.values[id],...unusedCredit.monthlyValues[id]].some(value=>finite(value)&&value>0));
+    });
     const presumedRevenueNote={
       REVENUE_LESS_CBS_IBS_DEBITS:'No Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a receita de cada atividade após devoluções, menos os débitos de CBS e IBS sobre as vendas e os serviços.',
       CBS_IBS_BY_ACTIVITY:'Nesta versão do Lucro Presumido, os percentuais de presunção do IRPJ e da CSLL incidem sobre a base de CBS/IBS de cada atividade.'
     }[result.incomeTaxAssessment?.presumedRevenueBasis];
-    taxStatement={version:'DRE_TAX_STATEMENT_V1',label:'Impostos',taxRates,...(consumptionBase?{consumptionBase,hybridBasisNote,consumptionDetails}:{}),
+    taxStatement={version:'DRE_TAX_STATEMENT_V1',label:'Impostos',taxRates,
+      ...(cumulativeJanSep?{incomeTaxNote:'IRPJ e CSLL acumulados de janeiro a setembro nas competências incluídas. Simulação gerencial.'}:{}),
+      ...(consumptionBase?{consumptionBase,hybridBasisNote,consumptionDetails}:{}),
       ...(presumedRevenueNote?{presumedRevenueNote}:{}),
       rows:[...assessedRows.map(item=>opposite(item)),taxTotal,
         display('taxBurden','% sobre a receita',{notes:['Total de impostos ÷ Receita Total utilizada no mesmo período e regime × 100.']}),
@@ -605,8 +607,8 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     const values={
       icmsDebit:f=>sum([f.get('icmsNet'),finite(icmsUsed(f))?-icmsUsed(f):null]),
       icmsCredit:icmsUsed,
-      cbsIbsDebit:f=>sum([f.get('cbsDebit'),f.get('ibsDebit')]),
-      cbsIbsCredit:f=>sum(purchaseCreditKeys.map(key=>f.get(key))),
+      cbsIbsDebit:f=>signedConsumption(f,['cbsDebit','ibsDebit']).value,
+      cbsIbsCredit:f=>signedConsumption(f,purchaseCreditKeys).value,
       financialResult:f=>f.get('financialResult'),
       operatingExpensesWithPayroll:f=>sum(['salaries','benefits','payroll','rent','cards','administrative'].map(key=>f.get(key)))
     };
@@ -640,10 +642,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
         {key:'costs',label:'Compras e Serviços',rows:[finalRow('costsWithAnticipation','Compras e Serviços','subtotal'),
           display('cmvSimple','Compras e serviços (do Simples)'),display('cmvRegular','Compras e serviços (fora do Simples)'),
           optionalTax('icmsAnticipation','Antecipação de ICMS nas compras',['Antecipação deduzida uma única vez.']),
-          ...(splitCredits?[
-            {...consumptionDetails.find(detail=>detail.key==='consumptionUsed'),key:'cbsIbsUsed',kind:'line',informative:false,label:'CBS/IBS Crédito utilizado (C)'},
-            {...unusedCredit,key:'cbsIbsBalance',kind:'line',informative:false,label:'CBS/IBS Crédito não utilizado'}
-          ]:[finalRow('cbsIbsCredit','CBS/IBS Crédito')]),
+          finalRow('cbsIbsCredit',legacyGeneratedCredits?'CBS/IBS Crédito da emissão original':'CBS/IBS Crédito utilizado (C)'),
           finalRow('icmsCredit','ICMS Crédito'),grossProfit]},
         {key:'expenses',label:'Outras despesas',rows:[finalRow('operatingExpensesWithPayroll','Outras despesas','subtotal'),
           display('salaries','Salários e pró-labore'),display('benefits','Benefícios e Encargos'),display('payroll','INSS'),
@@ -652,17 +651,23 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
           finalRow('resultBeforeIncomeTaxes','Resultado Antes do IRPJ/CSLL','subtotal','preTax'),
           display('irpj','IRPJ'),display('csll','CSLL'),display('netProfit','Resultado líquido')]}
       ],note:'Receita bruta = serviços + vendas utilizados no cenário (devoluções já tratadas na origem). '+
-        (splitCredits?'Crédito gerado nas compras = utilizado (C) + não utilizado. Para conferir Impostos, subtraia do débito em valor absoluto somente o crédito utilizado. ':
-          generatedPurchaseCredits?'O bloco Impostos abate somente o crédito utilizado por tributo e competência. ':'Deduções negativas e créditos utilizados positivos. ')+
+        (legacyGeneratedCredits?'Esta emissão histórica descontou o crédito gerado nas compras e abateu apenas o utilizado nos impostos. Gere uma nova DRE para aplicar o critério atual. ':
+          'O crédito de CBS/IBS utilizado em cada competência reduz o custo das compras e corresponde ao C do quadro de impostos. ')+
         'Resultado financeiro = receitas menos despesas financeiras. INSS representa os encargos de folha capturados, sem discriminação das parcelas.'};
   }
   const warnings=structuredClone((Array.isArray(result?.warnings)?result.warnings:[]).filter(item=>
     item.code!=='sales-species-missing'&&(!regimeSelection||regimeWarningApplies(item.code,regimeSelection))));
+  const real=originals.find(regime=>regime.id==='actual'&&regime.available===true)?.dre;
+  if(finite(real?.revenue)&&real.revenue>0&&['salaries','benefits','payroll','administrative','rent','cards'].every(key=>real[key]===0)
+      &&!warnings.some(item=>item.code==='actual-expenses-zero')){
+    warnings.push({code:'actual-expenses-zero',severity:'warning',title:'Despesas do Lucro Real',
+      detail:'Despesas operacionais zeradas. Confira a base do IRPJ e da CSLL no Lucro Real.'});
+  }
   for(const warning of warnings){
     if(warning.code==='costs-above-revenue')warning.detail=financialWarningDetail(warning);
   }
   const reportMemory=structuredClone((Array.isArray(result?.memory)?result.memory:[]).filter(item=>
-    !regimeSelection||regimeMemoryApplies(item.id,regimeSelection)));
+    !/^(cbs|ibs|hybridCbs|hybridIbs)\.balance$/.test(item.id)&&(!regimeSelection||regimeMemoryApplies(item.id,regimeSelection))));
   for(const item of reportMemory){
     if(item.id.endsWith('.ebitda')&&typeof item.formula==='string'){
       item.formula=item.formula.replaceAll('despesas operacionais','outras despesas');

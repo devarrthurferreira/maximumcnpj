@@ -7,6 +7,7 @@ import {buildMonthlyDre, DRE_ROWS} from '../public/simulator-calendar.js';
 import {drePdfFixture} from './fixtures/dre-pdf.mjs';
 import {irpjRowLabel} from '../public/simulator-irpj-display.js';
 import {irpjQuarterlyFixture} from './fixtures/irpj-quarterly.mjs';
+import {legacyOutgoingDreFixture} from './fixtures/dre-outgoing-legacy.mjs';
 
 // A small independent CSV reader checks quoted separators/newlines and exact cell counts.
 function readCsv(csv) {
@@ -100,7 +101,34 @@ test('CSV separa Impostos da DRE, com dedução única, resultado igual e os doi
   assert.deepEqual(presentation,before);
 });
 
-test('CSV de Impostos mantém estorno trimestral negativo e valor pendente indisponível',()=>{
+test('aviso de despesas zeradas respeita o Lucro Real visível, as evidências da emissão e os valores salvos',()=>{
+  const warning='Despesas operacionais zeradas. Confira a base do IRPJ e da CSLL no Lucro Real.';
+  const fields=['salaries','benefits','payroll','administrative','rent','cards'];
+  for(const saved of [irpjQuarterlyFixture({rents:[]}),legacyOutgoingDreFixture()]){
+    const real=saved.result.regimes.find(regime=>regime.id==='actual');
+    for(const key of fields)real.dre[key]=0;
+    const before=structuredClone(saved);
+    const build=()=>buildDrePresentation({...saved,calendar:saved.monthlyDre});
+    const presentation=build();
+    for(const id of ['presumed','actual']){
+      const options={presentation,calendar:saved.monthlyDre,year:saved.year,visibleRegimeIds:[id]};
+      for(const doc of [renderAnnualDre(options),renderDrePrintDocument(options),buildDreCsv(options)]){
+        assert.equal(doc.includes(warning),id==='actual');
+      }
+    }
+    assert.deepEqual(saved,before);
+    const warned=()=>build().report.warnings.some(item=>item.code==='actual-expenses-zero');
+    for(const key of fields){
+      real.dre[key]=-0.01;assert.equal(warned(),false);
+      delete real.dre[key];assert.equal(warned(),false);
+      real.dre[key]=0;
+    }
+    real.available=false;assert.equal(warned(),false);
+    real.available=true;real.dre.revenue=0;assert.equal(warned(),false);
+  }
+});
+
+test('CSV de Impostos mantém estorno da provisão acumulada e valor pendente indisponível',()=>{
   const snapshot=irpjQuarterlyFixture(),presentation=buildDrePresentation({...snapshot,calendar:snapshot.monthlyDre});
   const data=readCsv(buildDreCsv({presentation,period:'monthly',visibleRegimeIds:['actual']}));
   const irpj=data.find(row=>row[0]==='Lucro Real'&&row[1]==='Impostos'&&row[3]==='IRPJ');
@@ -120,7 +148,7 @@ test('tela e impressão exibem o mesmo quadro do IRPJ, com parcelas legíveis e 
   for(const html of [renderAnnualDre(options)]){
     assert.equal((html.match(/data-irpj-reconciliation="dre"/g)||[]).length,1);
     assert.match(html,/Memória de cálculo do IRPJ/);assert.match(html,/Base dentro do limite/);
-    assert.match(html,/IRPJ normal · 15% por trimestre/);assert.match(html,/Adicional de IRPJ · 10% por trimestre/);
+    assert.match(html,/IRPJ normal · 15% da base acumulada/);assert.match(html,/Adicional de IRPJ · 10% do excedente/);
     const memoryStart=html.indexOf('data-irpj-reconciliation="dre"');
     assert(!html.slice(memoryStart,html.indexOf('</section>',memoryStart)).includes('class="dre-percent"'));
     assert(html.includes('class="dre-percent"'),'A análise vertical permanece na DRE principal.');
@@ -332,7 +360,11 @@ test('CSV anual, mensal e completo terminam a DRE com apuração informativa de 
       assert(printed.includes(`data-report-memory="${item.id}"`),item.id);
       assert.equal(csv.find(row=>row[0]==='Memória'&&row[2]===item.label)[4],item.value===120?'120,00':'12,00');
     }
-    for(const tax of ['cbs','ibs'])for(const label of ['Débito','Valor líquido a recolher','Saldo credor potencial'])assert(details.includes(label+' de '+tax.toUpperCase()));
+    for(const tax of ['CBS','IBS']){
+      for(const label of ['Débito','Valor líquido a recolher'])assert(details.includes(label+' de '+tax));
+      assert(!details.includes('Saldo credor potencial de '+tax));
+      assert(!printed.includes('Saldo credor potencial de '+tax));
+    }
     for(const key of ['cbsUsed','ibsUsed'])assert.equal((printed.match(new RegExp(`data-dre-row="${key}"`,'g'))||[]).length,period==='complete'?2:1);
     assert.equal(annual.length,period==='monthly'?0:7);assert.equal(monthly.length,period==='annual'?0:7);
     if(annual.length){

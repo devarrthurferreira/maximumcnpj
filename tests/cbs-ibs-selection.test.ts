@@ -62,8 +62,10 @@ test('todas as reduções aplicam as alíquotas corretas a cada mês',()=>{
       const debitBase=Math.max(0,cents((revenue-month.result.credits.icms.debit)/(1+combined)-serviceIss));
       near(presentation.taxStatement.consumptionBase.monthlyValues.presumed[index],debitBase);
       near(result.dre.cbsDebit,-cents(debitBase*cbs));near(result.dre.ibsDebit,-cents(debitBase*ibs));
+      near(result.dre.grossProfit,result.dre.netRevenue+result.dre.cmv+result.dre.cbsUsed+result.dre.ibsUsed);
       if(percent===0){
         near(result.dre.cbsUsed,0);near(result.dre.ibsUsed,0);
+        near(result.dre.grossProfit,result.dre.netRevenue+result.dre.cmv);
         for(const tax of ['cbs','ibs'] as const){
           near(month.result.credits[tax].debit,0);near(month.result.credits[tax].used,0);near(month.result.credits[tax].due,0);
           near(month.result.credits[tax].potential,base.result.monthlyResults[index].result.credits[tax].potential);

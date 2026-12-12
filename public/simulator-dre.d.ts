@@ -20,11 +20,11 @@ export type DrePresentation = {
   sections:Array<{key:string;label:string;rows:DrePresentationRow[]}>;
   statement?:{version:'DRE_STATEMENT_V1';sections:Array<{key:string;label:string;rows:DrePresentationRow[]}>;note:string;
     taxRates:DreTaxRates};
-  taxStatement?:{version:'DRE_TAX_STATEMENT_V1';label:'Impostos';rows:DrePresentationRow[];taxRates:DreTaxRates;consumptionBase?:DrePresentationRow;hybridBasisNote?:string;consumptionDetails?:DrePresentationRow[];presumedRevenueNote?:string;note:string};
+  taxStatement?:{version:'DRE_TAX_STATEMENT_V1';label:'Impostos';rows:DrePresentationRow[];taxRates:DreTaxRates;consumptionBase?:DrePresentationRow;hybridBasisNote?:string;incomeTaxNote?:string;consumptionDetails?:DrePresentationRow[];presumedRevenueNote?:string;note:string};
   details:Array<{key:string;label:string;parentKey:string;rows:DrePresentationRow[]}>;indicators:DrePresentationRow[];
   revenueReconciliation?:{key:'revenueReconciliation';label:string;note:string;rows:DrePresentationRow[]};
   icmsReconciliation?:{key:'icmsReconciliation';label:string;note:string;rows:DrePresentationRow[]};
-  irpjReconciliation?:{key:'irpjReconciliation';version:'IRPJ_RECONCILIATION_V1'|'IRPJ_RECONCILIATION_V2';label:string;note:string;presumptionNote?:string;rows:DrePresentationRow[];
+  irpjReconciliation?:{key:'irpjReconciliation';version:'IRPJ_RECONCILIATION_V1'|'IRPJ_RECONCILIATION_V2';label:string;note:string;presumptionNote?:string;cumulativeJanSep?:boolean;rows:DrePresentationRow[];
     frames?:Record<string,{period:IrpjPresentationFrame;months:IrpjPresentationFrame[]}>};
   months:Array<{number:number;label:string;period:string|null;sourceMonth?:string|null;rbt12Cents?:number|null}>;
   rbt12Schedule?:import('./simulator-rbt12.js').Rbt12Schedule;

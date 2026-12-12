@@ -5,7 +5,7 @@ import {loadingMarkup} from './ui-loading.js';
 import {monthlyProjection, monthlyDifal, baselineMonth, calculateMonthlySimulation, MONTHLY_MODEL_VERSION} from './simulator-monthly.js';
 import {buildRbt12Schedule, reconcileSection22Extraction} from './simulator-rbt12.js';
 import {renderOperationAudit,renderRbt12Schedule,renderAnticipationSource,buildDifalApplicationView,difalApplicationSummary,renderDifalAppliedSource,renderPartialDataNotice} from './simulator-source-view.js';
-import {buildMonthlyDre} from './simulator-calendar.js';
+import {buildMonthlyDre,hasJanSepIncomeTax} from './simulator-calendar.js';
 import {renderSection22,renderMonthlyDre,isSection22} from './simulator-extrato-view.js';
 import {annualizeReports, projectScenario, projectDifal} from './simulator-projection.js';
 import {renderProjectionCard} from './simulator-projection-view.js';
@@ -1112,7 +1112,7 @@ function memoryContent() {
   const sources=snapshot?(snapshot.taxSources||[]):TAX_SOURCES;
   const engine=snapshot?.engineInput?.version==='REPORT_MONTHS_V1'?snapshot.engineInput.months[0]?.input:snapshot?.engineInput;
   const referenceCaption=snapshot?.rbt12Source==='NOT_REQUIRED'?'Regimes selecionados sem exigência de extrato ou RBT12 do Simples.':snapshot?.rbt12Source==='NOT_PROVIDED'?'RBT12 não informada. Os cenários do Simples permanecem sem cálculo nesta versão.':engine?`Anexo de vendas ${esc(engine.salesAnnex)} · serviços ${esc(engine.serviceAnnex)} · ${snapshot?.engineInput?.version==='REPORT_MONTHS_V1'?'RBT12 da primeira competência':'referência de receita 12 meses'} ${money(engine.rbt12)}`:'';
-  const html=`<p class="sim-help">Modelo ${esc(snapshot?.modelVersion||result.version)} · ${result.method==='REPORT_MONTHS_V1'?'soma dos cálculos por competência':'memória original anual'}. A troca entre Mensal e ${fixedAnalysisPeriod()?'Jan–Set':'Anual'} altera a apresentação do painel e da DRE; as fórmulas abaixo conservam suas unidades originais.</p><div class="sim-links">${sources.map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`).join('')}</div>${engine?`<div class="sim-engine-premises"><h3>Parâmetros capturados nesta versão</h3><p class="sim-help">${referenceCaption}</p><div class="sim-detail-grid">${Object.entries(engine.rates||{}).map(([key,val])=>`<article><span>${esc({cbs:'CBS',ibs:'IBS',icms:'ICMS',iss:'ISS',payroll:'Encargos sobre folha',irSales:'Presunção de IRPJ · vendas',csSales:'Presunção de CSLL · vendas',irServices:'Presunção de IRPJ · serviços',csServices:'Presunção de CSLL · serviços'}[key]||key)}</span><strong>${pct(val)}</strong></article>`).join('')}</div></div>`:''}
+  const html=`<p class="sim-help">Modelo ${esc(snapshot?.modelVersion||result.version)} · ${hasJanSepIncomeTax(result)?'IRPJ e CSLL acumulados de janeiro a setembro':result.method==='REPORT_MONTHS_V1'?'soma dos cálculos por competência':'memória original anual'}. A troca entre Mensal e ${fixedAnalysisPeriod()?'Jan–Set':'Anual'} altera a apresentação do painel e da DRE; as fórmulas abaixo conservam suas unidades originais.</p><div class="sim-links">${sources.map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`).join('')}</div>${engine?`<div class="sim-engine-premises"><h3>Parâmetros capturados nesta versão</h3><p class="sim-help">${referenceCaption}</p><div class="sim-detail-grid">${Object.entries(engine.rates||{}).map(([key,val])=>`<article><span>${esc({cbs:'CBS',ibs:'IBS',icms:'ICMS',iss:'ISS',payroll:'Encargos sobre folha',irSales:'Presunção de IRPJ · vendas',csSales:'Presunção de CSLL · vendas',irServices:'Presunção de IRPJ · serviços',csServices:'Presunção de CSLL · serviços'}[key]||key)}</span><strong>${pct(val)}</strong></article>`).join('')}</div></div>`:''}
     ${[...sections].map(([section,rows])=>`<section class="sim-memory-section"><h3>${esc(section)}</h3><div class="sim-memory-items">${rows.map(row=>`<article data-memory-id="${esc(row.id)}"><div><strong>${esc(row.label)}</strong><p>${esc(row.formula)}</p></div><span>${formatMemory(row)}</span></article>`).join('')}</div></section>`).join('')}`;
   if(dreContextCache)dreContextCache.memoryHtml=html;
   return html;
@@ -1211,7 +1211,7 @@ async function openSavedSnapshot(snapshot,{current=false,historical=false}={}) {
         const notice=document.createElement('section');
         notice.className='card sim-version-notice';
         notice.dataset.simulationRevision='historical';
-        notice.innerHTML=`<p role="status"><strong>Esta DRE usa regras anteriores.</strong> Os valores são os da emissão salva. Para conferir as regras atuais de CBS/IBS, revise os dados na análise e gere uma nova DRE. A nova publicação substitui a anterior.</p><a class="sim-back" href="/analyses.html?${new URLSearchParams({id:next.analysisId})}">Abrir análise da empresa →</a>`;
+        notice.innerHTML=`<p role="status"><strong>Esta DRE usa regras anteriores.</strong> Os valores são os da emissão salva. Para conferir as regras atuais de CBS/IBS, IRPJ e CSLL, revise os dados na análise e gere uma nova DRE. A nova publicação substitui a anterior.</p><a class="sim-back" href="/analyses.html?${new URLSearchParams({id:next.analysisId})}">Abrir análise da empresa →</a>`;
         $('#simulator-intro').after(notice);
       }
       return;

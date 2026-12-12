@@ -5,6 +5,10 @@ import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
 export const CALENDAR_VERSION = 'DRE_CALENDAR_V2';
 export const MONTH_NAMES = Object.freeze(['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']);
 export const DRE_ROWS = Object.freeze([['services','Receita de serviços'],['sales','Receita de vendas utilizada'],['revenue','Receita total utilizada'],['das','− DAS'],['cbsDebit','− Débito de CBS'],['ibsDebit','− Débito de IBS'],['icmsNet','− ICMS líquido fora do DAS'],['iss','− ISS fora do DAS'],['difal','− DIFAL sobre vendas (10%)'],['icmsAnticipation','− Antecipação de ICMS'],['netRevenue','Receita após deduções tributárias'],['cmvSimple','− Compras do Simples'],['cmvRegular','− Compras fora do Simples'],['cmv','CMV total'],['cbsGenerated','+ Crédito de CBS gerado nas compras'],['ibsGenerated','+ Crédito de IBS gerado nas compras'],['cbsUsed','+ Crédito CBS utilizado'],['ibsUsed','+ Crédito IBS utilizado'],['grossProfit','Lucro bruto'],['salaries','− Salários e pró-labore'],['benefits','− Benefícios'],['payroll','− Encargos adicionais'],['personnel','Pessoal e encargos'],['administrative','− Outras despesas'],['rent','− Aluguel'],['cards','− Taxas de cartão'],['ebitda','Resultado operacional (EBITDA)'],['financialResult','Despesas/Receitas financeiras'],['preTax','Resultado antes de IRPJ/CSLL'],['irpj','− IRPJ e adicional'],['csll','− CSLL'],['netProfit','Resultado líquido']]);
+/** The saved method, not the date range or version alone, selects the provision rule. */
+export function hasJanSepIncomeTax(result) {
+  return result?.incomeTaxAssessment?.method==='JAN_SEP_CUMULATIVE_PROVISION';
+}
 /** Saved results predating a tax contract must never gain a fabricated zero row. */
 export function dreRows(result) {
   const present = key => result?.regimes?.some(regime => regime.dre && Object.hasOwn(regime.dre, key));
@@ -51,7 +55,9 @@ export function buildMonthlyDre(result, year, reference=null, reportPeriod=null)
       const scheduled=rbt12Schedule?.rows.find(row=>row.sourceMonth===sourceMonth);
       return {...month,sourceMonth,...(rbt12Schedule?{rbt12Cents:scheduled?.status==='CONFIRMED'?scheduled.rbt12Cents:null}:missingRbt12?{rbt12Cents:null}:{})};
     }),
-    rounding:`${result.incomeTaxAssessment?.version==='INCOME_TAX_ASSESSMENT_V2'?'IRPJ e CSLL são arredondados por componente trimestral; as células mensais mostram os movimentos da provisão. Demais valores':'Valores'} completos preservados. Exibição com duas casas; somas de células exibidas podem diferir por centavos do ${analysisPeriod?'consolidado de janeiro a setembro':'total anual'}.`,
+    rounding:hasJanSepIncomeTax(result)?
+      'IRPJ e CSLL são arredondados em centavos por componente acumulado de janeiro a setembro. Cada competência registra a diferença entre a provisão atual e a anterior.':
+      `${result.incomeTaxAssessment?.version==='INCOME_TAX_ASSESSMENT_V2'?'IRPJ e CSLL são arredondados por componente trimestral; as células mensais mostram os movimentos da provisão. Demais valores':'Valores'} completos preservados. Exibição com duas casas; somas de células exibidas podem diferir por centavos do ${analysisPeriod?'consolidado de janeiro a setembro':'total anual'}.`,
     regimes:regimes.map(regime=>({id:regime.id,name:regime.name,available:regime.available,
       rows:rows.map(([key,label])=>{
         const annual=regime.available?regime.dre[key]:null;

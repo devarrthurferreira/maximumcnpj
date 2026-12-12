@@ -10,7 +10,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 from .dre_charts import FONT, BOLD
-from .dre_model import SUBTOTALS, PERCENT_ROWS, money, percentage, finite
+from .dre_model import SUBTOTALS, PERCENT_ROWS, money, percentage, finite, JAN_SEP_METHOD
 
 PAGE_W, PAGE_H = A4
 LEFT, RIGHT, BOTTOM = 34, PAGE_W - 34, 87
@@ -146,9 +146,18 @@ def render_final_pdf(model, letterhead):
                             'menos os créditos utilizados. Os percentuais usam a receita bruta de vendas e serviços '
                             'do período. O travessão (—) indica valor indisponível ou percentual sem receita positiva.',
                             7.2, color=MUTED)]
-    if model.generated_purchase_credits and any(r['id'] == 'hybrid' for r in regimes):
+    if (model.generated_purchase_credits or model.applied_purchase_credits) and any(r['id'] == 'hybrid' for r in regimes):
         captions.append(styled_text('No Híbrido, a partilha de ICMS e ISS dentro do DAS pode gerar uma base de CBS/IBS '
                                     'diferente da do Presumido e do Real. Confira o débito e o crédito na mesma coluna.', 7.2, color=MUTED))
+    assessment = model.result.get('incomeTaxAssessment') or {}
+    if assessment.get('method') == JAN_SEP_METHOD and any(r['id'] in ('presumed', 'actual') for r in regimes):
+        captions.append(styled_text('IRPJ e CSLL usam o acumulado das competências disponíveis de janeiro a setembro. '
+                                    'Esta simulação gerencial não substitui a apuração fiscal trimestral.', 7.2, color=MUTED))
+    real = next((r['dre'] for r in regimes if r['id'] == 'actual' and r.get('available') is True), None)
+    if real and real.get('revenue', 0) > 0 and all(real.get(key) == 0 for key in (
+            'salaries', 'benefits', 'payroll', 'administrative', 'rent', 'cards')):
+        captions.append(styled_text('Despesas operacionais zeradas. Confira a base do IRPJ e da CSLL no Lucro Real.',
+                                    7.2, color=BURGUNDY))
     if fiscal_warning:
         captions.append(styled_text('Estimativa parcial: há pendências de UF, cobertura fiscal ou RBT12. '
                                     'Confira os documentos na análise.', 6.3, color=BURGUNDY))
@@ -198,12 +207,10 @@ def render_final_pdf(model, letterhead):
     pdf.bookmarkPage('dre')
     pdf.addOutlineEntry('DRE - Consolidado', 'dre', 0)
     top = header(2, 'Demonstração do Resultado · DRE - Consolidado')
-    credit_note = ('Os créditos de CBS e IBS gerados nas compras reduzem o custo. O quadro de impostos considera '
-                   'os créditos utilizados em cada competência.' if model.generated_purchase_credits else
-                   'Os créditos utilizados reduzem o custo das compras.')
-    if model.split_credits:
-        credit_note = ('Crédito gerado nas compras = utilizado (C) + não utilizado. Para conferir CBS/IBS na página 1, '
-                       'subtraia do débito em valor absoluto apenas o crédito utilizado em cada competência.')
+    credit_note = ('Nesta emissão anterior, o custo considera o crédito gerado nas compras e o imposto considera '
+                   'o crédito utilizado. Gere uma nova DRE para aplicar o critério atual.' if model.generated_purchase_credits else
+                   'Apenas o crédito utilizado de CBS e IBS reduz o custo das compras. Para conferir a página 1, '
+                   'subtraia esse crédito do débito em valor absoluto na mesma coluna.')
     statement_notes = [
         styled_text('A receita bruta reúne as vendas e os serviços do período, com as devoluções já consideradas '
                     'na origem. As deduções reduzem a receita. ' + credit_note, 7.2, color=MUTED),

@@ -1,4 +1,4 @@
-# Simulador integrado · v0.71.0
+# Simulador integrado · v0.72.0
 
 ## Origem e escopo
 
@@ -42,21 +42,21 @@ Desde a v0.69.0, a referência total de CBS e IBS é **10,50%**, sendo CBS de **
 
 ## Conferência de CBS e IBS
 
-Na v0.71.0, use a mesma competência e a mesma coluna nos dois quadros. A linha de débito é uma dedução (sinal negativo) na DRE. O imposto devido aparece positivo no quadro de impostos. Cada tributo é apurado separadamente no mês. A simulação mantém a premissa de não transferir automaticamente sobras para outro mês.
+Na v0.72.0, use a mesma competência e a mesma coluna nos dois quadros. A linha de débito é uma dedução (sinal negativo) na DRE. O imposto devido aparece positivo no quadro de impostos. Cada tributo é apurado separadamente no mês. A simulação mantém a premissa de não transferir automaticamente sobras para outro mês.
 
 O Híbrido mantém o ICMS e o ISS próprios. Quando esses tributos integram o DAS, o motor considera as parcelas locais da partilha sobre as bases correspondentes. Quando são externos, usa a apuração de fora do DAS. Isso pode mudar o débito de CBS/IBS entre colunas, mesmo com os mesmos créditos gerados nas compras. O Simples Puro mantém esta linha zerada.
 
-1. O crédito gerado reduz o custo das compras. Se houver sobra, a DRE abre esse valor em crédito utilizado e crédito não utilizado. Somar as duas parcelas recompõe o crédito gerado.
-2. Para cada tributo, o crédito utilizado é o menor entre o débito em módulo e o crédito disponível na competência. O quadro de impostos soma os dois débitos em módulo, subtrai os créditos usados e inclui o líquido uma única vez.
-3. O consolidado soma as competências efetivamente analisadas. Confira a base, o débito e as parcelas do crédito em **Conferir cálculo dos impostos e créditos**. A conferência usa o que foi registrado na própria simulação. Dados ausentes continuam indisponíveis.
+1. O crédito utilizado (C) é o menor entre o débito em módulo e o crédito potencial de compras de cada tributo. O cálculo ocorre separadamente para CBS e IBS. O valor de C reduz o custo das compras e é o mesmo que se subtrai do débito na conferência dos impostos.
+2. A DRE soma à receita líquida o custo com sinal negativo e o crédito utilizado. O resultado antes dos impostos sobre o lucro segue esse critério inclusive para as [provisões acumuladas do Lucro Real](irpj-adicional.md) de janeiro a setembro.
+3. O consolidado soma os valores utilizados em cada mês. Confira a base, o débito e o crédito em **Conferir cálculo dos impostos e créditos**. Uma emissão histórica conserva os custos e o lucro originalmente calculados. Gere outra DRE para aplicar o critério novo.
 
-Exemplo sintético no Lucro Presumido, com venda mensal de R$ 10.000,00, ICMS de referência de 18%, sem redução de CBS/IBS, compras elegíveis de R$ 20.000,00 em janeiro e nenhuma compra em fevereiro.
+Exemplo no Lucro Presumido, com venda mensal de R$ 10.000,00, ICMS de referência de 18%, sem redução de CBS/IBS, compras elegíveis de R$ 20.000,00 em janeiro e nenhuma compra em fevereiro.
 
-| Competência | Débito (D) | Gerado | Utilizado (C) | Não utilizado | D − C |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Janeiro | 779,18 | 1.722,00 | 779,18 | 942,82 | 0,00 |
-| Fevereiro | 779,18 | 0,00 | 0,00 | 0,00 | 779,18 |
-| Total em R$ | 1.558,36 | 1.722,00 | 779,18 | 942,82 | 779,18 |
+| Competência | Débito (D) | Crédito utilizado (C) | D − C |
+| --- | ---: | ---: | ---: |
+| Janeiro | 779,18 | 779,18 | 0,00 |
+| Fevereiro | 779,18 | 0,00 | 779,18 |
+| Total em R$ | 1.558,36 | 779,18 | 779,18 |
 
 A falta de transferência automática é uma premissa gerencial. Na apuração fiscal, confira os saldos de períodos anteriores, a elegibilidade dos créditos e os tributos incidentes nas operações, conforme os arts. 12, 41, 43 e 45 da [LC 214/2025 atualizada](https://www2.camara.leg.br/legin/fed/leicom/2025/leicomplementar-214-16-janeiro-2025-796905-normaatualizada-pl.html).
 

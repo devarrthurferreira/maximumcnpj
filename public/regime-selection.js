@@ -49,6 +49,7 @@ export function regimeMemoryApplies(id, selection, separateHybridDas=false) {
 export function regimeWarningApplies(code, selection) {
   const selected=resolveRegimeSelection(selection).selected,simples=selected.some(id=>id==='pure'||id==='hybrid');
   if(!simples&&['sublimit','simples-unavailable','service-annex','annex-iv-payroll','rbt12-source','estimated-rbt12','difal-estimate','difal-partial','icms-anticipation','icms-anticipation-partial'].includes(code))return false;
+  if(!selected.includes('actual')&&code==='actual-expenses-zero')return false;
   if(!selected.includes('presumed')&&['presumed-eligibility','presumed-limit-reference','presumption-increase'].includes(code))return false;
   return true;
 }

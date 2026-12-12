@@ -35,7 +35,9 @@ function checkStatement(saved){
       const {dre,totalTaxes}=result.regimes.find(regime=>regime.id===id);
       assert.equal(tax('totalTaxes'),sum(components.map(read)));
       assert.equal(tax('totalTaxes'),cents(totalTaxes));
-      assert.equal(tax('cbsIbsNet'),-get('cbsIbsDebit')-cents(dre.cbsUsed)-cents(dre.ibsUsed)||0);
+      assert.equal(get('cbsIbsCredit'),cents(dre.cbsUsed)+cents(dre.ibsUsed));
+      assert.equal(tax('cbsIbsNet'),-get('cbsIbsDebit')-get('cbsIbsCredit')||0);
+      assert.equal(get('grossAfterCosts'),cents(dre.grossProfit));
       assert.equal(tax('icmsNet'),-get('icmsDebit')-get('icmsCredit')||0);
       for(const section of p.statement.sections.filter(section=>['deductions','costs','expenses'].includes(section.key))){
         assert.equal(read(section.rows[0]),sum(section.rows.filter(row=>row.kind==='line').map(read)));
@@ -79,7 +81,7 @@ test('o total de impostos e o EBITDA fecham com as parcelas de ISS e INSS lança
   checkStatement(manual);
 });
 
-test('o consolidado soma as nove competências exibidas, inclusive com sobras de crédito',()=>{
+test('o consolidado soma as nove competências exibidas mesmo quando o crédito potencial supera o débito',()=>{
   const ordinary=drePdfFixture();
   assert.equal(ordinary.result.regimes.find(row=>row.id==='pure').dre.das,-235117.18);
   checkStatement(ordinary);
