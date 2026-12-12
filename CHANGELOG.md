@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## [0.73.0] - 2026-12-12
+
+- Calcula o valor líquido das compras elegíveis com o divisor de CBS e IBS do fornecedor depois de excluir o ICMS proporcional da compra. O Híbrido, o Presumido e o Real recebem o mesmo crédito mensal, independentemente do débito nas vendas.
+- Mostra D − C com sinal no comparativo gerencial e confere cada tributo em centavos na DRE, na impressão, no CSV e no PDF. Mantém os débitos próprios de cada regime, o ICMS, o ISS e as provisões acumuladas de IRPJ e CSLL.
+- Agrupa o aluguel em Outras despesas no demonstrativo. Preserva o lançamento separado e as emissões anteriores.
+- Trata a tentativa simultânea do Fiscal e do Contábil de gravar uma mesma revisão da análise quando a empresa e os dados conferem.
+
 ## [0.72.0] - 2026-12-12
 
 - Calcula o IRPJ e a CSLL de janeiro a setembro no acumulado gerencial por regime. O adicional considera R$ 20.000 por competência incluída. As provisões mensais reconhecem somente a variação acumulada, inclusive ao mudar de trimestre. No Real, prejuízo acumulado mantém os dois tributos zerados.

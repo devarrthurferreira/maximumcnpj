@@ -54,7 +54,7 @@ test('DRE distribui impostos sem duplicar o total nos regimes e períodos',()=>{
       near(due('cbsIbsNet'),-get('cbsIbsDebit')-credit);
       near(get('costsWithAnticipation'),get('cmvSimple')+get('cmvRegular')-due('icmsAnticipation')+credit+get('icmsCredit'));
       near(get('grossAfterCosts'),get('netRevenueAfterTaxes')+get('costsWithAnticipation'));
-      near(get('operatingExpensesWithPayroll'),get('salaries')+get('benefits')+get('administrative')+get('rent')+get('cards')-due('payroll'));
+      near(get('operatingExpensesWithPayroll'),get('salaries')+get('benefits')+get('administrative')+get('cards')-due('payroll'));
       near(get('resultBeforeIncomeTaxes'),get('grossAfterCosts')+get('operatingExpensesWithPayroll')+get('financialResult'));
       near(get('netProfit'),get('resultBeforeIncomeTaxes')-due('irpj')-due('csll'));
       near(due('totalTaxes'),due('das')+due('icmsNet')+due('cbsIbsNet')+due('iss')+due('difal')+
@@ -72,6 +72,7 @@ test('impostos, despesas e resultado fecham uma única vez no consolidado e em c
       const captured=frame.mode==='month'?snapshot.result.monthlyResults[frame.month].result.regimes.find(row=>row.id===regime.id):snapshot.result.regimes.find(row=>row.id===regime.id);
       const value=key=>readDreValue(find(p,key),column),assessed=key=>readDreValue(tax(p,key),column),d=captured.dre;
       near(assessed('cbsIbsNet'),-(d.cbsDebit+d.ibsDebit+d.cbsUsed+d.ibsUsed));
+      near(value('administrative'),d.administrative+d.rent);
       near(value('operatingExpensesWithPayroll'),d.salaries+d.benefits+d.administrative+d.rent+d.cards+d.payroll);
       const taxComponents=p.taxStatement.rows.filter(row=>taxComponentKeys.includes(row.key));
       near(sum(taxComponents.map(row=>readDreValue(row,column))),captured.totalTaxes);
@@ -85,7 +86,7 @@ test('impostos, despesas e resultado fecham uma única vez no consolidado e em c
   }
 });
 
-test('CBS/IBS consolida apuração mensal sem compensar crédito excedente entre competências',()=>{
+test('CBS/IBS registra o mesmo crédito nos três regimes sem repetir a compra no mês seguinte',()=>{
   const imported={startMonth:'2026-01',endMonth:'2026-02',months:2},analysisPeriod=buildAnalysisPeriod(imported,imported);
   const reports=[1,2].map(month=>({sourceMonth:`2026-0${month}`,month,salesLines:1,purchaseLines:month===1?1:0,
     anticipation:{version:'ICMS_ANTICIPATION_V3',ratePercent:7.32,issuerUf:'MG',amountCents:0,baseCents:0,eligibleLines:0,pendingLines:0},
@@ -97,25 +98,66 @@ test('CBS/IBS consolida apuração mensal sem compensar crédito excedente entre
   const generated=firstMonth.cbs.potential+firstMonth.ibs.potential;
   const used=find(p,'cbsIbsCredit'),debit=find(p,'cbsIbsDebit');
   assert.equal(used.values.pure,0);
-  assert.equal(used.label,'CBS/IBS Crédito utilizado (C)');
+  assert.equal(used.label,'CBS/IBS Crédito (C)');
+  // (20.000 − 3.600) ÷ 1,105 = 14.841,63. Cada tributo é registrado em centavos.
+  assert.equal(firstMonth.cbs.potential,1543.53);
+  assert.equal(firstMonth.ibs.potential,14.84);
+  assert.notEqual(debit.values.hybrid,debit.values.presumed);
+  assert.equal(debit.values.presumed,debit.values.actual);
   assert.equal(find(p,'cbsIbsBalance'),undefined);
   assert.equal(find(p,'cbsIbsUsed'),undefined);
   for(const id of ['hybrid','presumed','actual']){
-    assert(used.values[id]<generated);
-    near(used.values[id],-debit.monthlyValues[id][0]);
+    near(used.values[id],generated);
+    assert(used.values[id]>-debit.monthlyValues[id][0]);
     near(used.calendarAnnualValues[id],used.values[id]);
     near(used.monthlyValues[id][0],used.values[id]);
     near(used.monthlyValues[id][1],0);
     const row=tax(p,'cbsIbsNet'),base=p.taxStatement.consumptionBase.monthlyValues[id][1];
     assert(base>0);
     const due=(Math.round(base*10.4)+Math.round(base*.1))/100;
-    near(row.monthlyValues[id][0],0);near(row.monthlyValues[id][1],due);near(row.values[id],due);
+    assert(row.monthlyValues[id][0]<0);
+    near(row.monthlyValues[id][1],due);
+    near(row.values[id],row.monthlyValues[id][0]+due);
     near(-debit.values[id]-used.values[id],row.values[id]);
     for(const i of [0,1])near(-debit.monthlyValues[id][i]-used.monthlyValues[id][i],row.monthlyValues[id][i]);
     const costs=['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','icmsCredit'];
     near(find(p,'costsWithAnticipation').values[id],costs.reduce((sum,key)=>sum+find(p,key).values[id],0));
   }
   assert.equal(tax(p,'cbsIbsNet').values.pure,0);
+});
+
+test('Outras despesas preserva a pendência quando falta uma das parcelas do aluguel agrupado',()=>{
+  for(const key of ['rent','administrative']){
+    const snapshot=drePdfFixture();
+    delete snapshot.result.regimes.find(regime=>regime.id==='actual').dre[key];
+    const p=presentation(snapshot);
+    assert(!unifiedDreRows(p).some(row=>row.key==='rent'));
+    for(const row of [find(p,'administrative'),find(p,'operatingExpensesWithPayroll')]){
+      assert.equal(row.values.actual,null);
+      assert(row.reasonByRegime.actual);
+      assert(Number.isFinite(row.values.hybrid));
+      assert(row.monthlyValues.actual.every(Number.isFinite));
+    }
+  }
+});
+
+test('um centavo transferido de IBS para CBS no Híbrido invalida a coluna mesmo sem diferença na soma',()=>{
+  const snapshot=drePdfFixture(),result=snapshot.result;
+  const hybrid=result.regimes.find(regime=>regime.id==='hybrid');
+  for(const [tax,amount] of [['Cbs',.01],['Ibs',-.01]]){
+    const credit=result.credits['hybrid'+tax];
+    credit.potential+=amount;
+    credit.used+=amount;
+    credit.due-=amount;
+    hybrid.dre[tax.toLowerCase()+'Used']+=amount;
+  }
+  const p=presentation(snapshot);
+  for(const row of [find(p,'cbsIbsCredit'),tax(p,'cbsIbsNet'),tax(p,'totalTaxes')]){
+    assert.equal(row.values.hybrid,null);
+    assert(row.reasonByRegime.hybrid);
+    assert(Number.isFinite(row.values.actual));
+    assert(row.monthlyValues.hybrid.every(Number.isFinite));
+  }
 });
 
 test('receita zero ou negativa mantém valores e deixa percentuais indisponíveis; ausência não vira zero',()=>{

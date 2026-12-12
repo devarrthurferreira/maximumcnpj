@@ -50,11 +50,16 @@ export function revenueAfterConsumptionDebits(input, basis) {
   };
 }
 
-/** Allocate the ICMS of this supplier group only to its eligible proportion. */
+/**
+ * The tax-inclusive price and ICMS belong to the purchase, never to the
+ * buyer's sales regime. Apply each supplier group's own rates once.
+ */
 export function consumptionPurchase(group, purchases, purchaseIcms) {
   const allocated = purchases > 0 ? div(mul(decimal(purchaseIcms), decimal(group.base)), decimal(purchases)) : decimal(0);
   const excludedCents = Math.min(roundedCents(decimal(group.base)), roundedCents(allocated));
-  const base = Math.max(0, roundedCents(decimal(group.base)) - excludedCents) / 100;
+  const priceLessIcms = sub(decimal(group.base), decimal(excludedCents / 100));
+  const divisor = add(decimal(1), add(decimal(group.cbsRate), decimal(group.ibsRate)));
+  const base = Math.max(0, roundedCents(div(priceLessIcms, divisor))) / 100;
   return {icmsExcluded:excludedCents/100, base,
     cbs:roundedCents(mul(decimal(base), decimal(group.cbsRate))) / 100,
     ibs:roundedCents(mul(decimal(base), decimal(group.ibsRate))) / 100};

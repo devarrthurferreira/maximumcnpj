@@ -253,8 +253,10 @@ test('DRE completa aparece imediatamente e preserva todas as contas de janeiro a
   assert.match(html,/DRE completa/);assert.doesNotMatch(html,/DRE resumida/);assert.equal((html.match(/data-dre-visible-regime=/g)||[]).length,4);
   assert.match(html,/data-dre-row="revenue"/);assert.match(html,/data-dre-row="netProfit"/);
   assert.doesNotMatch(html,/data-simulation-lazy="dre"|data-simulation-detail="dre"/);
-  for(const key of ['services','das','cmvSimple','salaries','benefits','rent','cards','cbsIbsNet','totalTaxes','taxBurden','netProfit','netMargin'])assert.match(html,new RegExp(`data-dre-row="${key}"`));
-  assert.match(html,/Créditos tributários utilizados/);assert.match(html,/B2B · CNPJ/);assert.match(html,/B2C · CPF/);
+  for(const key of ['services','das','cmvSimple','salaries','benefits','administrative','cards','cbsIbsNet','totalTaxes','taxBurden','netProfit','netMargin'])assert.match(html,new RegExp(`data-dre-row="${key}"`));
+  assert.doesNotMatch(html,/data-dre-row="rent"/);
+  assert.match(html.match(/data-dre-row="administrative">([\s\S]*?)<\/tr>/)[1],/-R\$ 900,00/);
+  assert.match(html,/Créditos de CBS, IBS e ICMS/);assert.match(html,/B2B · CNPJ/);assert.match(html,/B2C · CPF/);
   const monthly=renderCompleteMonthlyDre({...input,month:8,regimeId:'pure'});
   assert.match(monthly,/data-dre-row="salaries"/);assert.doesNotMatch(monthly,/data-simulation-lazy="dre"/);
   assert.equal(monthly,html,'A tela permanece consolidada mesmo com uma seleção mensal antiga.');
@@ -264,7 +266,7 @@ test('DRE completa aparece imediatamente e preserva todas as contas de janeiro a
   assert.doesNotMatch(monthly,/id="dre-display-period"/);assert.match(monthly,/data-dre-period="annual"/);
   assert.match(monthly,/id="download-dre-pdf"/);
   const detail=renderDreCompleteDetails({...input,monthly:true,month:8,monthView:false,regimeId:'pure'});
-  assert.match(detail,/Créditos tributários utilizados/);assert.match(detail,/não somar novamente/);
+  assert.match(detail,/Créditos de CBS, IBS e ICMS/);assert.match(detail,/não somar novamente/);
   const revenue=detail.match(/data-dre-row="revenue">([\s\S]*?)<\/tr>/)?.[1];
   assert.equal((revenue.match(/<td /g)||[]).length,4);assert.doesNotMatch(detail,/data-dre-month-view/);
   assert.match(detail.match(/data-dre-row="salaries">([\s\S]*?)<\/tr>/)?.[1],/-R\$ 300,00/,'O relatório mensal conserva somente a despesa da competência.');
@@ -278,7 +280,7 @@ test('CSV e impressão completos usam nove meses, detalham tudo e preservam perc
   assert(header);assert.equal(header.split(';').length,18);assert.match(header,/Setembro/);assert.doesNotMatch(header,/Outubro|Novembro|Dezembro/);
   assert.match(csv,/DRE resumida · consolidado de janeiro a setembro/);assert.match(csv,/Consolidado Jan–Set \/ indicador do período/);
   assert.match(csv,/"Compras por fornecedor";"Fora do Simples";22500,00;62,50;36000,00/);
-  assert.doesNotMatch(csv,/;6250,000000;/);assert.match(csv,/"Créditos tributários utilizados · informativo"/);
+  assert.doesNotMatch(csv,/;6250,000000;/);assert.match(csv,/"Créditos de CBS, IBS e ICMS · informativo"/);
   assert.equal((html.match(/class="dre-final-page"/g)||[]).length,2);
   assert.equal((html.match(/data-dre-row="revenue"/g)||[]).length,1);
   assert.equal((html.match(/data-icms-reconciliation="dre"/g)||[]).length,0);

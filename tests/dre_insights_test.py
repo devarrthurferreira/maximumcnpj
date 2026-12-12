@@ -37,7 +37,7 @@ class DreInsightsTests(unittest.TestCase):
         self.assertEqual(readings['tax_burden']['value'], percent(selected['totalTaxes'] / selected['dre']['revenue']))
         self.assertIn(brl(selected['totalTaxes']), readings['tax_burden']['detail'])
         self.assertIn(brl(selected['dre']['revenue']), readings['tax_burden']['detail'])
-        self.assertIn('créditos utilizados já estão abatidos', readings['tax_burden']['detail'])
+        self.assertIn('créditos já estão abatidos', readings['tax_burden']['detail'])
 
     def test_partial_period_never_becomes_annual_and_exposes_nonconsecutive_extremes(self):
         saved = fixture('partial')
@@ -117,7 +117,10 @@ class DreInsightsTests(unittest.TestCase):
         expected_total = -sum(selected[key] for key in ('salaries', 'benefits', 'administrative', 'rent', 'cards'))
         view = model(saved)
         expenses = expense_breakdown(view)
-        self.assertEqual(len(expenses), 5)
+        self.assertEqual(len(expenses), 4)
+        composition = {row['key']: row['amount'] for row in expenses}
+        self.assertNotIn('rent', composition)
+        self.assertAlmostEqual(composition['administrative'], -selected['administrative'] - selected['rent'])
         self.assertAlmostEqual(sum(row['amount'] for row in expenses), expected_total)
         self.assertAlmostEqual(sum(row['share'] for row in expenses), 1)
         self.assertEqual(expenses[0]['key'], 'salaries')
@@ -138,7 +141,7 @@ class DreInsightsTests(unittest.TestCase):
                               administrative=-30, rent=-20, cards=-10)
         legacy = model(legacy_saved)
         expenses = expense_breakdown(legacy)
-        self.assertEqual(len(expenses), 4)
+        self.assertEqual(len(expenses), 3)
         self.assertIn('personnel', [row['key'] for row in expenses])
         self.assertAlmostEqual(sum(row['amount'] for row in expenses), -legacy.value(legacy.focus, 'operatingExpenses'))
 

@@ -335,11 +335,21 @@ async function preserveRevision(item:Analysis,change?:{kind:'config'|'fiscal'|'a
   const c=await collection('analysisRevisions');
   const key=scope({analysisId:item._id,revision:item.revision});
   // Match the existing unique index, including legacy revisions with a different _id.
-  await c.updateOne(key,{
+  const revisionUpdate={
     $setOnInsert:{_id:digest(JSON.stringify([key.workspaceId,item._id,item.revision])),clientId:item.clientId,createdAt:item.updatedAt},
     $set:{snapshot:{config:item.config,fiscal:item.fiscal,accounting:item.accounting},
       ...(change?{kind:change.kind,createdBy:author(change.actor)}:{})}
-  },{upsert:true});
+  };
+  try{
+    await c.updateOne(key,revisionUpdate,{upsert:true});
+  }catch(error:any){
+    // Fiscal and accounting can both preserve the same previous revision
+    // before writing their own sector. Never overwrite a conflicting snapshot.
+    if(error?.code!==11000)throw error;
+    const sameRevision={...key,clientId:item.clientId,snapshot:revisionUpdate.$set.snapshot};
+    const retry=await c.updateOne(sameRevision,{$set:revisionUpdate.$set});
+    if(retry.matchedCount!==1)throw error;
+  }
   if(await analysisDeletionStarted(item._id)){
     // Only a durable deletion receipt authorizes removing saved history.
     if(await analysisDeletion(item._id))await c.deleteOne(key);

@@ -85,7 +85,7 @@ test('crédito de compras excedente é limitado ao débito já reduzido pelas de
   assert.equal(result.balanceCents,21600);
 });
 
-test('devoluções maiores que vendas mantêm receita negativa, mostram débito negativo antes do limite e não geram crédito',()=>{
+test('devoluções maiores que vendas não geram crédito, mas as compras mantêm o crédito de CBS/IBS',()=>{
   const source=summarizeIcmsOperations({...input(),sales:[line('6102',1000,'SP')],purchases:[line('2202',2500,'SP'),line('2102',2000,'SP')]}),before=structuredClone(source);
   const p=projectIcmsOperations(source,{salesRevenueCents:-150000,regularPurchasesCents:200000});
   assert.equal(p.available,true);assert.equal(p.grossSalesCents,100000);assert.equal(p.grossDebitCents,12000);
@@ -95,11 +95,13 @@ test('devoluções maiores que vendas mantêm receita negativa, mostram débito 
   assert.equal(out.result.annualRevenue,-1500);assert(out.result.regimes.every(row=>row.available));
   const regime=out.result.regimes.find(row=>row.id==='actual');
   assert.equal(regime.dre.revenue,-1500);assert.equal(regime.dre.cmv,-2000);
-  // Sem débito no mês, o valor potencial de (2.000 − 240) × 10,50% não reduz o custo.
-  assert.equal(Math.round((out.result.credits.cbs.potential+out.result.credits.ibs.potential)*100),18480);
-  assert.equal(regime.dre.grossProfit,-3500);
-  assert.equal(regime.dre.netProfit,-3500);
-  assert.equal(regime.dre.cbsUsed+regime.dre.ibsUsed,0);
+  // O ICMS das compras é R$ 240, mesmo sem ICMS a recolher. (2.000 − 240) ÷ 1,105 = 1.592,76.
+  assert.equal(Math.round((out.result.credits.cbs.potential+out.result.credits.ibs.potential)*100),16724);
+  assert.equal(regime.dre.grossProfit,-3332.76);
+  assert.equal(regime.dre.netProfit,-3332.76);
+  assert.equal(regime.dre.cbsUsed,165.65);
+  assert.equal(regime.dre.ibsUsed,1.59);
+  assert.equal(regime.totalTaxes,-167.24);
   assert.equal(regime.dre.icmsUsed,0);assert.equal(regime.dre.icmsBalance,240);
   assert(out.result.warnings.some(row=>row.code==='icms-return-debit-floor'));
   assert.deepEqual(source,before);
@@ -189,6 +191,12 @@ test('mensal e anual somam créditos por competência e preservam fonte e ajuste
   // ICMS da saída após devoluções = 420 − 42; crédito de compra de 114 não reduz essa exclusão.
   for(const month of computed.result.monthlyResults){
     assert.equal(month.result.memory.find(item=>item.id==='regular.cbsIbsBase').value,2101.36);
+    // R$ 1.400 de compras − R$ 114 de ICMS das operações internas e interestaduais, divididos por 1,105.
+    assert.equal(month.result.memory.find(item=>item.id==='group.regular.netBase').value,1163.80);
+    for(const {id,dre} of month.result.regimes){
+      assert.equal(dre.cbsUsed,id==='pure'?0:121.04);
+      assert.equal(dre.ibsUsed,id==='pure'?0:1.16);
+    }
     for(const regime of month.result.regimes.filter(item=>item.id==='presumed'||item.id==='actual')){
       assert.equal(regime.dre.cbsDebit,-218.54);
       assert.equal(regime.dre.ibsDebit,-2.10);

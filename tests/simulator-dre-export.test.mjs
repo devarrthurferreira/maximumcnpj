@@ -83,20 +83,33 @@ test('CSV separa Impostos da DRE, com dedução única, resultado igual e os doi
         assert(!dre.some(row=>row[2]===label),`${period}: ${label} não pertence à DRE`);
       assert.equal(dre.filter(row=>row[2]==='INSS').length,1);
       assert(!dre.some(row=>row[2]==='(−) Total de impostos'));
+      assert(!dre.some(row=>row[2]==='Aluguel'));
+      assert.equal(dre.filter(row=>row[2]==='Outras despesas').length,1);
+      assert.equal(dre.filter(row=>row[2]==='Total de outras despesas').length,1);
       assert(dre.some(row=>row[2]==='ICMS Débito'));assert(dre.some(row=>row[2]==='ICMS Crédito'));
       const total=taxAnnual.find(row=>row[2]==='Total');
       const profit=dre.find(row=>row[2]==='Resultado líquido');
       for(const [index,id] of visibleRegimeIds.entries()){
         const captured=snapshot.result.regimes.find(regime=>regime.id===id);
         assert.equal(dre.find(row=>row[2]==='INSS')[index+5],currency(captured.dre.payroll));
+        assert.equal(dre.find(row=>row[2]==='Outras despesas')[index+5],currency(captured.dre.administrative+captured.dre.rent));
         assert.equal(total[index+5],currency(captured.totalTaxes));
         assert.equal(profit[index+5],taxAnnual.find(row=>row[2]==='Resultado líquido')[index+5]);
         for(const [rowIndex,row] of presentation.taxStatement.rows.entries())assert.equal(taxAnnual[rowIndex][index+5],number(row.values[id],row.unit),row.key);
       }
     }else assert.equal(taxAnnual.length,0);
+    if(period!=='annual'){
+      const monthlyExpenses=data.filter(row=>row[1]==='DRE'&&row[3]==='Outras despesas');
+      assert.equal(monthlyExpenses.length,visibleRegimeIds.length);
+      assert(!data.some(row=>row[1]==='DRE'&&row[3]==='Aluguel'));
+      for(const row of monthlyExpenses){
+        const expected=snapshot.monthlyInputs.map(({values})=>currency(-values.rent-values.adminExpenses));
+        assert.deepEqual(row.slice(6,15),expected);
+      }
+    }
     const taxMonthly=data.filter(row=>row[1]==='Impostos'&&row[2]==='Impostos');
     assert.equal(taxMonthly.length,period==='annual'?0:presentation.taxStatement.rows.length*visibleRegimeIds.length);
-    assert(data.some(row=>row[0]==='Critério do bloco Impostos'&&row[1].includes('D = Débito; C = Crédito')));
+    assert(data.some(row=>row[0]==='Critério do bloco Impostos'&&row[1].includes('D = Débito · C = Crédito das compras.')));
   }
   assert.deepEqual(presentation,before);
 });

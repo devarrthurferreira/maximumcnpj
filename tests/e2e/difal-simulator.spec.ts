@@ -106,10 +106,10 @@ test('DIFAL desativado fica zerado na DRE anual e mensal sem alterar a receita i
   });
   await page.goto(url);await page.locator('#period-months').selectOption('2');await page.locator('#period-confirm').check();
   await page.locator('#rbt12-manual').click();await page.locator('#rbt12').fill('15600');await page.locator('#rbt12-manual-confirm').check();
-  for(const id of ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses'])await page.locator('#'+id).fill('0');
+  for(const id of ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses','financialExpenses','financialIncome'])await page.locator('#'+id).fill('0');
   await page.locator('#generate-simulation').click();await expect(page.locator('#simulation-save-status')).toContainText('Simulação salva');
   const annual=page.locator('.sim-dre tbody tr').filter({hasText:'DIFAL de saída — desativado'});
-  await expect(annual).toHaveCount(1);for(const cell of await annual.locator('td').allTextContents())expect(cell).toContain('0,00');
+  await expect(annual).toHaveCount(1);await expect(annual.locator('td')).toHaveText(Array(4).fill('R$ 0,00'));
   await expect(page.locator('#annual-revenue')).toContainText('7.800,00');expect(posted.draft.values.salesRevenue).toBe(650);
   for(const regime of ['pure','hybrid'])expect(posted.draft.difalPolicy.operations[regime].exit).toBe(false);
   await page.getByRole('button',{name:'Mensal',exact:true}).click();const monthly=page.locator('[data-dre-row="difal"]');
@@ -125,7 +125,9 @@ test('histórico 1.17 mantém valores positivos da saída e células mensais cap
   await expect(page.locator('#simulator-difal [data-difal-annual]')).toContainText('3.780,00');
   await expect(page.locator('[data-difal-applied-regime="pure"] [data-difal-applied-month]')).toContainText('84,00');
   await expect(page.locator('[data-difal-applied-regime="hybrid"] [data-difal-applied-month]')).toContainText('84,00');
-  await expect(page.locator('.sim-dre [data-dre-row="difal"] th')).toHaveText('DIFAL');
+  await expect(page.locator('#tax-demonstrativo [data-dre-row="difal"] th')).toHaveText('DIFAL');
+  await expect(page.locator('#dre-demonstrativo [data-dre-row="difal"] th')).toHaveText('DIFAL sobre vendas');
+  await expect(page.locator('#dre-demonstrativo [data-dre-row="difal"] td').first()).toHaveText('-R$ 3.780,00');
   await expect(page.locator('#simulator-difal [data-difal-disabled]')).toHaveCount(0);
   await expect(page.locator('[data-difal-option="pure"] .sim-difal-scope')).toHaveText('entrada e saída');
   await showDreRegimes(page,['pure']);

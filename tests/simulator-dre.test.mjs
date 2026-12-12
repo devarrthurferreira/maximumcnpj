@@ -25,14 +25,30 @@ function fixture(){
 }
 function freeze(value){if(value&&typeof value==='object'){Object.freeze(value);for(const child of Object.values(value))freeze(child);}return value;}
 
+function checkExpenseMemory(report,original){
+ const other=item=>!item.id.endsWith('.rent')&&!item.id.endsWith('.administrative');
+ assert.deepEqual(report.filter(other),original.filter(other));
+ assert(!report.some(item=>item.id.endsWith('.rent')));
+ const grouped=report.filter(item=>item.id.endsWith('.administrative'));
+ assert.equal(grouped.length,5); // Referência anual e os quatro regimes.
+ for(const line of grouped){
+  const administrative=original.find(item=>item.id===line.id);
+  const rent=original.find(item=>item.id===line.id.replace(/\.administrative$/,'.rent'));
+  assert.equal(line.label,'Outras despesas');
+  near(line.value,administrative.value+rent.value);
+ }
+}
+
 test('apresentação preserva linhas e resultados, sem mutar entradas ou recalcular tributos',()=>{
  const input=fixture(),before=structuredClone(input);freeze(input);
  const p=buildDrePresentation(input);assert.equal(p.version,DRE_PRESENTATION_VERSION);assert.equal(p.sections.length,5);
  for(const r of input.result.regimes)for(const [key] of dreRows(input.result)){
-  assert.equal(find(p,key).values[r.id],r.dre[key]);
+  if(key==='rent'){assert.equal(find(p,key),undefined);continue;}
+  const captured=key==='administrative'?r.dre.administrative+r.dre.rent:r.dre[key];
+  assert.equal(find(p,key).values[r.id],captured);
   const movement=input.result.incomeTaxAssessment.monthlyAssessments['2027-01'].regimes[r.id]?.movement;
   const expected=movement&&key==='irpj'?-movement.irpjTotalCents/100:movement&&key==='csll'?-movement.csllCents/100:
-    movement&&key==='netProfit'?r.dre.preTax/12-(movement.irpjTotalCents+movement.csllCents)/100:r.dre[key]/12;
+    movement&&key==='netProfit'?r.dre.preTax/12-(movement.irpjTotalCents+movement.csllCents)/100:captured/12;
   near(find(p,key).monthlyValues[r.id][0],expected);
  }
  for(const tax of ['cbs','ibs']){
@@ -40,7 +56,7 @@ test('apresentação preserva linhas e resultados, sem mutar entradas ou recalcu
   for(const field of ['potential','used','balance'])assert.equal(find(p,tax+'.'+field),undefined);
   assert.equal(allRows(p).filter(item=>item.key===tax+'Used').length,1);
  }
- assert.deepEqual(p.report.memory,input.result.memory);
+ checkExpenseMemory(p.report.memory,input.result.memory);
  for(const row of allRows(p)){assert.equal(row.monthlyValues.actual.length,12);assert(Array.isArray(row.notes));assert(Array.isArray(row.sourceRefs));}
  assert.deepEqual(input,before);
 });
@@ -624,7 +640,7 @@ test('memória completa mantém itens anuais e normaliza rótulos legados sem co
  Object.assign(saved('summary.pure.margin'),{value:0.42,unit:'percent'});
  const before=structuredClone(input);freeze(input);
  const presentation=buildDrePresentation(input),complete=dreReportMemory(presentation,{includeDre:true}),reported=dreReportMemory(presentation);
- assert.equal(complete.length,input.result.memory.length);
+ assert.deepEqual(complete.map(item=>item.id),input.result.memory.filter(item=>!item.id.endsWith('.rent')).map(item=>item.id));
  for(const id of ['simples.pureDas','dre.pure.revenue','summary.pure.taxes','summary.pure.margin']){
   const item=complete.find(row=>row.id===id);assert.equal(item.unit,'text');assert.match(item.value,/Não disponível/);
  }
@@ -635,7 +651,7 @@ test('memória completa mantém itens anuais e normaliza rótulos legados sem co
  assert.equal(complete.find(row=>row.id==='simples.sales.deduction').value,saved('simples.sales.deduction').value);
  assert(!reported.some(row=>/^(?:dre|summary)\./.test(row.id)));
  assert.equal(reported.find(row=>row.id==='simples.pureDas').unit,'text');
- assert.deepEqual(input,before);assert.deepEqual(presentation.report.memory,input.result.memory);
+ assert.deepEqual(input,before);checkExpenseMemory(presentation.report.memory,input.result.memory);
 });
 
 test('apuração de ICMS aparece uma vez no fechamento, antes da memória do IRPJ, sem duplicar crédito',()=>{

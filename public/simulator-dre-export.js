@@ -93,6 +93,7 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   const monthly = period === 'monthly',complete=period==='complete';
   const fixed=presentation.analysisPeriod?.version==='JAN_SEP_V1',monthCount=fixed?(presentation.months?.length||0):12;
   const regimes = presentation.regimes;
+  const sharedCredits=presentation.report?.modelVersion?.includes('shared-used-credits');
   const regimeScope=regimes.length===4?'todos os regimes':regimes.length===1?'regime selecionado':'regimes selecionados';
   const rows = unifiedDreRows(presentation);
   const taxRows=presentation.taxStatement?.version==='DRE_TAX_STATEMENT_V1'?presentation.taxStatement.rows:[];
@@ -120,7 +121,8 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     const rates=presentation.statement.taxRates;
     const percentage=value=>typeof value==='number'&&Number.isFinite(value)?(value*100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%':'Não disponível';
     textLine(['CBS/IBS · alíquotas capturadas',`CBS ${percentage(rates.cbs)} + IBS ${percentage(rates.ibs)} = CBS/IBS ${percentage(rates.combined)}`,
-      'Premissas do cenário fora do DAS. O valor apurado considera os créditos efetivamente utilizados, sem segunda dedução.']);
+      sharedCredits?'Alíquotas de saída. O crédito integral das compras usa as alíquotas de cada grupo de fornecedor e independe do débito de venda.':
+        'Premissas do cenário fora do DAS. O valor apurado considera os créditos efetivamente utilizados, sem segunda dedução.']);
     if(Number.isFinite(rates.reduction))textLine(['Redução aplicada às alíquotas de saída',percentage(rates.reduction)]);
     if(rates.combined===null)for(const rate of rates.monthly||[])textLine(['CBS/IBS por competência',rate.sourceMonth,`CBS ${percentage(rate.cbs)} + IBS ${percentage(rate.ibs)} = CBS/IBS ${percentage(rate.combined)}`]);
   }
@@ -170,8 +172,8 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     }
     lines.push([textCell('Impostos e encargos totais · indicador'),...summaries.map(summary=>numberCell(summary.taxes))].join(';'));
     lines.push([textCell('Margem líquida · %'),...summaries.map(summary=>numberCell(summary.margin,true))].join(';'));
-    lines.push([textCell('Créditos tributários utilizados · informativo'),...regimes.map(regime=>numberCell(readDreValue(presentation.appliedCredits,{id:regime.id,mode:'annual'})))].join(';'));
-    textLine(['Créditos tributários','Valores de CBS, IBS e ICMS que reduziram os impostos a recolher no período.']);
+    lines.push([textCell(sharedCredits?'Créditos de CBS, IBS e ICMS · informativo':'Créditos tributários utilizados · informativo'),...regimes.map(regime=>numberCell(readDreValue(presentation.appliedCredits,{id:regime.id,mode:'annual'})))].join(';'));
+    textLine(['Créditos tributários',sharedCredits?'Crédito integral de CBS e IBS das compras e crédito de ICMS utilizado. O ICMS pode variar entre regimes.':'Valores de CBS, IBS e ICMS que reduziram os impostos a recolher no período.']);
     lines.push('');
   }
   const composition=fixed?presentation.commercialComposition:null;

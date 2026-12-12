@@ -151,7 +151,13 @@ class DreDataTests(unittest.TestCase):
                     self.assertTrue(regime['available'])
                     self.assertEqual(regime['dre']['revenue'], result['annualRevenue'])
                     self.assertLess(regime['dre']['netProfit'], 0)
-                    self.assertGreaterEqual(regime['totalTaxes'], 0)
+                    if regime['id'] == 'hybrid':
+                        # With no sales debit the signed purchase credit can exceed other charges.
+                        self.assertLess(regime['totalTaxes'], 0)
+                        self.assertEqual(regime['dre']['cbsDebit'], 0)
+                        self.assertEqual(regime['dre']['ibsDebit'], 0)
+                    else:
+                        self.assertGreaterEqual(regime['totalTaxes'], 0)
                     self.assertIsNone(regime['margin'])
                     self.assertIsNone(regime['taxBurden'])
                     for tax in ('das', 'cbsDebit', 'ibsDebit', 'icmsNet', 'iss', 'payroll',
@@ -215,6 +221,38 @@ class DreDataTests(unittest.TestCase):
                 mutate(saved)
                 with self.assertRaises(ReportError):
                     validate_dre_snapshot(saved)
+
+    def test_signed_credit_requires_exact_purchase_evidence_and_unchanged_icms(self):
+        saved = fixture('purchases-above-revenue')
+        self.assertIs(validate_dre_snapshot(saved), saved)
+        result = saved['result']
+        self.assertLess(result['credits']['cbs']['due'], 0)
+        self.assertEqual(result['credits']['icms']['due'], 0)
+        self.assertGreater(result['credits']['icms']['balance'], 0)
+        for scope in ('total', 'month'):
+            for change in ('group', 'fraction', 'cap', 'icms', 'hybrid', 'missing'):
+                candidate = copy.deepcopy(saved)
+                frame = candidate['result']
+                if scope == 'month':
+                    frame = frame['monthlyResults'][0]['result']
+                credit = frame['credits']['hybridCbs']
+                if change == 'group':
+                    item = next(row for row in frame['memory'] if row['id'] == 'group.simple.cbs')
+                    item['value'] += .01
+                elif change == 'fraction':
+                    credit['debit'] += .001
+                    credit['due'] += .001
+                elif change == 'cap':
+                    credit.update(used=credit['debit'], due=0)
+                elif change == 'icms':
+                    frame['credits']['icms']['due'] = -.01
+                elif change == 'hybrid':
+                    credit['used'] = credit['potential'] = round(credit['used'] - .01, 2)
+                    credit['due'] = round(credit['due'] + .01, 2)
+                else:
+                    del frame['credits']['hybridIbs']
+                with self.subTest(scope=scope, change=change), self.assertRaises(ReportError):
+                    validate_dre_snapshot(candidate)
 
     def test_historical_months_must_remain_in_chronological_order(self):
         saved = fixture()

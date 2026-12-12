@@ -28,7 +28,7 @@ from .dre_model import (DreModel, SUBTOTALS, DERIVED, PERCENT_ROWS, GROUP_LABELS
                         total, money, percentage, decimal_text, month_label)
 from .dre_charts import (Bars, Trend, Waterfall, Donut, draw_text, TEAL, DEEP, CORAL,
                          MINT, INK, MUTED, LINE, PALE, COLORS, FONT, BOLD, CoverageStrip)
-from .dre_insights import executive_insights, monthly_insights
+from .dre_insights import executive_insights, expense_basis, monthly_insights
 from .dre_layout import Panel, Navigation, draw_navigation_links, running_label
 
 PAGE_W, PAGE_H = A4
@@ -261,15 +261,18 @@ class Report:
 
     def tax_rate_note(self):
         rates = self.model.tax_rates()
+        note = ('D = Débito. C = Crédito das compras. D - C negativo indica saldo credor gerencial de CBS/IBS.'
+                if self.model.shared_purchase_credits else
+                'D = Débito. C = Crédito utilizado. D - C é o valor apurado, já líquido desses créditos.')
         if all(finite(rates[key]) for key in ('cbs', 'ibs', 'combined')):
             reduction = ''
             if finite(rates['reduction']):
                 reduction = ' Sem redução.' if rates['reduction'] == 0 else ' Redução de ' + percentage(rates['reduction'], 0) + '.'
             return ('Alíquotas capturadas no cenário: CBS ' + percentage(rates['cbs'], 2) +
                     ' + IBS ' + percentage(rates['ibs'], 2) + ' = CBS/IBS ' + percentage(rates['combined'], 2) +
-                    '.' + reduction + ' D = Débito; C = Crédito utilizado. D - C é o valor apurado, já líquido desses créditos.')
+                    '.' + reduction + ' ' + note)
         return ('CBS/IBS reúne os valores apurados de CBS e IBS. As alíquotas variam por competência ou não estão '
-                'integralmente confirmadas nesta versão. D = Débito; C = Crédito utilizado. '
+                'integralmente confirmadas nesta versão. ' + note + ' '
                 'O relatório preserva os valores capturados, sem aplicar uma taxa atual.')
 
     def kpis(self, items):
@@ -323,7 +326,7 @@ class Report:
             sections += [('Evolução mês a mês', 'Série por competência, variação e margens.')]
         sections += [('Impostos' if self.model.compact_statement else 'Tributos, encargos e créditos',
                       'Valores capturados e detalhamento do IRPJ.'),
-                     ('Conferência dos créditos', 'Débitos, créditos utilizados e valores a recolher.'),
+                     ('Conferência dos créditos', 'Débitos, créditos e saldos por tributo.'),
                      ('Receitas e compras na origem', 'Composição documental e conciliação com a DRE.')]
         if self.model.period != 'annual':
             sections += [('DRE mensal por regime', 'Anexo de contas por competência e cenário.')]
@@ -396,7 +399,7 @@ class Report:
         self.add(Panel(WIDTH, [hero], background=DEEP, accent=CORAL, padding=16), Spacer(1, 8))
         self.add(self.kpis([
             ('RECEITA UTILIZADA', money(m.value(focus, 'revenue')), 'Base do período e regime em destaque.'),
-            ('TRIBUTOS E ENCARGOS', money(m.value(focus, 'totalTaxes')), 'Total líquido dos créditos utilizados.'),
+            ('TRIBUTOS E ENCARGOS', money(m.value(focus, 'totalTaxes')), 'Total líquido dos créditos.'),
         ]))
         self.add(self.p('Resultado em cada cenário', 'h2'), Bars(WIDTH, [
             (regime['name'], m.value(regime, 'netProfit'), COLORS[i]) for i, regime in enumerate(m.regimes)]))
@@ -426,7 +429,7 @@ class Report:
         self.add(self.table(headers, rows, [157] + [(WIDTH - 157) / len(m.regimes)] * len(m.regimes), highlights=[4]))
         self.add(self.p('Tributos e encargos por cenário', 'h2'),
                  Bars(WIDTH, [(row['name'], m.value(row, 'totalTaxes'), COLORS[i]) for i, row in enumerate(m.regimes)]),
-                 self.p('Inclui os encargos da folha capturados no modelo. Os créditos utilizados já estão abatidos dos totais; não devem ser descontados novamente.', 'small'))
+                 self.p('Inclui os encargos da folha capturados no modelo. Os créditos já estão abatidos dos totais.', 'small'))
         if m.best and len(m.available) > 1:
             high = max(m.available, key=lambda row: m.value(row, 'netProfit'))
             low = min(m.available, key=lambda row: m.value(row, 'netProfit'))
@@ -479,14 +482,12 @@ class Report:
             [label.replace('\n', ' '), self.number(impact(key, sign), bold=key == 'netProfit'),
              self.p(percentage(m.ratio(regime, key) * sign if finite(m.ratio(regime, key)) else None), 'number')]
             for key, label, sign in keys], [WIDTH * .48, WIDTH * .29, WIDTH * .23], highlights=[len(keys) - 1], small=True))
-        expenses = ([('Salários e pró-labore', 'salaries'), ('Benefícios', 'benefits')] if m.compact_statement else
-                    [('Pessoal e encargos', 'personnel')]) + [('Outras despesas', 'administrative'),
-                    ('Aluguéis', 'rent'), ('Taxas de cartão', 'cards')]
+        expenses, _ = expense_basis(m)
         self.add(KeepTogether([self.p('Composição das outras despesas', 'h2'),
                  self.p('Participações calculadas sobre o total confirmado de outras despesas. ' +
                         ('INSS e encargos da folha estão no quadro de tributos e não são somados novamente às despesas.' if m.compact_statement else
                          'Pessoal e encargos agrega salários, benefícios e encargos adicionais.'), 'small'),
-                 Donut(WIDTH, [(label, -value if finite(value) else None) for label, key in expenses
+                 Donut(WIDTH, [(label, -value if finite(value) else None) for key, label in expenses
                               for value in [m.value(regime, key)]], 'Despesas')]))
 
     def evolution(self):
@@ -538,7 +539,7 @@ class Report:
                     ('ICMS líquido', 'icmsNet', -1), ('ISS', 'iss', -1), ('DIFAL sobre vendas', 'difal', -1),
                     ('Antecipação de ICMS', 'icmsAnticipation', -1), ('Encargos da folha', 'payroll', -1),
                     ('IRPJ do período (provisão/ajuste)' if m.quarterly_income_tax else 'IRPJ total (normal + adicional)', 'irpj', -1), ('CSLL', 'csll', -1),
-                    ('(-) Crédito CBS utilizado', 'cbsUsed', -1), ('(-) Crédito IBS utilizado', 'ibsUsed', -1),
+                    ('(-) Crédito de CBS', 'cbsUsed', -1), ('(-) Crédito de IBS', 'ibsUsed', -1),
                     ('Tributos e encargos líquidos', 'totalTaxes', 1)]
             keys = [row for row in keys if row[1] not in ('difal', 'icmsAnticipation') or any(row[1] in regime['dre'] for regime in m.regimes)]
             rows = [[label] + [self.p('Incluído no DAS', 'tiny') if key == 'irpj' and regime['id'] in ('pure', 'hybrid') and value == 0
@@ -551,14 +552,15 @@ class Report:
                                 highlights=[index for index, (_, key, _) in enumerate(keys) if key in ('totalTaxes', 'netProfit')]))
         self.add(self.note('O total é o mesmo indicador de tributos e encargos capturado no cenário. '
                           'No Simples, tributos incluídos no DAS não são somados separadamente. ' +
-                          ('ICMS e CBS/IBS são apresentados pelo valor apurado, líquido dos créditos utilizados. Os tributos a recolher são positivos neste quadro. '
+                          ('ICMS e CBS/IBS são apresentados pelo valor apurado, líquido dos créditos. Os tributos a recolher são positivos neste quadro. '
                            'Estornos e reversões mantêm sinal negativo neste bloco e aparecem positivos na dedução correspondente da DRE. '
                            'INSS/encargos e antecipação de ICMS entram uma única vez no total. '
                            'Após Total, o percentual é Total / Receita Total utilizada; após Resultado, é Resultado / Receita Total utilizada. '
                            'A receita é sempre a do mesmo regime e período.' if m.compact_statement else
                            'O ICMS desta tabela já é líquido do crédito utilizado.')))
         self.irpj_reconciliation()
-        self.title('Conferência dos créditos', 'Débito - crédito utilizado = valor a recolher.')
+        self.title('Conferência dos créditos', 'Em CBS/IBS, D - C negativo indica saldo credor gerencial.'
+                   if m.shared_purchase_credits else 'Débito - crédito utilizado = valor a recolher.')
         for tax in ('cbsIbs', 'icms') if m.compact_statement else ('cbs', 'ibs', 'icms'):
             tax_label = 'CBS/IBS' if tax == 'cbsIbs' else tax.upper()
             self.add(self.p(tax_label, 'h2'))
@@ -566,6 +568,8 @@ class Report:
             if tax == 'icms':
                 definitions.insert(1, ('potential', 'Crédito potencial'))
                 definitions.append(('balance', 'Saldo credor potencial'))
+            elif m.shared_purchase_credits:
+                definitions = [('debit', 'Débito nas saídas (D)'), ('used', 'Crédito das compras (C)'), ('due', 'Saldo gerencial (D - C)')]
             rows = [[label] + [self.number(m.credit(tax, regime, field), bold=field == 'due') for regime in m.regimes] for field, label in definitions]
             self.add(self.table(['Apuração de ' + tax_label] + [row['name'] for row in m.regimes], rows,
                                 [177] + [(WIDTH - 177) / len(m.regimes)] * len(m.regimes),
@@ -578,9 +582,14 @@ class Report:
                 [177] + [(WIDTH - 177) / len(m.regimes)] * len(m.regimes), small=True))
             self.add(self.p('A antecipação é uma obrigação tributária, não um crédito. Este quadro confere o valor já incluído '
                             'uma vez no total de tributos e no resultado; não soma nem compensa novamente.', 'small'))
-        credit_note = ('Nesta emissão anterior, o custo das compras considera o crédito gerado de CBS e IBS. '
-                       'O imposto considera apenas o crédito utilizado.' if m.generated_purchase_credits else
-                       'Somente o crédito utilizado de CBS e IBS reduz o custo das compras.')
+        if m.shared_purchase_credits:
+            credit_note = ('O crédito de CBS e IBS das compras reduz o custo uma única vez. '
+                           'O débito de cada regime reflete seu próprio ICMS e ISS.')
+        elif m.generated_purchase_credits:
+            credit_note = ('Nesta emissão anterior, o custo das compras considera o crédito gerado de CBS e IBS. '
+                           'O imposto considera apenas o crédito utilizado.')
+        else:
+            credit_note = 'Somente o crédito utilizado de CBS e IBS reduz o custo das compras.'
         self.add(self.note(credit_note + ' O saldo credor potencial de ICMS é informativo.'))
         icms = m.result.get('credits', {}).get('icms', {})
         # Duplicate memory identifiers cannot silently override one another.

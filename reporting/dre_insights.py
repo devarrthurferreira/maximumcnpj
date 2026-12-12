@@ -19,8 +19,11 @@ EXPENSES = (
 STATEMENT_EXPENSES = (('salaries', 'Salários e pró-labore'), ('benefits', 'Benefícios'), *EXPENSES[1:])
 
 
-def _expense_basis(model):
-    return (STATEMENT_EXPENSES, 'operatingExpensesBeforePayroll') if model.compact_statement else (EXPENSES, 'operatingExpenses')
+def expense_basis(model):
+    definitions = STATEMENT_EXPENSES if model.compact_statement else EXPENSES
+    if model.shared_purchase_credits:
+        definitions = tuple(row for row in definitions if row[0] != 'rent')
+    return definitions, 'operatingExpensesBeforePayroll' if model.compact_statement else 'operatingExpenses'
 
 
 def _card(identifier, label, value, detail, tone='neutral'):
@@ -35,7 +38,7 @@ def expense_breakdown(model):
     not added again. A missing component, a positive adjustment in a deduction
     or a nonpositive denominator prevents a misleading composition.
     """
-    definitions, denominator_key = _expense_basis(model)
+    definitions, denominator_key = expense_basis(model)
     expenses = [(key, label, model.value(model.focus, key)) for key, label in definitions]
     denominator = model.value(model.focus, denominator_key)
     if (not finite(denominator) or denominator >= 0 or
@@ -94,7 +97,7 @@ def _tax_burden(model):
     ratio = model.ratio(model.focus, 'totalTaxes')
     if finite(ratio):
         detail = (f'{money(taxes)} de tributos e encargos / {money(revenue)} de receita utilizada. '
-                  'Os créditos utilizados já estão abatidos.')
+                  'Os créditos já estão abatidos.')
     elif finite(revenue) and revenue <= 0:
         detail = (f'Tributos e encargos: {money(taxes)}. '
                   f'A receita de {money(revenue)} não fornece denominador positivo para o percentual.')
@@ -106,7 +109,7 @@ def _tax_burden(model):
 def _main_expense(model):
     rows = expense_breakdown(model)
     if not rows:
-        definitions, denominator_key = _expense_basis(model)
+        definitions, denominator_key = expense_basis(model)
         total = model.value(model.focus, denominator_key)
         components = [model.value(model.focus, key) for key, _ in definitions]
         if finite(total) and total == 0 and all(finite(value) and value == 0 for value in components):

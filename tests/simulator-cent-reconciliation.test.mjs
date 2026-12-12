@@ -22,6 +22,7 @@ function checkStatement(saved){
   const taxes=p.taxStatement.rows;
   const components=taxes.slice(0,taxes.findIndex(row=>row.key==='totalTaxes'));
   const rows=p.statement.sections.flatMap(section=>section.rows);
+  assert(!rows.some(row=>row.key==='rent'));
   for(const {id,available} of p.regimes){
     assert(available);
     for(const row of [...taxes,...rows].filter(row=>row.unit==='currency')){
@@ -36,7 +37,10 @@ function checkStatement(saved){
       assert.equal(tax('totalTaxes'),sum(components.map(read)));
       assert.equal(tax('totalTaxes'),cents(totalTaxes));
       assert.equal(get('cbsIbsCredit'),cents(dre.cbsUsed)+cents(dre.ibsUsed));
+      const {cbs,ibs}=result.credits;
+      assert.equal(get('cbsIbsCredit'),id==='pure'?0:cents(cbs.potential)+cents(ibs.potential));
       assert.equal(tax('cbsIbsNet'),-get('cbsIbsDebit')-get('cbsIbsCredit')||0);
+      assert.equal(get('administrative'),cents(dre.administrative)+cents(dre.rent));
       assert.equal(get('grossAfterCosts'),cents(dre.grossProfit));
       assert.equal(tax('icmsNet'),-get('icmsDebit')-get('icmsCredit')||0);
       for(const section of p.statement.sections.filter(section=>['deductions','costs','expenses'].includes(section.key))){
@@ -67,9 +71,9 @@ test('o total de impostos e o EBITDA fecham com as parcelas de ISS e INSS lança
   const presumed=saved.result.regimes.find(row=>row.id==='presumed');
   assert.equal(presumed.dre.iss,-904.98);
   assert.equal(presumed.dre.payroll,-2919.01);
-  assert.equal(presumed.dre.ebitda,70739.73);
-  assert.equal(presumed.totalTaxes,32259.97);
-  assert.equal(saved.result.incomeTaxAssessment.regimes.actual.bases.irpjBase,70739.73);
+  assert.equal(presumed.dre.ebitda,70657.92);
+  assert.equal(presumed.totalTaxes,32341.78);
+  assert.equal(saved.result.incomeTaxAssessment.regimes.actual.bases.irpjBase,70657.92);
   checkStatement(saved);
   // In the manual-rate fallback, round ICMS debit and credit separately.
   delete report.icmsOperations;
@@ -81,7 +85,7 @@ test('o total de impostos e o EBITDA fecham com as parcelas de ISS e INSS lança
   checkStatement(manual);
 });
 
-test('o consolidado soma as nove competências exibidas mesmo quando o crédito potencial supera o débito',()=>{
+test('o consolidado soma as nove competências exibidas mesmo quando o crédito das compras supera o débito',()=>{
   const ordinary=drePdfFixture();
   assert.equal(ordinary.result.regimes.find(row=>row.id==='pure').dre.das,-235117.18);
   checkStatement(ordinary);

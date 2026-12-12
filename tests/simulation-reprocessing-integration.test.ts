@@ -356,7 +356,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.equal(child.engineInput.months[0].input.credits.simple.cbsRate,.015);
    // Base de R$ 130,59 = (160 − 13,20 de ICMS) ÷ 1,105 − (50 ÷ 1,105 × 5% de ISS).
    assert.equal(Math.round(child.result.credits.cbs.debit*100),1358); // CBS de 10,4% sobre essa base.
-   assert.equal(Math.round(child.result.credits.cbs.potential*100),112); // Compras elegíveis de 12,00 menos 1,20 de ICMS do documento.
+   assert.equal(Math.round(child.result.credits.cbs.potential*100),102); // (12,00 − 1,20) ÷ 1,105 = 9,77. CBS de 10,4% = 1,02.
    assert.match(done.items[0].message,/bases de CBS\/IBS/);
    assert(child.result.regimes.every((regime:any)=>regime.dre.difal===0));
    assert.deepEqual(await simulations.findOne(scope({_id:original._id})),original);

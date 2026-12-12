@@ -35,7 +35,7 @@ test('4 meses viram média e 12 meses iguais, com conferência responsiva e RBT1
  await expect(page.locator('.projection-timeline')).toBeVisible();await expect(page.locator('.projection-memory tbody tr')).toHaveCount(5);
  await page.locator('.projection-memory summary').focus();await page.keyboard.press('Enter');await expect(page.locator('.projection-timeline')).toBeHidden();
  await readStatement(page,88888888);
- for(const id of ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses'])await page.locator('#'+id).fill(id==='serviceRevenue'?'2000':'0');
+ for(const id of ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses','financialExpenses','financialIncome'])await page.locator('#'+id).fill(id==='serviceRevenue'?'2000':'0');
  await page.locator('#salesCpfCents').fill('10100');
  await expect(page.locator('.projection-adjusted')).toBeVisible();await expect(page.locator('.projection-timeline')).toBeHidden();await page.locator('[data-projection-kind="sales"]').click();await expect(page.locator('.projection-timeline')).toBeHidden();
  await expect(page.locator('[data-projection-annual]')).toContainText('1.200.000,00');await expect(page.locator('#annual-revenue')).toContainText('1.225.200,00');

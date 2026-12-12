@@ -528,7 +528,13 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
       for(const warning of ['negative-sales','negative-revenue','purchases-above-revenue','costs-above-revenue'])assert(signed.result.warnings.some((row:any)=>row.code===warning));
       const negativeMonth=signed.result.monthlyResults[0].result;
       assert.equal(negativeMonth.annualRevenue,-2000);assert.equal(negativeMonth.credits.cbs.debit,0);
-      assert.equal(negativeMonth.credits.cbs.used,0);assert.equal(negativeMonth.credits.cbs.due,0);
+      // A venda negativa mantém o débito zerado. As compras de R$ 3.500 não têm ICMS destacado no mês.
+      assert.equal(negativeMonth.credits.cbs.used,329.41);assert.equal(negativeMonth.credits.cbs.due,-329.41);
+      assert.equal(negativeMonth.credits.ibs.used,3.17);assert.equal(negativeMonth.credits.ibs.due,-3.17);
+      for(const regime of negativeMonth.regimes){
+        assert.equal(regime.dre.cbsUsed,regime.id==='pure'?0:329.41);
+        assert.equal(regime.dre.ibsUsed,regime.id==='pure'?0:3.17);
+      }
       assert.equal(signed.result.credits.cbs.debit,signed.result.monthlyResults.slice(1).reduce((sum:number,row:any)=>sum+Math.round(row.result.credits.cbs.debit*100),0)/100);
       for(const regime of signed.monthlyDre.regimes){
         const revenue=regime.rows.find((row:any)=>row.key==='revenue');

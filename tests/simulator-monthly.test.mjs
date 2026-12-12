@@ -85,22 +85,23 @@ test('CBS de 10,4% fica capturada em cada competência e soma apenas os meses Ja
  }
  for(const month of out.result.monthlyResults){
   // Presumido e Real: (10.000 − 1.800) ÷ 1,105; o crédito de compras não reduz o débito sobre vendas.
-  close(month.result.credits.cbs.debit,771.76);close(month.result.credits.cbs.used,255.84);close(month.result.credits.cbs.due,515.92);
+  close(month.result.credits.cbs.debit,771.76);close(month.result.credits.cbs.used,231.53);close(month.result.credits.cbs.due,540.23);
   close(month.result.credits.ibs.debit,7.42);
   const base = id => month.result.memory.find(item => item.id === id).value;
   close(base('regular.cbsIbsBase'),7420.81);
+  close(base('group.regular.netBase'),2226.24);
   close(base('hybrid.cbsIbsIcms'),203.97);
   close(base('hybrid.cbsIbsBase'),8865.19);
  }
  close(out.result.annualRevenue,30000);close(out.result.credits.cbs.debit,2315.28);
- close(out.result.credits.cbs.used,767.52);close(out.result.credits.cbs.due,1547.76);
+ close(out.result.credits.cbs.used,694.59);close(out.result.credits.cbs.due,1620.69);
  for(const regime of out.result.regimes){
-  close(regime.dre.cbsDebit,regime.id==='pure'?0:regime.id==='hybrid'?-2765.94:-2315.28);close(regime.dre.cbsUsed,regime.id==='pure'?0:767.52);
+  close(regime.dre.cbsDebit,regime.id==='pure'?0:regime.id==='hybrid'?-2765.94:-2315.28);close(regime.dre.cbsUsed,regime.id==='pure'?0:694.59);
  }
  const calendar=buildMonthlyDre(out.result,2027);
  assert.deepEqual(calendar.months.filter(row=>row.sourceMonth).map(row=>row.sourceMonth),['2025-01','2025-04','2025-09']);
 });
-test('sem débito de CBS ou IBS, o custo integral permanece na DRE e na base trimestral do Real',()=>{
+test('sem débito nas saídas, a DRE mantém o crédito das compras no custo e na base acumulada do Real',()=>{
  const rows=[make(1,0,500000,1000000,0),make(2,0,100000,0,0)];
  const period=selectAnalysisPeriod(buildAnalysisPeriod({startMonth:'2025-01',endMonth:'2025-02',months:2},{startMonth:'2025-01',endMonth:'2025-02',months:2}),rows.map(row=>row.sourceMonth));
  const out=calculateMonthlySimulation({...draft,cbsIbsPercent:0},rows,rows.map(row=>baselineMonth(row)),'sales',null,period);
@@ -108,23 +109,25 @@ test('sem débito de CBS ou IBS, o custo integral permanece na DRE e na base tri
  const calendar=buildMonthlyDre(result,2027);
  for(const regime of result.regimes){
    const dre=regime.dre;
-   close(dre.cbsUsed,0);close(dre.ibsUsed,0);
-   close(dre.grossProfit,dre.netRevenue-6000);
+   const pure=regime.id==='pure';
+   close(dre.cbsUsed,pure?0:463.06);close(dre.ibsUsed,pure?0:4.45);
+   close(dre.grossProfit,dre.netRevenue-6000+(pure?0:467.51));
    const captured=calendar.regimes.find(row=>row.id===regime.id).rows;
    assert(!captured.some(row=>/^(cbs|ibs)(Generated|Balance)$/.test(row.key)));
-   for(const key of ['cbsUsed','ibsUsed']){
+   for(const [key,amounts] of [['cbsUsed',[385.88,77.18]],['ibsUsed',[3.71,.74]]]){
      const cells=captured.find(row=>row.key===key);
-     close(cells.annual,0);assert.deepEqual(cells.months,[0,0]);
+     close(cells.annual,dre[key]);assert.deepEqual(cells.months,pure?[0,0]:amounts);
    }
  }
  const actual=result.regimes.find(row=>row.id==='actual');
- // R$ 10.000 de serviços − R$ 500 de ISS − R$ 6.000 de compras.
- close(actual.dre.preTax,3500);close(actual.dre.irpj,-525);close(actual.dre.csll,-315);
- close(actual.totalTaxes,500+525+315);
- close(result.credits.cbs.potential,511.68);close(result.credits.ibs.potential,4.92);
+ // R$ 10.000 de serviços − R$ 500 de ISS − R$ 6.000 de compras + R$ 467,51 de CBS/IBS.
+ close(actual.dre.preTax,3967.51);close(actual.dre.irpj,-595.13);close(actual.dre.csll,-357.08);
+ close(actual.totalTaxes,500-467.51+595.13+357.08);
+ close(result.credits.cbs.potential,463.06);close(result.credits.ibs.potential,4.45);
+ close(result.credits.cbs.due,-463.06);close(result.credits.ibs.due,-4.45);
 });
 
-test('as compras de agosto sem débito não reduzem o imposto de setembro nem o custo consolidado',()=>{
+test('as compras sem débito em agosto entram na soma gerencial e não alteram o lançamento de setembro',()=>{
  const rows=[make(8,0,500000,0,0),make(9,1105000,0,0,0)];
  const range={startMonth:'2025-08',endMonth:'2025-09',months:2};
  const {result}=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',null,buildAnalysisPeriod(range,range));
@@ -133,18 +136,22 @@ test('as compras de agosto sem débito não reduzem o imposto de setembro nem o 
    assert(aug.credits[key].potential>0 && sep.credits[key].debit>0);
    close(aug.credits[key].debit,0);
    close(sep.credits[key].potential,0);
-   close(result.credits[key].used,0);
-   close(result.credits[key].due,sep.credits[key].debit);
+   close(aug.credits[key].due,-aug.credits[key].potential);
+   close(sep.credits[key].due,sep.credits[key].debit);
+   close(result.credits[key].used,aug.credits[key].potential);
+   close(result.credits[key].due,aug.credits[key].due+sep.credits[key].due);
  }
- for(const frame of [aug,sep,result])for(const {dre} of frame.regimes){
-   close(dre.cbsUsed,0);close(dre.ibsUsed,0);
-   close(dre.grossProfit,dre.netRevenue+dre.cmv);
+ for(const frame of [aug,sep,result])for(const {id,dre} of frame.regimes){
+   const withCredits=frame!==sep && id!=='pure';
+   close(dre.cbsUsed,withCredits?385.88:0);close(dre.ibsUsed,withCredits?3.71:0);
+   close(dre.grossProfit,dre.netRevenue+dre.cmv+(withCredits?389.59:0));
  }
  // Setembro: (R$ 11.050 − R$ 1.989 de ICMS) ÷ 1,105 = R$ 8.200.
  const actual=result.regimes.find(row=>row.id==='actual');
- close(result.credits.cbs.due,852.80);close(result.credits.ibs.due,8.20);
- close(actual.dre.preTax,3200);close(actual.dre.irpj,-480);close(actual.dre.csll,-288);
- close(actual.dre.netProfit,2432);
+ close(sep.credits.cbs.due,852.80);close(sep.credits.ibs.due,8.20);
+ close(result.credits.cbs.due,466.92);close(result.credits.ibs.due,4.49);
+ close(actual.dre.preTax,3589.59);close(actual.dre.irpj,-538.44);close(actual.dre.csll,-323.06);
+ close(actual.dre.netProfit,2728.09);
 });
 
 test('sem RBT12 mantém cada competência, calcula LP/LR e deixa somente o Simples pendente',()=>{
@@ -225,7 +232,9 @@ test('devoluções superiores às saídas mantêm competência negativa, alertas
   close(regime.dre.revenue,-1000);close(regime.dre.cmv,-750);
   const months=out.result.monthlyResults.map(month=>month.result.regimes.find(row=>row.id===regime.id));
   close(regime.dre.netProfit,months.reduce((sum,row)=>sum+row.dre.netProfit,0));
-  assert(months.every(row=>row.totalTaxes>=0));
+  close(months[0].totalTaxes,regime.id==='pure'?0:-38.96);
+  assert(months[1].totalTaxes>0);
+  close(regime.totalTaxes,months[0].totalTaxes+months[1].totalTaxes);
  }
  assert.equal(out.result.monthlyResults[0].result.credits.cbs.debit,0);
  close(out.result.credits.cbs.debit,out.result.monthlyResults[1].result.credits.cbs.debit);
@@ -545,7 +554,7 @@ test('CBS/IBS fecha por competência, redução e tributo em operações mistas,
    assert.equal(pure.dre.cbsDebit+pure.dre.ibsDebit+pure.dre.cbsUsed+pure.dre.ibsUsed,0);
    for(const field of ['cbsDebit','ibsDebit','cbsUsed','ibsUsed']){
     assert.equal(cents(presumed.dre[field]),cents(actual.dre[field]));
-    if(icmsOutside)assert.equal(cents(hybrid.dre[field]),cents(presumed.dre[field]));
+    if(icmsOutside||field.endsWith('Used'))assert.equal(cents(hybrid.dre[field]),cents(presumed.dre[field]));
    }
    for(const [tax,key] of [['cbs','hybridCbs'],['ibs','hybridIbs']]){
     if(icmsOutside)assert.deepEqual(frame.credits[key],frame.credits[tax]);
@@ -556,8 +565,9 @@ test('CBS/IBS fecha por competência, redução e tributo em operações mistas,
      close(-regime.dre[tax+'Debit'],debit);
      close(regime.dre[tax+'Used'],used);
      assert.equal(cents(debit)-cents(used),cents(due));
-     if(frame!==result)assert.equal(cents(used),Math.min(cents(potential),cents(debit)));
-     assert(due>=0 && used>=0 && used<=potential);
+     assert.equal(cents(used),cents(potential));
+     assert(used>=0 && debit>=0);
+     if(frame===result.monthlyResults[1].result)assert(due<0);
     }
    }
    for(const {id,dre,totalTaxes} of [hybrid,presumed,actual]){

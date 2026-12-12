@@ -42,25 +42,39 @@ test('DRE e impressão omitem o aviso de espécie presente na simulação salva'
   await expect(page.locator('#dre-print-document')).not.toContainText('Reimporte o relatório de saídas');
 });
 
-test('compras acima da receita limitam o crédito de CBS/IBS nas compras e nos impostos',async({page})=>{
+test('o crédito das compras é comum aos três regimes mesmo com D − C negativo',async({page})=>{
   const saved=drePdfFixture({variant:'purchases-above-revenue'});
   await page.route('**/api/auth/session',route=>route.fulfill({json:{user:{_id:'synthetic',role:'viewer',name:'Conferência sintética'}}}));
   await page.route('**/api/v4/simulations/'+saved._id,route=>route.fulfill({json:saved}));
   await page.goto('/simulator.html?simulation='+saved._id);
   await expectConsolidatedDre(page);
-  const values=['R$ 0,00','R$ 172.584,63','R$ 154.152,16','R$ 154.152,16'];
+  const values=['R$ 0,00','R$ 180.279,79','R$ 180.279,79','R$ 180.279,79'];
+  const balances=['R$ 0,00','-R$ 7.695,16','-R$ 26.127,63','-R$ 26.127,63'];
   const omitted='[data-dre-row="cbsIbsBalance"],[data-dre-row="consumptionBalance"],[data-dre-row="consumptionGenerated"]';
   await page.locator('.dre-tax-details > summary').click();
   await expect(page.locator(omitted)).toHaveCount(0);
   await expect(page.locator('#tax-demonstrativo [data-dre-row="consumptionUsed"] td')).toHaveText(values);
-  await expect(page.locator('#tax-demonstrativo [data-tax-row="cbsIbsNet"] td')).toHaveText(Array(4).fill('R$ 0,00'));
+  await expect(page.locator('#tax-demonstrativo [data-tax-row="cbsIbsNet"] td')).toHaveText(balances);
+  await expect(page.locator('#tax-demonstrativo .dre-tax-legend')).toContainText('saldo credor');
+  await expect(page.locator('#tax-demonstrativo .dre-tax-details')).toContainText('compras elegíveis − ICMS das compras');
   await expect(page.locator('#dre-demonstrativo [data-dre-row="cbsIbsCredit"] td')).toHaveText(values);
   const csv=await readDreMonthlyCsv(page);
-  expect(dreMonthlyValues(csv,'Lucro Real','CBS/IBS Crédito utilizado (C)').at(-1)).toBe('154152,16');
+  const credits=dreMonthlyValues(csv,'Lucro Real','CBS/IBS Crédito (C)');
+  expect(credits.at(-1)).toBe('180279,79');
+  for(const name of ['Simples Híbrido','Lucro Presumido','Lucro Real']){
+    expect(dreMonthlyValues(csv,name,'CBS/IBS Crédito (C)')).toEqual(credits);
+    expect(dreMonthlyValues(csv,name,'Crédito das compras (C)','Conferência de CBS/IBS')).toEqual(credits);
+    const net=dreMonthlyValues(csv,name,'CBS/IBS (D − C)','Impostos');
+    const debit=dreMonthlyValues(csv,name,'Débito nas saídas (D)','Conferência de CBS/IBS');
+    const cents=(text:string)=>Number(text.replace(',',''));
+    expect(net.map(cents)).toEqual(debit.map((d,i)=>cents(d)-cents(credits[i])));
+  }
   expect(csv.flat().join(' ')).not.toMatch(/crédito não utilizado|saldo credor potencial de (CBS|IBS)/i);
   await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
   const printed=page.locator('#dre-print-document');
   await expect(printed.locator('[data-dre-row="cbsIbsCredit"] td')).toHaveText(values);
+  await expect(printed.locator('[data-tax-row="cbsIbsNet"] td')).toHaveText(balances);
+  await expect(printed).toContainText('saldo credor');
   await expect(printed.locator(omitted)).toHaveCount(0);
 });
 
@@ -80,8 +94,8 @@ test('DRE e impressão usam devoluções no débito de ICMS e compras no crédit
   const detail=tax.locator('[data-icms-reconciliation="dre"]');
   const byRegime=(hybrid:string,regular:string)=>['R$ 0,00','R$ '+hybrid,'R$ '+regular,'R$ '+regular];
   await expect(tax.locator('[data-dre-row="consumptionDebit"] td')).toHaveText(byRegime('172.584,63','154.152,16'));
-  await expect(tax.locator('[data-dre-row="consumptionUsed"] td')).toHaveText(byRegime('49.560,29','49.560,29'));
-  await expect(tax.locator('[data-tax-row="cbsIbsNet"] td')).toHaveText(byRegime('123.024,34','104.591,87'));
+  await expect(tax.locator('[data-dre-row="consumptionUsed"] td')).toHaveText(byRegime('45.069,97','45.069,97'));
+  await expect(tax.locator('[data-tax-row="cbsIbsNet"] td')).toHaveText(byRegime('127.514,66','109.082,19'));
   await expect(detail.locator('[data-dre-row="icms.debit"] td').nth(2)).toHaveText(money(credits.debit));
   await expect(detail.locator('[data-dre-row="icms.returnDebitReduction"] td').nth(2)).toHaveText(money(-get('icms.returnDebitReduction')));
   await expect(detail.locator('[data-dre-row="icms.purchaseCredit"] td').nth(2)).toHaveText(money(credits.potential));
@@ -123,7 +137,17 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   for(const id of ['services','sales'])await expect(dre.locator(`#dre-child-revenue-${id}`)).toBeVisible();
   for(const id of ['das','icmsDebit','cbsIbsDebit','iss','difal'])await expect(dre.locator(`#dre-child-revenueTaxes-${id}`)).toBeVisible();
   for(const id of ['cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','icmsCredit'])await expect(dre.locator(`#dre-child-costsWithAnticipation-${id}`)).toBeVisible();
-  for(const id of ['salaries','benefits','payroll','rent','cards','administrative'])await expect(dre.locator(`#dre-child-operatingExpensesWithPayroll-${id}`)).toBeVisible();
+  await expect(dre.locator('[data-dre-row="rent"]')).toHaveCount(0);
+  await expect(dre.locator('[data-dre-group-toggle="operatingExpensesWithPayroll"]')).toContainText('Total de outras despesas');
+  await expect(dre.locator('[data-dre-row="administrative"] td')).toHaveText(Array(4).fill('-R$ 123.080,00'));
+  const csv=await readDreMonthlyCsv(page);
+  expect(csv.filter(row=>row[3]==='Aluguel')).toHaveLength(0);
+  for(const name of ['Simples Puro','Simples Híbrido','Lucro Presumido','Lucro Real']){
+    const admin=dreMonthlyValues(csv,name,'Outras despesas');
+    expect(admin[0]).toBe('-10690,00');
+    expect(admin.at(-1)).toBe('-123080,00');
+  }
+  for(const id of ['salaries','benefits','payroll','cards','administrative'])await expect(dre.locator(`#dre-child-operatingExpensesWithPayroll-${id}`)).toBeVisible();
   for(const id of ['irpj','csll'])await expect(dre.locator(`#dre-child-resultBeforeIncomeTaxes-${id}`)).toBeVisible();
   await expect(dre.locator('[data-dre-group-toggle="costsWithAnticipation"]')).toContainText('Compras e Serviços');
   await expect(dre.locator('[data-dre-row="cmvSimple"] th')).toHaveText('Compras e serviços (do Simples)');
@@ -156,6 +180,8 @@ test('impostos e DRE detalhável compartilham os regimes e a impressão',async({
   await expect(revenueNote.locator('h3')).toHaveText('Observações sobre a formação da receita');
   await expect(revenueNote).toContainText('alíquotas efetivas de venda, já consideradas as reduções do cenário');
   await expect(revenueNote.locator('p')).toHaveCount(1);
+  await expect(printed.locator('[data-dre-row="rent"]')).toHaveCount(0);
+  await expect(printed.locator('[data-dre-row="administrative"] td')).toHaveText(Array(3).fill('-R$ 123.080,00'));
   await expect(printed).not.toContainText('Valor do produto antes de CBS e IBS = preço final');
   await expect(printed).not.toContainText('Exemplo com alíquotas cheias');
   await expect(pages.last().locator('.dre-revenue-formation')).toHaveCount(0);

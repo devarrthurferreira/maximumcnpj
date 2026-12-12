@@ -36,7 +36,7 @@ export function parseCbsIbsPercent(value) {
     if (!CBS_IBS_OPTIONS.some(option=>option.percent===value)) throw new TypeError('Selecione uma redução válida de CBS/IBS.');
     return value;
 }
-export const MODEL_VERSION = '1.33.0-quarterly-income-tax-lc239-net-revenue-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
+export const MODEL_VERSION = '1.34.0-quarterly-income-tax-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
 /** Applies only when a source month contains documented ISS-exempt rental revenue. */
 export const RENTAL_ISS_POLICY_VERSION='RENTAL_ISS_2026_12_V1';
 export const OUTGOING_DIFAL_MESSAGE = 'Não possui DIFAL de saída. Cálculo de saída desativado nesta análise.';
@@ -523,12 +523,14 @@ export function postedTaxes(dre) {
 /** Scale the monthly settlement only after allocating the posted cents. */
 function annualSettlement(debit, potential, {icms = false} = {}) {
     debit = positive(debit);
-    const used = Math.min(debit, potential);
+    // Only ICMS is capped by the output debit. The same purchase credit
+    // enters every CBS/IBS comparison, including a month with no sales.
+    const used = icms ? Math.min(debit, potential) : potential;
     const monthly = {
         debit,
         potential,
         used,
-        due: positive(debit - used),
+        due: debit - used,
         ...(icms ? {balance: potential - used} : {})
     };
     return Object.fromEntries(Object.entries(monthly).map(([key, cents]) => [key, cents * MONTHS / 100]));
@@ -600,8 +602,8 @@ const DRE_LABELS = {
     cmvSimple: 'Compras/CMV de optantes',
     cmvRegular: 'Compras/CMV de não optantes',
     cmv: 'CMV total',
-    cbsUsed: 'Crédito CBS utilizado',
-    ibsUsed: 'Crédito IBS utilizado',
+    cbsUsed: 'Crédito de CBS nas compras',
+    ibsUsed: 'Crédito de IBS nas compras',
     grossProfit: 'Lucro bruto',
     salaries: 'Salários',
     benefits: 'FGTS e benefícios',
@@ -716,7 +718,7 @@ export function calculateTax(rawInput) {
     add('taxable.sales', 'Bases de cálculo', 'Base não negativa de vendas', 'Máximo(0; receita de vendas após devoluções). O saldo negativo permanece na DRE; não cria restituição automática.', taxableSales);
     add('taxable.revenue', 'Bases de cálculo', 'Receita de operações antes das exclusões', 'Máximo(0; vendas após devoluções + serviços), antes de extrair CBS/IBS e excluir ICMS e ISS.', taxableRevenue);
     add('annual.cmv', 'Valores anuais', 'CMV total anual', 'CMV de optantes + CMV de não optantes; a parcela SN regular não é somada outra vez.', cmv);
-    add('annual.operational', 'Valores anuais', 'Resultado antes de tributos e encargos', 'Receita − CMV − salários − benefícios − administração − aluguel − cartões', operational);
+    add('annual.operational', 'Valores anuais', 'Resultado antes de tributos e encargos', 'Receita − CMV − salários − benefícios − outras despesas (incluem aluguel) − cartões', operational);
     add('difal.annual', 'Tributos e encargos', 'DIFAL de saída', OUTGOING_DIFAL_MESSAGE, annualDifal);
     if (hasAnticipation) {
       add('icmsAnticipation.rate', 'Antecipação de ICMS', 'Percentual sobre compras interestaduais', 'Premissa gerencial aplicada às compras elegíveis do relatório de origem.', .0732, 'percent');
@@ -753,8 +755,8 @@ export function calculateTax(rawInput) {
         add(`group.${key}.base`, 'Compras e créditos', `${groupNames[key]} — base elegível mensal`, 'Base mensal informada, limitada às compras do grupo. Não implica que todo CMV gere crédito.', group.base);
         add(`group.${key}.icmsExcluded`, 'Compras e créditos', `${groupNames[key]} — ICMS excluído da base mensal`,
           'ICMS das compras do grupo × parcela elegível das compras, limitado à base. Compras do Simples não têm ICMS destacado nesta composição.', purchase.icmsExcluded);
-        add(`group.${key}.netBase`, 'Compras e créditos', `${groupNames[key]} — base mensal de crédito sem ICMS`,
-          'Base elegível mensal menos o ICMS atribuído à parcela elegível.', purchase.base);
+        add(`group.${key}.netBase`, 'Compras e créditos', `${groupNames[key]} — valor líquido mensal das compras elegíveis`,
+          '(Compra elegível − ICMS proporcional da compra) ÷ (1 + CBS + IBS do grupo fornecedor). O valor líquido é arredondado em centavos.', purchase.base);
         add(`group.${key}.cbsRate`, 'Compras e créditos', `${groupNames[key]} — taxa creditável CBS`, 'Percentual creditável informado para este grupo.', group.cbsRate, 'percent');
         add(`group.${key}.ibsRate`, 'Compras e créditos', `${groupNames[key]} — taxa creditável IBS`, 'Percentual creditável informado para este grupo.', group.ibsRate, 'percent');
         add(`group.${key}.cbs`, 'Compras e créditos', `${groupNames[key]} — crédito CBS anual`, `Crédito mensal arredondado sobre ${currency(purchase.base)} × ${percent(group.cbsRate)}, repetido em ${MONTHS} meses.`, cbs);
@@ -884,9 +886,14 @@ export function calculateTax(rawInput) {
         const section = key === 'icms' ? 'Apuração de ICMS' : `Apuração de ${name} · Presumido/Real`;
         add(`${key}.debit`, section, `Débito de ${name}`, key === 'icms' ? icmsProjection?'Máximo(0; vendas internas × 18% + vendas interestaduais × 12% − devoluções internas × 18% − devoluções interestaduais × 12%).':`Máximo(0; ${currency(annual.sales)} de vendas anuais) × ${percent(input.rates.icms)}` : `Base de CBS/IBS do regime regular × ${percent(input.rates[key])}, arredondada por tributo e competência.`, credit.debit);
         add(`${key}.potential`, section, `Crédito potencial de ${name}`, key === 'icms' ? icmsProjection?'Somente crédito das compras elegíveis. Devoluções reduzem o débito; serviços 8000 não geram crédito.':`${currency(annual.cmvRegular)} de compras/CMV de não optantes × ${percent(input.rates.icms)}` : `Soma dos créditos de ${name} dos três grupos; sem compensar outro tributo.`, credit.potential);
-        add(`${key}.used`, section, `Crédito utilizado de ${name}`, 'Mínimo entre débito e crédito potencial', credit.used);
-        add(`${key}.due`, section, `${name} líquido a recolher`, 'Débito − crédito utilizado; nunca imposto negativo', credit.due);
-        if (key === 'icms') add('icms.balance', section, 'Saldo credor potencial de ICMS', 'Máximo(0; crédito potencial − crédito utilizado). Não integra lucro ou restituição automática.', credit.balance);
+        if (key === 'icms') {
+          add('icms.used', section, 'Crédito utilizado de ICMS', 'Mínimo entre débito e crédito potencial', credit.used);
+          add('icms.due', section, 'ICMS líquido a recolher', 'Débito menos crédito de ICMS utilizado, com piso zero.', credit.due);
+          add('icms.balance', section, 'Saldo credor potencial de ICMS', 'Máximo entre zero e crédito potencial menos crédito utilizado. Não integra lucro ou restituição automática.', credit.balance);
+        } else {
+          add(`${key}.used`, section, `Crédito de ${name} nas compras`, 'Soma dos créditos sobre o valor líquido de cada grupo fornecedor, igual no Híbrido, Presumido e Real.', credit.used);
+          add(`${key}.due`, section, `${name} (D − C)`, 'Débito do regime menos o crédito das compras. Diferença negativa indica saldo credor na simulação.', credit.due);
+        }
     }
     const ipiRate = salesEffective * (salesBand?.ipiShare ?? 0);
     if (input.salesAnnex === 2) add('hybrid.ipiIncluded', hybridSection, 'IPI incluído no DAS Híbrido do Anexo II',
@@ -1101,7 +1108,7 @@ export function calculateTax(rawInput) {
         [
             'preTax',
             'Resultado antes de IRPJ/CSLL',
-            'Receita menos custos, despesas, encargos e débitos das saídas, mais os créditos de CBS e IBS utilizados na competência e o resultado financeiro.',
+            'Receita menos custos, despesas, encargos e débitos das saídas, mais os créditos de CBS e IBS das compras da competência e o resultado financeiro.',
             actualPreTax
         ],
         [
@@ -1207,9 +1214,9 @@ export function calculateTax(rawInput) {
             cmvSimple: '−Compras/CMV de optantes × 12',
             cmvRegular: '−Compras/CMV de não optantes × 12',
             cmv: 'CMV optantes + CMV não optantes (subtotal negativo)',
-            cbsUsed: isPure ? 'Zero: sem crédito próprio de CBS no Simples Puro' : '+Crédito utilizado CBS limitado ao débito',
-            ibsUsed: isPure ? 'Zero: sem crédito próprio de IBS no Simples Puro' : '+Crédito utilizado IBS limitado ao débito',
-            grossProfit: 'Receita líquida + CMV total negativo + créditos de CBS e IBS utilizados na competência',
+            cbsUsed: isPure ? 'Zero: sem crédito próprio de CBS no Simples Puro' : '+Crédito de CBS calculado sobre as compras líquidas por grupo fornecedor',
+            ibsUsed: isPure ? 'Zero: sem crédito próprio de IBS no Simples Puro' : '+Crédito de IBS calculado sobre as compras líquidas por grupo fornecedor',
+            grossProfit: 'Receita líquida + CMV total negativo + créditos de CBS e IBS das compras da competência',
             salaries: '−Salários mensais × 12',
             benefits: '−Benefícios mensais × 12',
             payroll: isSimple ? '−Encargos efetivos fora do DAS informados × 12' : '−Salários anuais × percentual de encargos LP/LR',
@@ -1238,7 +1245,7 @@ export function calculateTax(rawInput) {
         const margin = available && revenue > 0 ? dre.netProfit / revenue : null;
         const totalTaxes = available ? cleanZero(taxes) : 0;
         const taxBurden = available && revenue > 0 ? totalTaxes / revenue : null;
-        add(`summary.${id}.taxes`, `DRE · ${name}`, 'Tributos e encargos totais', 'DAS + débitos CBS/IBS + ICMS líquido + ISS + DIFAL estimado' + (hasAnticipation ? ' + antecipação de ICMS aplicável' : '') + ' + encargos + IRPJ + CSLL − créditos CBS/IBS utilizados; sem segunda dedução do crédito ICMS.', totalTaxes);
+        add(`summary.${id}.taxes`, `DRE · ${name}`, 'Tributos e encargos totais', 'DAS + débitos CBS/IBS + ICMS líquido + ISS + DIFAL estimado' + (hasAnticipation ? ' + antecipação de ICMS aplicável' : '') + ' + encargos + IRPJ + CSLL − créditos de CBS/IBS das compras. O crédito de ICMS já está no ICMS líquido.', totalTaxes);
         add(`summary.${id}.monthly`, `DRE · ${name}`, 'Resultado médio mensal', 'Resultado líquido anual ÷ 12', dre.netProfit / MONTHS);
         add(`summary.${id}.margin`, `DRE · ${name}`, 'Margem líquida', 'Resultado líquido ÷ receita; não aplicável sem receita ou em regime indisponível.', margin ?? 'Não aplicável', margin === null ? 'text' : 'percent');
         add(`summary.${id}.burden`, `DRE · ${name}`, 'Carga sobre receita', 'Tributos e encargos totais ÷ receita; não aplicável sem receita ou em regime indisponível.', taxBurden ?? 'Não aplicável', taxBurden === null ? 'text' : 'percent');
@@ -1268,7 +1275,7 @@ export function calculateTax(rawInput) {
     if(icmsProjection?.purchaseAdjustmentCents)warn('icms-purchase-adjustment','info','Crédito de ICMS vinculado aos documentos','O ajuste manual de compras modifica o custo, mas não cria ou exclui crédito fiscal das operações importadas. Para alterar naturezas, UFs ou crédito de origem, revise e reimporte os documentos.');
     if(icmsProjection&&!icmsProjection.available)warn('icms-operations-pending','warning','Apuração de ICMS exige conferência',icmsProjection.status+' Os regimes com ICMS fora do DAS dependem dessa apuração.'+(purchaseCreditPending?' O crédito de CBS/IBS do Híbrido também depende da UF das compras.':''));
     if(!input.revenueContext)warn('projection', 'info', 'Projeção gerencial de 12 meses', 'Um mês é repetido 12 vezes, com quatro estimativas trimestrais de IRPJ/CSLL e movimentos mensais de provisão. Compras/CMV simplificam o custo; não há controle de estoque, ajustes fiscais do Lucro Real ou compensação de prejuízos entre trimestres. A comparação permanece sujeita a enquadramento e premissas.');
-    warn('credits-eligibility', 'info', 'Bases e percentuais creditáveis', 'Bases de CBS/IBS são informadas separadamente do CMV. Fornecedor Simples com tributos no DAS não transfere automaticamente a taxa regular integral. A simulação reduz o custo das compras e o imposto pelo mesmo crédito utilizado, limitado ao débito de cada tributo na competência.');
+    warn('credits-eligibility', 'info', 'Bases e percentuais creditáveis', 'O crédito usa o valor líquido de cada grupo de compras elegíveis e as taxas do fornecedor. É igual no Híbrido, Presumido e Real. Confira as taxas e os documentos. D − C negativo indica saldo credor gerencial, sem restituição automática.');
     if (regimeSelection.selected.includes('presumed')) warn('presumed-net-revenue', 'info', 'Receita para a presunção de IRPJ e CSLL',
       'No Lucro Presumido, a simulação aplica os percentuais de vendas e serviços à receita de cada atividade após devoluções, descontados os débitos de CBS e IBS das saídas. As receitas financeiras entram integralmente.');
     warn('presumed-eligibility', 'info', 'Lucro Presumido sujeito ao enquadramento', 'A opção exige verificar a receita bruta total do ano-calendário anterior, limitada a R$ 78 milhões ou ao limite proporcional quando aplicável, além das situações que obrigam o Lucro Real (Lei 9.718/1998, arts. 13 e 14). A receita do ano anterior não é coletada; RBT12 e projeção não a substituem. A apresentação dos cálculos não confirma elegibilidade.');
@@ -1311,10 +1318,11 @@ export function calculateTax(rawInput) {
       const pending=new Set(regimes.filter(regime=>!regime.available).map(regime=>regime.id));
       for(const item of memory){
         const id=/^(?:dre|summary)\.([^.]+)\./.exec(item.id)?.[1];
-        const purchaseBaseUnknown = purchaseIcmsPending && /^group\.regular\.(icmsExcluded|netBase|cbs|ibs)$/.test(item.id);
+        const purchaseBaseUnknown = (purchaseIcmsPending && /^group\.regular\.(icmsExcluded|netBase)$/.test(item.id))
+          || (purchaseCreditPending && /^group\.regular\.(cbs|ibs)$/.test(item.id));
         const regularDebitUnknown = icmsProjection.missingSalesMix || icmsProjection.source.sales.pendingLines || icmsProjection.source.salesReturns.pendingLines;
         const regularCreditUnknown = /^(cbs|ibs)\.(potential|used|due)$/.test(item.id) && purchaseCreditPending;
-        const debitUnknown = regularDebitUnknown && (/^(cbs|ibs)\.(debit|used|due)$/.test(item.id)
+        const debitUnknown = regularDebitUnknown && (/^(cbs|ibs)\.(debit|due)$/.test(item.id)
           || /^(regular|hybrid)\.cbsIbs(Icms|SalesBase|ServicesBase|Base)$/.test(item.id) && (!item.id.startsWith('hybrid.') || input.icmsOutside));
         if(item.unit==='currency'&&(item.id.startsWith('icms.')||item.id.startsWith('actual.')||item.id.startsWith('presumed.')||purchaseBaseUnknown||regularCreditUnknown||debitUnknown||pending.has(id)))Object.assign(item,{unit:'text',value:'Conferência necessária',availability:'UNAVAILABLE',formula:icmsProjection.status});
       }

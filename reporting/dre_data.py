@@ -12,8 +12,9 @@ import math
 import re
 
 from .core import require, utcnow
-from .dre_model import (captured_credit, reconcile_irpj, reconciled_credit, uses_applied_purchase_credits,
-                        uses_generated_purchase_credits, uses_jan_sep_income_tax, uses_quarterly_income_tax)
+from .dre_model import (captured_credit, posted_total, reconcile_irpj, reconciled_credit, uses_applied_purchase_credits,
+                        uses_generated_purchase_credits, uses_jan_sep_income_tax, uses_quarterly_income_tax,
+                        uses_shared_purchase_credits)
 
 UUID = re.compile(r'[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}')
 MONTH = re.compile(r'\d{4}-(0[1-9]|1[0-2])')
@@ -25,6 +26,7 @@ BASE_ROWS = (
     'preTax', 'irpj', 'csll', 'netProfit',
 )
 OPTIONAL_ROWS = ('difal', 'icmsAnticipation')
+CONSUMPTION_CREDITS = ('cbs', 'ibs', 'hybridCbs', 'hybridIbs')
 
 
 def _receipt_id(kind, workspace, identifier):
@@ -101,12 +103,20 @@ def _regimes(result):
     credits = result.get('credits', {})
     _valid(isinstance(credits, dict))
     applied = uses_applied_purchase_credits(result)
+    shared = uses_shared_purchase_credits(result)
     for tax, credit in credits.items():
-        with_balance = not applied or tax not in ('cbs', 'ibs', 'hybridCbs', 'hybridIbs')
-        _valid(isinstance(tax, str) and reconciled_credit(credit, with_balance=with_balance, matches=_close) and
-               all(_finite(value) and value >= 0 for value in credit.values()))
-        if not with_balance and result.get('method') != 'REPORT_MONTHS_V1':
+        with_balance = not applied or tax not in CONSUMPTION_CREDITS
+        signed = shared and tax in CONSUMPTION_CREDITS
+        _valid(isinstance(tax, str) and reconciled_credit(credit, with_balance=with_balance, matches=_close, shared=signed)
+               and all(_finite(v) and (v >= 0 or signed and key == 'due') for key, v in credit.items()))
+        if not with_balance and not signed and result.get('method') != 'REPORT_MONTHS_V1':
             _valid(_close(credit['used'], min(credit['debit'], credit['potential'])))
+    if shared:
+        for tax in ('cbs', 'ibs'):
+            hybrid = 'hybrid' + tax.capitalize()
+            _valid(tax in credits and ('hybrid' not in ids or hybrid in credits))
+            if hybrid in credits:
+                _valid(credits[hybrid]['used'] == credits[tax]['used'])
     generated = uses_generated_purchase_credits(result)
     cost_rows = ('cbsGenerated', 'ibsGenerated') if generated else ('cbsUsed', 'ibsUsed')
     for regime in regimes:
@@ -166,6 +176,17 @@ def _regimes(result):
     memory = result.get('memory', [])
     _valid(isinstance(memory, list) and all(isinstance(row, dict) for row in memory))
     _valid(all(type(row.get('value')) not in (int, float) or _finite(row['value']) for row in memory))
+    if shared and any(row['available'] and row['id'] != 'pure' for row in regimes):
+        # Reconcile saved group postings, independently of the debit of any regime.
+        for tax in ('cbs', 'ibs'):
+            amounts = []
+            for group in ('simple', 'simpleRegular', 'regular'):
+                items = [row for row in memory if row.get('id') == f'group.{group}.{tax}']
+                _valid(len(items) == 1 and items[0].get('unit') == 'currency' and items[0].get('availability') != 'UNAVAILABLE')
+                value = items[0].get('value')
+                _valid(_finite(value) and value >= 0)
+                amounts.append(value)
+            _valid(posted_total(amounts) == credits[tax]['used'])
     warnings = result.get('warnings', [])
     _valid(isinstance(warnings, list) and all(isinstance(row, (str, dict)) for row in warnings))
     return {row['id']: row for row in regimes}
@@ -304,7 +325,17 @@ def validate_dre_snapshot(snapshot):
             _valid(type(entry.get('month')) is int and entry['month'] == int(entry['sourceMonth'][-2:]))
             current = _regimes(entry.get('result'))
             _valid(list(current) == list(regimes))
+            _valid(uses_shared_purchase_credits(entry['result']) == uses_shared_purchase_credits(result))
             monthly[entry['sourceMonth']] = current
+        if uses_shared_purchase_credits(result):
+            for tax in CONSUMPTION_CREDITS:
+                part = [row['result']['credits'].get(tax) for row in entries]
+                if tax not in result['credits']:
+                    _valid(all(credit is None for credit in part))
+                    continue
+                _valid(all(credit is not None for credit in part))
+                for key in ('debit', 'used', 'due'):
+                    _valid(result['credits'][tax][key] == posted_total(credit[key] for credit in part))
         _valid(_close(result['annualRevenue'], sum(row['result']['annualRevenue'] for row in entries)))
         if 'reportMonths' in snapshot:
             _valid(type(snapshot['reportMonths']) is int and snapshot['reportMonths'] == len(months))

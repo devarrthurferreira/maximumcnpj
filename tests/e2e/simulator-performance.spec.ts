@@ -58,6 +58,7 @@ test('DRE reutiliza a apresentação, adia detalhes fechados e conserva exporta�
   await page.goto('/simulator.html?simulation='+id);
   await expect(page.locator('#dre-demonstrativo')).toBeVisible();
   await expect(page.locator('.sim-charts,[data-memory-id]')).toHaveCount(0);
+  const memoryCount=saved.result.memory.filter(item=>!item.id.endsWith('.rent')).length;
   const initialRequests=[...requests],initialClones=await memoryClones(page);
   expect(initialClones).toBeGreaterThan(0);
 
@@ -86,11 +87,11 @@ test('DRE reutiliza a apresentação, adia detalhes fechados e conserva exporta�
   await expect(page.locator('.sim-charts')).toBeVisible();
   await expect(page.locator('.sim-chart-profit .sim-chart-row').last()).toContainText(money(month.annualProfit));
   await page.locator('.sim-memory > summary').click();
-  await expect(page.locator('.sim-memory [data-memory-id]')).toHaveCount(saved.result.memory.length);
+  await expect(page.locator('.sim-memory [data-memory-id]')).toHaveCount(memoryCount);
   await page.getByRole('button',{name:'Anual',exact:true}).click();
   await expect(page.locator('.sim-charts-details')).toHaveAttribute('open','');
   await expect(page.locator('.sim-memory')).toHaveAttribute('open','');
-  await expect(page.locator('.sim-memory [data-memory-id]')).toHaveCount(saved.result.memory.length);
+  await expect(page.locator('.sim-memory [data-memory-id]')).toHaveCount(memoryCount);
   expect(await memoryClones(page)).toBe(initialClones);
 
   // A subsequent closed view contains neither hidden chart markup nor memory rows.
@@ -100,7 +101,7 @@ test('DRE reutiliza a apresentação, adia detalhes fechados e conserva exporta�
   await expect(page.locator('.sim-charts,[data-memory-id]')).toHaveCount(0);
   await page.evaluate(()=>window.dispatchEvent(new Event('beforeprint')));
   await expect(page.locator('.sim-charts')).toBeVisible();
-  await expect(page.locator('.sim-memory [data-memory-id]')).toHaveCount(saved.result.memory.length);
+  await expect(page.locator('.sim-memory [data-memory-id]')).toHaveCount(memoryCount);
   await expect(page.locator('.dre-print-calendar')).toHaveCount(1);
   await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
   await expect(page.locator('.sim-charts')).toBeHidden();
@@ -133,15 +134,15 @@ test('editar e gerar outro resultado invalida a apresentação e a memória ante
   await expect(page.locator('#dre-demonstrativo')).toBeVisible();
   await page.locator('#dre-regime').selectOption('actual');
   await page.locator('.sim-memory > summary').click();
-  await expect(page.locator('[data-memory-id="dre.actual.rent"] > span')).toHaveText(money(0));
+  await expect(page.locator('[data-memory-id="dre.actual.administrative"] > span')).toHaveText(money(0));
   const firstClones=await memoryClones(page);
   await page.locator('#rent').fill('500');
   await expect(page.locator('#simulation-changes-notice')).toBeVisible();
   await expect(page.locator('#dre-demonstrativo')).toHaveCount(0);
   await page.getByRole('button',{name:'Gerar simulação',exact:true}).click();
-  await expect(page.locator('#dre-demonstrativo [data-dre-row="rent"] .dre-active-column .dre-amount')).toHaveText(money(-500));
+  await expect(page.locator('#dre-demonstrativo [data-dre-row="administrative"] .dre-active-column .dre-amount')).toHaveText(money(-500));
   await page.locator('.sim-memory > summary').click();
-  await expect(page.locator('[data-memory-id="dre.actual.rent"] > span')).toHaveText(money(-500));
+  await expect(page.locator('[data-memory-id="dre.actual.administrative"] > span')).toHaveText(money(-500));
   expect(await memoryClones(page)).toBeGreaterThan(firstClones);
   expect(writes).toEqual([]);expect(errors).toEqual([]);
 });

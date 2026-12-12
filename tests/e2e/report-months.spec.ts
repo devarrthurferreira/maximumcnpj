@@ -23,19 +23,25 @@ test('competência incompleta leva ao campo correto e alterações exigem nova s
  await expect(page.locator('#rent')).toBeFocused();expect(posts).toBe(0);
  await page.locator('#rent').fill('100');await page.locator('#generate-simulation').click();
  await expect(page.locator('#simulation-save-status')).toContainText('salva');expect(posts).toBe(1);
- await expect(page.locator('[data-dre-regime-result]')).toHaveCount(4);
+ await expect(page.locator('#dre-demonstrativo [data-dre-row="netProfit"] td')).toHaveCount(4);
  await expect(page.locator('[data-simulation-detail="dre"]')).toHaveCount(0);
- await expect(page.locator('#dre-demonstrativo [data-dre-row="salaries"]')).toBeVisible();
- for(const key of ['services','cmvSimple','salaries','benefits','administrative','rent','cards','taxesDeduction','netProfit']){
+ const expenses=page.locator('#dre-demonstrativo [data-dre-row="administrative"] td');
+ await expect(expenses).toHaveText(Array(4).fill('-R$ 100,00'));
+ await expect(page.locator('#dre-demonstrativo [data-dre-row="rent"]')).toHaveCount(0);
+ for(const key of ['services','cmvSimple','salaries','benefits','administrative','cards','revenueTaxes','netProfit']){
   await expect(page.locator(`#dre-demonstrativo [data-dre-row="${key}"]`)).toBeVisible();
  }
  for(const key of ['das','payroll','irpj','csll']){
-  await expect(page.locator(`#tax-demonstrativo > .dre-tax-table [data-dre-row="${key}"]`)).toBeVisible();
-  await expect(page.locator(`#dre-demonstrativo [data-dre-row="${key}"]`)).toHaveCount(0);
+  const taxes=page.locator(`#tax-demonstrativo > .dre-tax-table [data-dre-row="${key}"] td`);
+  await expect(taxes).toHaveCount(4);
+  const amounts=(await taxes.allTextContents()).map(value=>/\s0,00$/.test(value)?value:'-'+value);
+  await expect(page.locator(`#dre-demonstrativo [data-dre-row="${key}"] td`)).toHaveText(amounts);
  }
  await expectConsolidatedDre(page);
- await expect(page.locator('#dre-demonstrativo h2')).toHaveText('DRE completa');
- await expect(page.locator('#dre-demonstrativo [data-revenue-reconciliation="dre"]')).toBeVisible();
+ await expect(page.locator('#dre-demonstrativo h2')).toHaveText('DRE - Consolidado');
+ await page.locator('.dre-follow-up > summary').click();
+ await expect(page.locator('.dre-follow-up [data-revenue-reconciliation="dre"]')).toBeVisible();
+ await page.locator('#tax-demonstrativo .dre-tax-details > summary').click();
  await expect(page.locator('#tax-demonstrativo [data-icms-reconciliation="dre"]')).toBeVisible();
  const originalViewport=page.viewportSize()||await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
  try{
@@ -51,6 +57,7 @@ test('competência incompleta leva ao campo correto e alterações exigem nova s
  await expect(page.locator('#simulation-changes-notice')).toBeVisible();
  await page.locator('#regenerate-simulation').click();
  await expect(page.locator('#simulation-save-status')).toContainText('salva');
+ await expect(expenses).toHaveText(Array(4).fill('-R$ 200,00'));
  await expect(page.locator('#simulation-changes-notice')).toHaveCount(0);expect(posts).toBe(2);
 });
 const generation='a1000000-0000-4000-8000-000000000001',client='a1000000-0000-4000-8000-000000000002',salesId='a1000000-0000-4000-8000-000000000003';
@@ -179,7 +186,7 @@ test('compras, vendas e DIFAL por mês: edição isolada, rascunho, DRE, CSV, JS
  await page.locator('#report-competence').selectOption('0');await expect(page.locator('#rent')).toHaveValue('15.00');
  await page.locator('#rbt12-manual').click();await page.locator('#rbt12').fill('500000');await page.locator('#rbt12-manual-confirm').check();
  await page.locator('#generate-simulation').click();await expect(page.locator('#simulation-save-status')).toContainText('salva');
- await expectConsolidatedDre(page);await expect(page.locator('#dre-report-period')).toHaveValue('complete');
+ await expectConsolidatedDre(page);await expect(page.locator('#dre-report-period')).toHaveCount(0);
  const revenue=page.locator('#dre-demonstrativo > .dre-table-wrap [data-dre-row="revenue"]');
  await expect(revenue).toContainText('13.086,00');
  await page.locator('#report-competence').selectOption('8');await expect(page.locator('#simulation-save-status')).toContainText('salva');
@@ -195,14 +202,14 @@ test('compras, vendas e DIFAL por mês: edição isolada, rascunho, DRE, CSV, JS
  const sales=page.locator('#dre-demonstrativo > .dre-table-wrap tr[data-dre-row="sales"]');
  await expect(sales).toContainText('12.600,00');
  const monthly=await readDreMonthlyCsv(page);
- expect(monthly.flat().some(cell=>cell.includes('Valores por competência'))).toBe(true);
+ expect(monthly.flat()).toContain('Demonstrativos mensais · todos os regimes');
  for(const regime of ['Simples Puro','Simples Híbrido','Lucro Presumido','Lucro Real']){
   expect(dreMonthlyValues(monthly,regime,'DIFAL','Impostos')).toEqual(Array(10).fill('0,00'));
   const revenues=dreMonthlyValues(monthly,regime,'Receita Total utilizada'),salesValues=dreMonthlyValues(monthly,regime,'Receita de vendas utilizada');
   expect(revenues).toHaveLength(10);expect(revenues[0]).toBe('1050,00');expect(revenues[8]).toBe('1858,00');expect(revenues[9]).toBe('13086,00');
   expect(salesValues[0]).toBe('1000,00');expect(salesValues[8]).toBe('1800,00');expect(salesValues[9]).toBe('12600,00');
-  const rent=dreMonthlyValues(monthly,regime,'− Aluguel');
-  expect(rent[0]).toBe('-15,00');expect(rent[8]).toBe('-30,00');expect(rent[9]).toBe('-45,00');
+  const expenses=dreMonthlyValues(monthly,regime,'Outras despesas');
+  expect(expenses[0]).toBe('-15,00');expect(expenses[8]).toBe('-30,00');expect(expenses[9]).toBe('-45,00');
  }
  expect(monthly.flat()).not.toContain('DIFAL sobre vendas (10%)');
  await expectConsolidatedDre(page);await expect(revenue).toContainText('13.086,00');
@@ -210,11 +217,11 @@ test('compras, vendas e DIFAL por mês: edição isolada, rascunho, DRE, CSV, JS
  const jsonStream=await jsonDownload.createReadStream();const chunks:Buffer[]=[];for await(const part of jsonStream!)chunks.push(Buffer.from(part));const exported=JSON.parse(Buffer.concat(chunks).toString());
  expect(exported.monthlyInputs).toEqual(saved.monthlyInputs);expect(exported.monthlyDre).toEqual(saved.monthlyDre);
  await page.goto(`/simulator.html?simulation=${saved._id}`);await expect(page.locator('#simulation-snapshot')).toBeVisible();expect(posts).toBe(1);
- await expectConsolidatedDre(page);await expect(page.locator('#dre-report-period')).toHaveValue('complete');
+ await expectConsolidatedDre(page);await expect(page.locator('#dre-report-period')).toHaveCount(0);
  await expect(page.locator('#dre-demonstrativo [data-dre-row="netProfit"]')).toBeVisible();
  await expect(page.locator('[data-difal-monthly]')).toContainText('0,00');
  await expect(revenue).toContainText('13.086,00');
- await expect(page.locator('#dre-demonstrativo h2')).toHaveText('DRE completa');
+ await expect(page.locator('#dre-demonstrativo h2')).toHaveText('DRE - Consolidado');
  await expect(sales.locator('td').first()).toContainText('12.600,00');
  const historicalMonthly=await readDreMonthlyCsv(page);
  for(const regime of ['Simples Puro','Simples Híbrido','Lucro Presumido','Lucro Real'])
@@ -225,7 +232,7 @@ test('compras, vendas e DIFAL por mês: edição isolada, rascunho, DRE, CSV, JS
  for(const width of [390,320]){
   await page.setViewportSize({width,height:960});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
   await page.locator('#dre-demonstrativo').scrollIntoViewIfNeeded();
-  if(width===390){await page.screenshot({path:info.outputPath('dre-consolidada-mobile.png')});await page.locator('.dre-regime-results').evaluate(el=>el.scrollIntoView({block:'start'}));await page.screenshot({path:info.outputPath('dre-visual-mobile.png')});}
+  if(width===390){await page.screenshot({path:info.outputPath('dre-consolidada-mobile.png')});await page.locator('#tax-demonstrativo').evaluate(el=>el.scrollIntoView({block:'start'}));await page.screenshot({path:info.outputPath('dre-visual-mobile.png')});}
  }
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
  await page.locator('#simulator-difal').screenshot({path:info.outputPath('difal-competencias.png')});expect(errors).toEqual([]);

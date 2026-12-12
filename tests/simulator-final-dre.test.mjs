@@ -49,74 +49,115 @@ test('resumo e CSV conciliam a receita ou despesa financeira com o resultado lí
     assert(summary.includes('"Despesas/Receitas financeiras"'+(';' + (income-expense)*9 + ',00').repeat(4)));
   }
 });
-test('CBS/IBS totalmente compensado fecha em zero exato na tela, no calendário e no CSV',()=>{
+function oneMonth({purchases=20000000,icmsOutside=false}={}){
   const imported={startMonth:'2026-01',endMonth:'2026-01',months:1};
   const reports=[{sourceMonth:'2026-01',month:1,salesLines:1,purchaseLines:1,fields:{
     salesOptantCents:0,salesNonOptantCents:10002300,salesCpfCents:0,serviceRevenueCents:0,
-    purchasesOptantCents:0,purchasesNonOptantCents:20000000}}];
-  const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:180000,values:{
+    purchasesOptantCents:0,purchasesNonOptantCents:purchases}}];
+  const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:180000,icmsOutside,values:{
     salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
   const sim=calculateMonthlySimulation(draft,reports,reports.map(row=>baselineMonth(row)),'zero-credit',null,buildAnalysisPeriod(imported,imported));
-  const calendar=buildMonthlyDre(sim.result,2027);
-  const presentation=buildDrePresentation({...sim,calendar,source:{monthlyReports:reports}});
+  return {...sim,source:{monthlyReports:reports}};
+}
+test('CBS/IBS preserva o crédito comum e o sinal de D − C na tela, no calendário e no CSV',()=>{
+  const sim=oneMonth(),calendar=buildMonthlyDre(sim.result,2027);
+  const presentation=buildDrePresentation({...sim,calendar});
   const net=presentation.taxStatement.rows.find(row=>row.key==='cbsIbsNet');
   const detail=Object.fromEntries(presentation.taxStatement.consumptionDetails.map(row=>[row.key,row.values]));
   const csv=buildDreCsv({presentation,period:'complete'});
-  assert(csv.includes('"Conferência de CBS/IBS";"Débito e créditos";"Crédito utilizado (C)"'));
+  assert(csv.includes('"Conferência de CBS/IBS";"Débito e créditos";"Crédito das compras (C)"'));
   assert(!buildDreCsv({presentation,visibleRegimeIds:['pure']}).includes('Conferência de CBS/IBS'));
   for(const id of ['hybrid','presumed','actual']){
     const dre=sim.result.regimes.find(row=>row.id===id).dre;
-    assert(sim.result.credits.cbs.potential+sim.result.credits.ibs.potential>dre.cbsUsed+dre.ibsUsed);
-    assert.equal(net.values[id],0);
-    assert.equal(detail.consumptionDebit[id],detail.consumptionUsed[id]);
+    // (200.000 − 36.000) ÷ 1,105 = 148.416,29. CBS e IBS têm lançamentos próprios.
+    assert.equal(dre.cbsUsed,15435.29);
+    assert.equal(dre.ibsUsed,148.42);
+    assert.equal(detail.consumptionUsed[id],15583.71);
+    assert.equal(detail.consumptionDebit[id],id==='hybrid'?9387.47:7793.65);
+    assert.equal(net.values[id],id==='hybrid'?-6196.24:-7790.06);
     near(detail.consumptionUsed[id],dre.cbsUsed+dre.ibsUsed);
     near(dre.grossProfit,dre.netRevenue+dre.cmv+detail.consumptionUsed[id]);
-    assert.equal(net.calendarAnnualValues[id],0);
-    assert.equal(net.monthlyValues[id][0],0);
+    assert.equal(net.calendarAnnualValues[id],net.values[id]);
+    assert.equal(net.monthlyValues[id][0],net.values[id]);
   }
   const html=renderAnnualDre({presentation,calendar,year:2027});
   assert.deepEqual(Object.keys(detail),['consumptionDebit','consumptionUsed']);
   for(const output of [html,csv,renderDrePrintDocument({presentation,calendar,year:2027})]){
-    assert.match(output,/CBS\/IBS Crédito utilizado \(C\)/);
+    assert.match(output,/CBS\/IBS Crédito \(C\)/);
     assert.doesNotMatch(output,/crédito não utilizado|saldo credor potencial de (CBS|IBS)|consumptionBalance|cbsIbsBalance/i);
   }
-  assert.match(html,/D = débito · C = crédito utilizado/);
+  assert.match(html,/D = débito · C = crédito das compras/);
+  assert.match(csv,/"CBS\/IBS \(D − C\)";"line";"BRL";0,00;-6196,24;-7790,06;-7790,06;/);
+});
+test('bases iguais de entrada e saída fecham em zero exato sem centavo negativo',()=>{
+  const sim=oneMonth({purchases:10002300,icmsOutside:true}),calendar=buildMonthlyDre(sim.result,2027);
+  const presentation=buildDrePresentation({...sim,calendar}),html=renderAnnualDre({presentation,calendar,year:2027});
+  const net=presentation.taxStatement.rows.find(row=>row.key==='cbsIbsNet');
+  for(const id of ['pure','hybrid','presumed','actual']){
+    assert.equal(net.values[id],0);
+    assert.equal(net.calendarAnnualValues[id],0);
+    assert.equal(net.monthlyValues[id][0],0);
+  }
   assert.doesNotMatch(html.match(/data-tax-row="cbsIbsNet".*?<\/tr>/)[0],/-R\$ 0,00/);
   assert.match(buildDreCsv({presentation}),/"CBS\/IBS \(D − C\)";"line";"BRL";0,00;0,00;0,00;0,00;/);
 });
-test('histórico preserva os custos da emissão sem reintroduzir saldo na DRE, na memória ou na exportação',()=>{
-  const saved=drePdfFixture({variant:'purchases-above-revenue'});
-  saved.result.version='1.32.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
-  for(const result of [saved.result,...saved.result.monthlyResults.map(entry=>entry.result)]){
-    for(const tax of ['cbs','ibs','hybridCbs','hybridIbs']){
-      const credit=result.credits[tax];
-      credit.balance=credit.potential-credit.used;
-      result.memory.push({id:tax+'.balance',section:'Apuração',label:'Crédito não utilizado',
-        formula:'Memória original',value:credit.balance,unit:'currency'});
+test('históricos preservam o custo gerado na 1.32 e o crédito limitado ao débito na 1.33',()=>{
+  for(const generated of [false,true]){
+    const saved=oneMonth();
+    // Valores capturados pelas versões anteriores na mesma compra sintética de R$ 200 mil.
+    for(const result of [saved.result,saved.result.monthlyResults[0].result]){
+      result.version=result.version.replace('1.34.0',generated?'1.32.0':'1.33.0')
+        .replace('shared-used-credits',generated?'generated-credits':'used-credits');
+      for(const tax of ['cbs','ibs','hybridCbs','hybridIbs']){
+        const credit=result.credits[tax];
+        credit.potential=tax.toLowerCase().endsWith('cbs')?17056:164;
+        credit.used=credit.debit;
+        credit.due=0;
+        if(generated){
+          credit.balance=credit.potential-credit.used;
+          result.memory.push({id:tax+'.balance',section:'Apuração',label:'Crédito não utilizado',
+            formula:'Memória original',value:credit.balance,unit:'currency'});
+        }
+      }
+      for(const regime of result.regimes){
+        const {id,dre}=regime;
+        if(generated){
+          dre.cbsGenerated=id==='pure'?0:17056;
+          dre.ibsGenerated=id==='pure'?0:164;
+        }
+        const originalCredit=dre.cbsUsed+dre.ibsUsed;
+        dre.cbsUsed=-dre.cbsDebit;
+        dre.ibsUsed=-dre.ibsDebit;
+        const restoredCredit=dre.cbsUsed+dre.ibsUsed;
+        const difference=(generated?dre.cbsGenerated+dre.ibsGenerated:restoredCredit)-originalCredit;
+        for(const field of ['grossProfit','ebitda','preTax','netProfit'])dre[field]+=difference;
+        regime.totalTaxes+=originalCredit-restoredCredit;
+      }
     }
-    for(const {id,dre} of result.regimes){
-      dre.cbsGenerated=id==='pure'?0:result.credits.cbs.potential;
-      dre.ibsGenerated=id==='pure'?0:result.credits.ibs.potential;
-      const difference=dre.cbsGenerated+dre.ibsGenerated-dre.cbsUsed-dre.ibsUsed;
-      for(const field of ['grossProfit','ebitda','preTax','netProfit'])dre[field]+=difference;
+    const calendar=buildMonthlyDre(saved.result,2027),before=structuredClone(saved);
+    const presentation=buildDrePresentation({...saved,calendar});
+    const rows=presentation.statement.sections.flatMap(section=>section.rows);
+    const credits=rows.find(row=>row.key==='cbsIbsCredit');
+    const used=presentation.taxStatement.consumptionDetails.find(row=>row.key==='consumptionUsed');
+    for(const id of ['hybrid','presumed','actual']){
+      const applied=id==='hybrid'?9387.47:7793.65;
+      near(credits.values[id],generated?17220:applied);
+      near(credits.monthlyValues[id][0],credits.values[id]);
+      near(used.values[id],applied);
+      assert.equal(presentation.taxStatement.rows.find(row=>row.key==='cbsIbsNet').values[id],0);
     }
+    near(rows.find(row=>row.key==='grossAfterCosts').values.actual,generated?-90550.65:-99977);
+    const options={presentation,calendar,year:2027};
+    for(const doc of [renderAnnualDre(options),renderDrePrintDocument(options),buildDreCsv(options)]){
+      if(generated){
+        assert.match(doc,/Crédito da emissão original/);
+        assert.match(doc,/Gere uma nova DRE/);
+      }else assert.match(doc,/CBS\/IBS Crédito utilizado \(C\)/);
+      assert.doesNotMatch(doc,/Crédito não utilizado|consumptionBalance|cbsIbsBalance/i);
+    }
+    assert(dreReportMemory(presentation,{includeDre:true}).filter(item=>item.id.endsWith('.balance')).every(item=>item.id==='icms.balance'));
+    assert.deepEqual(saved,before);
   }
-  const calendar=buildMonthlyDre(saved.result,2027),before=structuredClone(saved);
-  const presentation=buildDrePresentation({...saved,calendar});
-  const rows=presentation.statement.sections.flatMap(section=>section.rows);
-  const actual=saved.result.regimes.find(row=>row.id==='actual').dre;
-  near(rows.find(row=>row.key==='cbsIbsCredit').values.actual,actual.cbsGenerated+actual.ibsGenerated);
-  near(rows.find(row=>row.key==='grossAfterCosts').values.actual,actual.grossProfit);
-  near(presentation.taxStatement.consumptionDetails.find(row=>row.key==='consumptionUsed').values.actual,actual.cbsUsed+actual.ibsUsed);
-  assert(actual.cbsGenerated>actual.cbsUsed);
-  const options={presentation,calendar,year:2027};
-  for(const doc of [renderAnnualDre(options),renderDrePrintDocument(options),buildDreCsv(options)]){
-    assert.match(doc,/Crédito da emissão original/);
-    assert.match(doc,/Gere uma nova DRE/);
-    assert.doesNotMatch(doc,/Crédito não utilizado|consumptionBalance|cbsIbsBalance/i);
-  }
-  assert(dreReportMemory(presentation,{includeDre:true}).filter(item=>item.id.endsWith('.balance')).every(item=>item.id==='icms.balance'));
-  assert.deepEqual(saved,before);
 });
 test('a memória de CBS/IBS acompanha a base capturada de cada regime na tela e no CSV',()=>{
   const saved=drePdfFixture(),presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});
@@ -135,7 +176,12 @@ test('a memória de CBS/IBS acompanha a base capturada de cada regime na tela e 
   };
   for(const doc of documents(['hybrid']))assert.match(doc,/partilha pode resultar em uma base diferente/);
   for(const doc of documents(['pure']))assert.doesNotMatch(doc,/partilha pode resultar em uma base diferente/);
-  const settlement=/(CBS|IBS) líquido a recolher/;
+  for(const tax of ['cbs','ibs']){
+    const item=dreReportMemory(presentation).find(item=>item.id===tax+'.due');
+    assert.equal(item.label,tax.toUpperCase()+' (D − C)');
+    near(item.value,saved.result.credits[tax].debit-saved.result.credits[tax].used);
+  }
+  const settlement=/"(?:CBS|IBS) \(D − C\)"/;
   assert.doesNotMatch(documents(['pure'])[1],settlement);
   assert.doesNotMatch(documents(['hybrid'])[1],settlement);
   assert.match(documents(['presumed'])[1],settlement);
@@ -146,7 +192,7 @@ test('final statement reconciles gross debits, used credits, EBITDA and final ta
   assert.equal(rows.find(row=>row.key==='costsWithAnticipation').label,'Compras e Serviços');
   assert.deepEqual(keys,['revenue','services','sales','revenueTaxes','das','icmsDebit','cbsIbsDebit','iss','difal','netRevenueAfterTaxes',
     'costsWithAnticipation','cmvSimple','cmvRegular','icmsAnticipation','cbsIbsCredit','icmsCredit','grossAfterCosts',
-    'operatingExpensesWithPayroll','salaries','benefits','payroll','rent','cards','administrative','ebitda','financialResult',
+    'operatingExpensesWithPayroll','salaries','benefits','payroll','cards','administrative','ebitda','financialResult',
     'resultBeforeIncomeTaxes','irpj','csll','netProfit']);
   for(const regime of p.regimes)for(const month of [null,...p.months.map((_,i)=>i)]){
     const get=key=>{const row=rows.find(row=>row.key===key);return month===null?row.values[regime.id]:row.monthlyValues[regime.id][month];};

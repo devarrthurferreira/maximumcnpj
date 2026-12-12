@@ -7,7 +7,7 @@ import {resolveRegimeSelection,requiresSimplesReference} from './regime-selectio
 import {JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
 import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
 
-export const MONTHLY_MODEL_VERSION='1.33.0-quarterly-income-tax-lc239-net-revenue-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
+export const MONTHLY_MODEL_VERSION='1.34.0-quarterly-income-tax-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1';
 export const MONTHLY_VERSION='REPORT_MONTHS_V1';
 export const MONTHLY_FIELDS=Object.freeze([...REPORT_GROUPS,'serviceRevenueCents']);
 const sum=values=>values.reduce((a,b)=>a+b,0);
@@ -18,7 +18,7 @@ const IRPJ_MONTHLY_FORMULAS={
   'presumed.irBasic':'Movimento da provisão normal: base acumulada do trimestre × 15%, em centavos, menos a provisão anterior.',
   'presumed.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
   'presumed.irTotal':'Movimentos do IRPJ normal e adicional da competência.',
-  'actual.preTax':'Receita da competência menos custos, despesas, encargos e débitos das saídas, mais os créditos de CBS e IBS utilizados na competência e o resultado financeiro.',
+  'actual.preTax':'Receita da competência menos custos, despesas, encargos e débitos das saídas, mais os créditos de CBS e IBS das compras da competência e o resultado financeiro.',
   'actual.base':'Máximo(0; soma dos resultados com sinal no trimestre); sem ajustes fiscais ou compensações.',
   'actual.irBasic':'Movimento da provisão normal: base positiva acumulada do trimestre × 15%, em centavos, menos a provisão anterior.',
   'actual.irAdditional':'Movimento do adicional: máximo(0; base acumulada do trimestre − R$ 60.000) × 10%, em centavos, menos a provisão anterior.',
@@ -101,7 +101,7 @@ function applyIncomeTaxAssessment(result,container,monthly){
       }
     }else setMemory('actual.base',b?.irpjBase,`Base positiva estimada ${baseLabel}`,baseFormula+' O Lucro Real é gerencial, sem ajustes fiscais ou compensações.',reason);
     for(const key of ['irpj','csll','netProfit'])setMemory(`dre.${id}.${key}`,regime.dre[key],result.memory.find(item=>item.id===`dre.${id}.${key}`)?.label||key,key==='netProfit'?'Resultado antes de IRPJ/CSLL menos os movimentos de IRPJ e CSLL.':`Sinal oposto do movimento ${key.toUpperCase()} do período; reversões aumentam o resultado.`,reason);
-    setMemory(`summary.${id}.taxes`,regime.totalTaxes,'Tributos e encargos totais','Soma dos tributos, encargos e movimentos de IRPJ/CSLL, deduzidos os créditos utilizados; sem duplicar composições.',reason);
+    setMemory(`summary.${id}.taxes`,regime.totalTaxes,'Tributos e encargos totais','Soma dos tributos, encargos e movimentos de IRPJ/CSLL, deduzidos os créditos das compras uma única vez.',reason);
     for(const [suffix,value]of [['margin',regime.margin],['burden',regime.taxBurden]]){
       const item=result.memory.find(entry=>entry.id===`summary.${id}.${suffix}`);
       if(item)Object.assign(item,{value:value??'Não aplicável',unit:value===null?'text':'percent'});
@@ -269,7 +269,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
         formula:`O total não está confirmado. ${pending.map(({sourceMonth,result,entry})=>`${sourceMonth}: ${entry?.availability==='UNAVAILABLE'?(entry.formula||result.simplesDiagnostic?.message||'Conferência necessária. '):'Memória de cálculo ausente ou não numérica.'}`).join(' ')}`};
       const aggregation='Soma dos valores calculados separadamente em cada competência importada.';
       const formula=item.id.startsWith('hybrid.das')?'Soma das bases de cada competência. '+item.formula:
-        isConsumptionBaseMemory(item.id)?aggregation+' '+item.formula:aggregation;
+        isConsumptionBaseMemory(item.id)||/^group\.[^.]+\.netBase$/.test(item.id)?aggregation+' '+item.formula:aggregation;
       return {...item,label,formula,value:sum(entries.map(({entry})=>entry.value))};
     });
   if(rbt12Schedule)memory.push({id:'rbt12.schedule',section:'Simples Nacional',label:'RBT12 e início de atividade por competência',

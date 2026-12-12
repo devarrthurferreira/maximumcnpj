@@ -63,13 +63,14 @@ test('todas as reduções aplicam as alíquotas corretas a cada mês',()=>{
       near(presentation.taxStatement.consumptionBase.monthlyValues.presumed[index],debitBase);
       near(result.dre.cbsDebit,-cents(debitBase*cbs));near(result.dre.ibsDebit,-cents(debitBase*ibs));
       near(result.dre.grossProfit,result.dre.netRevenue+result.dre.cmv+result.dre.cbsUsed+result.dre.ibsUsed);
-      if(percent===0){
-        near(result.dre.cbsUsed,0);near(result.dre.ibsUsed,0);
-        near(result.dre.grossProfit,result.dre.netRevenue+result.dre.cmv);
-        for(const tax of ['cbs','ibs'] as const){
-          near(month.result.credits[tax].debit,0);near(month.result.credits[tax].used,0);near(month.result.credits[tax].due,0);
-          near(month.result.credits[tax].potential,base.result.monthlyResults[index].result.credits[tax].potential);
-        }
+      // A redução da receita não altera a alíquota de crédito do fornecedor.
+      for(const tax of ['cbs','ibs'] as const){
+        const credit=month.result.credits[tax];
+        const expected=base.result.monthlyResults[index].result.credits[tax].potential;
+        near(credit.potential,expected);near(credit.used,expected);
+        near(credit.due,credit.debit-expected);
+        if(percent===0){near(credit.debit,0);near(credit.due,-expected);}
+        for(const regime of month.result.regimes)near(regime.dre[tax+'Used'],regime.id==='pure'?0:expected);
       }
       near(result.dre.payroll,original.dre.payroll);near(result.dre.benefits,original.dre.benefits);
     }

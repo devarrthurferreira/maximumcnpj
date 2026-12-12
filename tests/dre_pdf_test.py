@@ -73,7 +73,7 @@ class DrePdfTests(unittest.TestCase):
             self.assertIn('RBT12 / RBT12p', text)
             self.assertIn('Média de 4 meses de atividade × 12: R$ 40.000,00 ÷ 4 × 12', text)
 
-    def test_only_applied_credit_reduces_costs_when_purchases_exceed_revenue(self):
+    def test_shared_purchase_credit_keeps_signed_difference_when_purchases_exceed_revenue(self):
         saved = fixture('purchases-above-revenue')
         credits = saved['result']['credits']
         generated = sum(credits[tax]['potential'] for tax in ('cbs', 'ibs'))
@@ -81,42 +81,57 @@ class DrePdfTests(unittest.TestCase):
         hybrid = sum(credits[tax]['used'] for tax in ('hybridCbs', 'hybridIbs'))
         for tax in ('cbs', 'ibs', 'hybridCbs', 'hybridIbs'):
             self.assertNotIn('balance', credits[tax])
-        self.assertGreater(generated, hybrid)
-        self.assertGreater(hybrid, regular)
+        self.assertEqual(generated, hybrid)
+        self.assertEqual(hybrid, regular)
+        self.assertEqual(amount(regular), '180.279,79')
         with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
             self.assertEqual(len(pdf), 2)
             dre_text = normalized(pdf[1].get_text())
             applied = [hybrid, regular, regular]
-            self.assertIn('CBS/IBS Crédito utilizado (C) 0,00 ' + ' '.join(amount(c) for c in applied), dre_text)
+            self.assertIn('CBS/IBS Crédito (C) 0,00 ' + ' '.join(amount(c) for c in applied), dre_text)
+            self.assertIn('÷ (1 + alíquota de CBS + alíquota de IBS)', dre_text)
             self.assertNotIn('não utilizado', dre_text)
-            self.assertNotIn(amount(generated), dre_text)
-            self.assertIn('Lucro bruto -1.176.148,58 -1.120.341,13 -951.475,81 -951.475,81', dre_text)
+            self.assertIn('Lucro bruto -1.176.148,58 -1.112.645,97 -925.348,18 -925.348,18', dre_text)
             self.assertNotIn('CBS/IBS Crédito 0,00', dre_text)
             tax_text = normalized(pdf[0].get_text())
             self.assertIn('No Híbrido, a partilha de ICMS e ISS', tax_text)
+            self.assertIn('saldo credor gerencial', tax_text)
+            self.assertIn('CBS/IBS (D - C) 0,00 -7.695,16 -26.127,63 -26.127,63', tax_text)
             by_regime = ['0,00']
             for pair in [('hybridCbs', 'hybridIbs'), ('cbs', 'ibs'), ('cbs', 'ibs')]:
                 by_regime.append(amount(sum(credits[tax]['due'] for tax in pair)))
             self.assertIn('CBS/IBS (D - C) ' + ' '.join(by_regime), tax_text)
 
     def test_original_costs_and_results_stay_identifiable_on_previously_saved_statements(self):
-        # Reproduce the old purchase-credit contract with the synthetic loss case.
+        # Reproduce the old contract, when all debits in this loss case were covered.
         saved = fixture('purchases-above-revenue')
         del saved['monthlyDre']
-        for result in [saved['result'], *(entry['result'] for entry in saved['result']['monthlyResults'])]:
-            result['version'] = result['version'].replace('used-credits', 'generated-credits')
+        # Frozen CBS and IBS purchase postings for this synthetic fixture before the divisor.
+        amounts = [(196313.31, 1927.80), (18097.07, 177.76), (19025.95, 186.87), (19954.83, 195.98),
+                   (20883.71, 205.09), (21812.59, 214.20), (22741.47, 223.31), (23670.35, 232.42),
+                   (24599.23, 241.53), (25528.11, 250.64)]
+        frames = [saved['result'], *(entry['result'] for entry in saved['result']['monthlyResults'])]
+        for result, (cbs, ibs) in zip(frames, amounts, strict=True):
+            result['version'] = result['version'].replace('1.34.0', '1.32.0').replace('shared-used-credits', 'generated-credits')
             result.pop('incomeTaxAssessment', None)
             for tax, credit in result['credits'].items():
                 if tax != 'icms':
-                    credit['balance'] = round(credit['potential'] - credit['used'], 2)
+                    potential = cbs if tax.lower().endswith('cbs') else ibs
+                    credit.update(potential=potential, used=credit['debit'], due=0,
+                                  balance=round(potential - credit['debit'], 2))
             for regime in result['regimes']:
                 dre = regime['dre']
+                previous = dre['cbsUsed'] + dre['ibsUsed']
                 for tax in ('cbs', 'ibs'):
                     dre[tax + 'Generated'] = 0 if regime['id'] == 'pure' else result['credits'][tax]['potential']
-                extra = sum(dre[tax + 'Generated'] - dre[tax + 'Used'] for tax in ('cbs', 'ibs'))
+                    dre[tax + 'Used'] = -dre[tax + 'Debit']
+                extra = dre['cbsGenerated'] + dre['ibsGenerated'] - previous
                 for key in ('grossProfit', 'ebitda', 'preTax', 'netProfit'):
                     dre[key] = round(dre[key] + extra, 2)
-                regime.update(annualProfit=dre['netProfit'], margin=dre['netProfit'] / dre['revenue'])
+                tax_total = round(regime['totalTaxes'] + previous - dre['cbsUsed'] - dre['ibsUsed'], 2)
+                regime.update(annualProfit=dre['netProfit'], margin=dre['netProfit'] / dre['revenue'],
+                              totalTaxes=tax_total, taxBurden=tax_total / dre['revenue'])
+        saved['modelVersion'] = saved['result']['version']
         before = copy.deepcopy(saved)
         with pymupdf.open(stream=render(validate_dre_snapshot(saved)), filetype='pdf') as pdf:
             taxes, dre = [normalized(page.get_text()) for page in pdf]
@@ -135,9 +150,25 @@ class DrePdfTests(unittest.TestCase):
         with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
             self.assertEqual(len(pdf), 2)
             taxes, dre = [normalized(page.get_text()) for page in pdf]
-            self.assertIn('CBS/IBS (D - C) 0,00 123.024,34 104.591,87 104.591,87', taxes)
+            self.assertIn('CBS/IBS (D - C) 0,00 127.514,66 109.082,19 109.082,19', taxes)
             self.assertIn('CBS/IBS Débito 0,00 -172.584,63 -154.152,16 -154.152,16', dre)
-            self.assertIn('CBS/IBS Crédito utilizado (C) 0,00 ' + ' '.join(['49.560,29'] * 3), dre)
+            self.assertIn('CBS/IBS Crédito (C) 0,00 ' + ' '.join(['45.069,97'] * 3), dre)
+            self.assertIn('Outras despesas ' + ' '.join(['-123.080,00'] * 4), dre)
+            self.assertIn('Total de outras despesas -391.730,00 -391.730,00 -450.527,00 -450.527,00', dre)
+            self.assertNotIn('Aluguel -', dre)
+
+    def test_pre_shared_statements_keep_their_original_expense_and_credit_rows(self):
+        saved = fixture()
+        for result in [saved['result'], *(row['result'] for row in saved['result']['monthlyResults'])]:
+            result['version'] = result['version'].replace('1.34.0', '1.33.0').replace('shared-used-credits', 'used-credits')
+        saved['modelVersion'] = saved['result']['version']
+        before = copy.deepcopy(saved)
+        with pymupdf.open(stream=render(validate_dre_snapshot(saved)), filetype='pdf') as pdf:
+            text = normalized(pdf[1].get_text())
+            self.assertIn('CBS/IBS Crédito utilizado (C)', text)
+            self.assertIn('Aluguel -58.500,00', text)
+            self.assertIn('Outras despesas -64.580,00', text)
+        self.assertEqual(saved, before)
 
     def test_managerial_note_and_zero_operating_expenses_are_scoped_to_visible_regimes(self):
         from dre_irpj_quarter_test import quarter_fixture

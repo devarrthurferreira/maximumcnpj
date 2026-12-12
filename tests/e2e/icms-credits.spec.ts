@@ -81,12 +81,12 @@ async function assertAnnual(page:Page){
   await expect(main.locator('[data-dre-row="icmsNet"]')).toHaveCount(0);
   await expect(main.locator('[data-dre-row="revenueTaxes"]')).toHaveCount(1);
   await expect(taxes.locator('[data-dre-row="icmsNet"] td').nth(2)).toHaveText('R$ 264,00');
-  await expect(taxes.locator('[data-dre-row="cbsIbsNet"] td').nth(2)).toHaveText('R$ 85,61');
+  await expect(taxes.locator('[data-dre-row="cbsIbsNet"] td').nth(2)).toHaveText('R$ 98,44');
   await expect(main.locator('[data-dre-row="revenue"] td').nth(2)).toHaveText('R$ 2.700,00');
   await expect(main.locator('[data-dre-row="cmvRegular"] td').nth(2)).toHaveText('-R$ 1.400,00');
   await expect(main.locator('[data-dre-row="icmsDebit"] td').nth(2)).toHaveText('-R$ 378,00');
   await expect(main.locator('[data-dre-row="icmsCredit"] td').nth(2)).toHaveText('R$ 114,00');
-  await expect(main.locator('[data-dre-row="cbsIbsCredit"] td')).toHaveText(['R$ 0,00','R$ 135,03','R$ 135,03','R$ 135,03']);
+  await expect(main.locator('[data-dre-row="cbsIbsCredit"] td')).toHaveText(['R$ 0,00','R$ 122,20','R$ 122,20','R$ 122,20']);
   for(const [key,,amount] of creditRows){
     const cells=footer.locator(`[data-dre-row="${key}"] td`);
     await expect(cells).toHaveCount(4);
@@ -193,14 +193,14 @@ test('créditos por UF e devoluções conciliam uma vez no navegador, MongoDB, h
   expect(saved.monthlyDre.version).toBe('DRE_CALENDAR_V4');
   expect(saved.result.method).toBe('REPORT_MONTHS_V1');expect(saved.result.annualRevenue).toBe(2700);
   expect(saved.engineInput.months.every((month:any)=>month.input.rates.cbs===.104&&month.input.rates.ibs===.001&&month.input.credits.regular.cbsRate===.104&&month.input.credits.simple.cbsRate===.015)).toBe(true);
-  // Sales base = (2,700 − 378) ÷ 1.105 = 2,101.36; eligible purchase base = 1,400 − 114 = 1,286.
+  // Sales base = (2,700 − 378) ÷ 1.105 = 2,101.36; purchase base = (1,400 − 114) ÷ 1.105 = 1,163.80.
   expect(saved.result.credits.cbs.debit).toBeCloseTo(218.54,8);
-  expect(saved.result.credits.cbs.used).toBeCloseTo(133.74,8);
-  expect(saved.result.credits.cbs.due).toBeCloseTo(84.80,8);
+  expect(saved.result.credits.cbs.used).toBeCloseTo(121.04,8);
+  expect(saved.result.credits.cbs.due).toBeCloseTo(97.50,8);
   expect(saved.result.credits.ibs.debit).toBeCloseTo(2.10,8);
-  expect(saved.result.credits.ibs.used).toBeCloseTo(1.29,8);
-  expect(saved.result.credits.ibs.due).toBeCloseTo(.81,8);
-  expect(saved.result.credits.cbs.due+saved.result.credits.ibs.due).toBeCloseTo(85.61,8);
+  expect(saved.result.credits.ibs.used).toBeCloseTo(1.16,8);
+  expect(saved.result.credits.ibs.due).toBeCloseTo(.94,8);
+  expect(saved.result.credits.cbs.due+saved.result.credits.ibs.due).toBeCloseTo(98.44,8);
   expect(saved.source.monthlyReports).toHaveLength(9);expect(saved.result.monthlyResults).toHaveLength(9);
   expect(saved.source.fields).toMatchObject({salesCpfCents:270_000,salesOptantCents:0,salesNonOptantCents:0,purchasesOptantCents:0,purchasesNonOptantCents:140_000,serviceRevenueCents:0});
   expect(saved.source.operationAudit).toMatchObject({grossSalesCents:300_000,salesReturnsCents:30_000,purchaseGoodsCents:80_000,purchaseServicesCents:60_000});

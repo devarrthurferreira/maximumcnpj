@@ -118,6 +118,26 @@ test('MongoDB: média mensal e histórico sobrevivem à ordem dos setores e à m
       assert(item.accounting.data.months.every(row=>row.benefitsCents===null&&row.salariesCents===100000));
       assert.equal(item.accounting.status,'DRAFT');assert.equal(item.readiness.ready,false);
     });
+    await t.test('dois setores que preservam a mesma revisão não duplicam o aluguel nem o histórico',async t=>{
+      const item=await fresh('98507'),revisions=await collection('analysisRevisions');
+      const prototype=Object.getPrototypeOf(revisions),update=prototype.updateOne;
+      let collided=false;
+      t.mock.method(prototype,'updateOne',async function(this:any,...args:any[]){
+        const [filter,changes,options]=args;
+        if(this.collectionName==='analysisRevisions'&&filter.analysisId===item.id&&options?.upsert&&!collided){
+          collided=true;
+          // The other writer won the insert before this upsert reached MongoDB.
+          await update.call(this,filter,changes,options);
+          throw Object.assign(new Error('Concurrent revision insert'),{code:11000});
+        }
+        return update.apply(this,args);
+      });
+      const saved=(await save(item,'accounting',data(2026),false)).analysis;
+      assert.equal(collided,true);
+      assert.equal(await revisions.countDocuments(scope({analysisId:item.id,revision:item.revision})),1);
+      assert.equal(saved.accounting.data.monthlyAverage.values.rentCents,20000);
+      assert.equal(saved.accounting.revision,1);
+    });
     await t.test('salvamentos dos setores independentes preservam ambos; revisão antiga não sobrescreve alteração nova',async()=>{
       let item=await fresh('98504');
       await Promise.all([save(item,'accounting',data(2026),false),save(item,'fiscal',item.fiscal.data,false)]);

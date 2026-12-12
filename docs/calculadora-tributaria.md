@@ -1,4 +1,4 @@
-# Simulador integrado · v0.72.0
+# Simulador integrado · v0.73.0
 
 ## Origem e escopo
 
@@ -42,21 +42,23 @@ Desde a v0.69.0, a referência total de CBS e IBS é **10,50%**, sendo CBS de **
 
 ## Conferência de CBS e IBS
 
-Na v0.72.0, use a mesma competência e a mesma coluna nos dois quadros. A linha de débito é uma dedução (sinal negativo) na DRE. O imposto devido aparece positivo no quadro de impostos. Cada tributo é apurado separadamente no mês. A simulação mantém a premissa de não transferir automaticamente sobras para outro mês.
+A partir da v0.73.0, o crédito de cada competência depende dos fornecedores e das compras elegíveis. O valor calculado para cada tributo é igual no Simples Híbrido, no Lucro Presumido e no Lucro Real, mesmo que o usuário selecione apenas um deles. A linha de CBS/IBS do Simples Puro continua zerada.
 
-O Híbrido mantém o ICMS e o ISS próprios. Quando esses tributos integram o DAS, o motor considera as parcelas locais da partilha sobre as bases correspondentes. Quando são externos, usa a apuração de fora do DAS. Isso pode mudar o débito de CBS/IBS entre colunas, mesmo com os mesmos créditos gerados nas compras. O Simples Puro mantém esta linha zerada.
+1. Para cada grupo fornecedor, atribua à parcela elegível o ICMS da compra na mesma proporção. O simulador usa o ICMS das entradas registrado no cenário, limitado ao valor elegível. O grupo do Simples com impostos no DAS não tem ICMS destacado nessa composição.
+2. Calcule o **valor líquido do produto** pela fórmula `(compra elegível − ICMS proporcional) ÷ (1 + taxa de CBS + taxa de IBS)`. Se a taxa de ICMS da compra é conhecida, o numerador equivale a `compra elegível × (1 − taxa de ICMS)`. Arredonde o valor líquido em centavos.
+3. Multiplique esse valor pela taxa de CBS e pela taxa de IBS do grupo separadamente. Arredonde cada tributo em centavos e some os créditos dos grupos. A seleção de redução das saídas não altera essas taxas de compra.
+4. Use esse crédito **C** na DRE e calcule **D − C** na mesma coluna. O crédito reduz o custo das compras uma única vez. O débito de cada regime considera o seu próprio ICMS e ISS sobre as saídas. O Híbrido conserva a partilha local do DAS. A diferença negativa indica saldo credor na simulação e compõe o total gerencial com seu sinal. Não há outra parcela de crédito, transferência automática nem devolução em dinheiro.
+5. O consolidado soma os lançamentos mensais. O Lucro Real usa o resultado obtido com esse custo nas [provisões acumuladas](irpj-adicional.md). O Presumido mantém a receita por atividade descontados os débitos de CBS e IBS.
 
-1. O crédito utilizado (C) é o menor entre o débito em módulo e o crédito potencial de compras de cada tributo. O cálculo ocorre separadamente para CBS e IBS. O valor de C reduz o custo das compras e é o mesmo que se subtrai do débito na conferência dos impostos.
-2. A DRE soma à receita líquida o custo com sinal negativo e o crédito utilizado. O resultado antes dos impostos sobre o lucro segue esse critério inclusive para as [provisões acumuladas do Lucro Real](irpj-adicional.md) de janeiro a setembro.
-3. O consolidado soma os valores utilizados em cada mês. Confira a base, o débito e o crédito em **Conferir cálculo dos impostos e créditos**. Uma emissão histórica conserva os custos e o lucro originalmente calculados. Gere outra DRE para aplicar o critério novo.
+Para uma compra de R$ 100.000,00 com ICMS de 12% e taxas de CBS e IBS que somam 11,30%, o valor líquido é **R$ 79.065,59** (R$ 88.000,00 ÷ 1,113). O exemplo ilustra o divisor. Cada simulação usa os parâmetros do grupo de compra.
 
-Exemplo no Lucro Presumido, com venda mensal de R$ 10.000,00, ICMS de referência de 18%, sem redução de CBS/IBS, compras elegíveis de R$ 20.000,00 em janeiro e nenhuma compra em fevereiro.
-
-| Competência | Débito (D) | Crédito utilizado (C) | D − C |
+| Grupo de compra | CBS | IBS | Divisor de referência |
 | --- | ---: | ---: | ---: |
-| Janeiro | 779,18 | 779,18 | 0,00 |
-| Fevereiro | 779,18 | 0,00 | 779,18 |
-| Total em R$ | 1.558,36 | 779,18 | 779,18 |
+| Simples com tributos no DAS | 1,50% | 0,02% | 1,0152 |
+| Simples com CBS/IBS em regime regular | 10,40% | 0,10% | 1,105 |
+| Fora do Simples | 10,40% | 0,10% | 1,105 |
+
+No demonstrativo, **Outras despesas** reúne as despesas administrativas e o aluguel. O resultado operacional continua deduzindo cada despesa apenas uma vez. Os dois campos permanecem separados na entrada. Os modelos anteriores mantêm os valores capturados na emissão, inclusive a limitação por débito da v0.72.0.
 
 A falta de transferência automática é uma premissa gerencial. Na apuração fiscal, confira os saldos de períodos anteriores, a elegibilidade dos créditos e os tributos incidentes nas operações, conforme os arts. 12, 41, 43 e 45 da [LC 214/2025 atualizada](https://www2.camara.leg.br/legin/fed/leicom/2025/leicomplementar-214-16-janeiro-2025-796905-normaatualizada-pl.html).
 

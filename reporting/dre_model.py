@@ -126,6 +126,10 @@ def uses_applied_purchase_credits(result):
     return 'used-credits' in str(result.get('version', ''))
 
 
+def uses_shared_purchase_credits(result):
+    return 'shared-used-credits' in str(result.get('version', ''))
+
+
 def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 
@@ -134,12 +138,22 @@ def close(a, b):
     return finite(a) and finite(b) and abs(a - b) <= max(.011, 8 * math.ulp(max(abs(a), abs(b))))
 
 
-def reconciled_credit(credit, *, with_balance, matches):
-    """Check the saved contract. Only ICMS and older models contain a balance."""
+def reconciled_credit(credit, *, with_balance, matches, shared=False):
+    """Validate the captured settlement. Only shared CBS and IBS may have a signed D − C."""
     if not isinstance(credit, dict) or not all(finite(credit.get(key)) and credit[key] >= 0
-                                               for key in ('debit', 'potential', 'used', 'due')):
+                                               for key in ('debit', 'potential', 'used')):
         return False
-    if not matches(credit['debit'] - credit['used'], credit['due']):
+    if not finite(credit.get('due')):
+        return False
+    if shared:
+        amounts = [credit[key] for key in ('debit', 'potential', 'used', 'due')]
+        if with_balance or 'balance' in credit or any(abs(v) > 9007199254740991 / 100 for v in amounts):
+            return False
+        cents = [round(v * 100) for v in amounts]
+        debit, potential, used, due = cents
+        return (all(value == n / 100 for value, n in zip(amounts, cents)) and
+                used == potential and debit - used == due)
+    if credit['due'] < 0 or not matches(credit['debit'] - credit['used'], credit['due']):
         return False
     if not with_balance:
         return 'balance' not in credit and credit['used'] <= credit['potential']
@@ -155,6 +169,19 @@ def total(values):
 def irpj_close(a, b):
     """Match the browser's strict reconciliation, not display-cent rounding."""
     return finite(a) and finite(b) and abs(a - b) <= max(1e-7, 8 * 2.220446049250313e-16 * max(abs(a), abs(b)))
+
+
+def posted_total(values):
+    """Sum the captured cents using the same bounds and precision as the web presentation."""
+    cents = 0
+    for value in values:
+        if not finite(value) or abs(value) > 9007199254740991 / 100:
+            return None
+        amount = round(value * 100)
+        if not irpj_close(amount / 100, value) or abs(cents + amount) > 9007199254740991:
+            return None
+        cents += amount
+    return cents / 100
 
 
 def _unique(rows, key, value):
@@ -852,6 +879,7 @@ class DreModel:
         self.result = self.snapshot['result']
         self.generated_purchase_credits = uses_generated_purchase_credits(self.result)
         self.applied_purchase_credits = uses_applied_purchase_credits(self.result)
+        self.shared_purchase_credits = uses_shared_purchase_credits(self.result)
         selection = (self.result.get('regimeSelection') or {}).get('selected')
         self.regimes = [row for row in self.result['regimes'] if not selection or row['id'] in selection]
         visible = self.options.get('regimeIds')
@@ -954,6 +982,9 @@ class DreModel:
         if frame.get('available') is not True:
             return None
         dre = frame.get('dre') or {}
+        if key == 'administrative' and self.shared_purchase_credits:
+            # Group only the displayed line. Subtotals below still read each source once.
+            return posted_total([dre.get('administrative'), dre.get('rent')])
         if key == 'financialResult':
             value = dre.get(key, 0)
             return value if finite(value) else None
@@ -979,11 +1010,7 @@ class DreModel:
             'operatingExpensesBeforePayroll': ['salaries', 'benefits', 'administrative', 'rent', 'cards'],
         }
         if key in ('cbsIbsNet', 'cbsIbsCredit', 'cbsIbsDebit') and (self.generated_purchase_credits or self.applied_purchase_credits):
-            # Match the saved cent amounts in the web and CSV statements.
-            parts = [dre.get(part) for part in combinations[key]]
-            if not all(finite(v) and irpj_close(round(v * 100) / 100, v) for v in parts):
-                return None
-            return sum(round(v * 100) for v in parts) / 100
+            return posted_total(dre.get(part) for part in combinations[key])
         if key in combinations:
             return total(dre.get(part) for part in combinations[key])
         if key == 'totalTaxes':
@@ -1004,6 +1031,11 @@ class DreModel:
 
     def sections(self):
         for title, rows in STATEMENT_SECTIONS if self.compact_statement else SECTIONS:
+            if self.shared_purchase_credits:
+                shared_labels = {'cbsIbsCredit': 'CBS/IBS Crédito (C)', 'cbsUsed': 'Crédito de CBS nas compras',
+                                 'ibsUsed': 'Crédito de IBS nas compras',
+                                 'operatingExpensesWithPayroll': 'Total de outras despesas'}
+                rows = [(key, shared_labels.get(key, label)) for key, label in rows if key != 'rent']
             if self.generated_purchase_credits and self.compact_statement:
                 # Historical costs include the original credit and must not be relabelled as applied.
                 rows = [(key, 'CBS/IBS Crédito da emissão original' if key == 'cbsIbsCredit' else label)
@@ -1162,13 +1194,23 @@ class DreModel:
         if regime.get('available') is not True:
             return None
         if tax == 'cbsIbs':
-            return total([self.credit('cbs', regime, field), self.credit('ibs', regime, field)])
-        credit = captured_credit(self.result.get('credits') or {}, regime['id'], tax) or {}
+            aggregate = posted_total if self.shared_purchase_credits else total
+            return aggregate([self.credit('cbs', regime, field), self.credit('ibs', regime, field)])
+        credits = self.result.get('credits') or {}
+        credit = captured_credit(credits, regime['id'], tax) or {}
         if tax != 'icms' and field == 'balance':
             return None
-        if not reconciled_credit(credit, with_balance=tax == 'icms' or not self.applied_purchase_credits, matches=close):
+        shared = self.shared_purchase_credits and tax in ('cbs', 'ibs')
+        if not reconciled_credit(credit, with_balance=tax == 'icms' or not self.applied_purchase_credits,
+                                 matches=close, shared=shared):
             return None
-        if not self.actual and not close(credit['used'], min(credit['debit'], credit['potential'])):
+        if shared and regime['id'] == 'hybrid':
+            reference = credits.get(tax)
+            if ('hybrid' + tax.capitalize() not in credits or
+                    not reconciled_credit(reference, with_balance=False, matches=close, shared=True) or
+                    credit['used'] != reference['used']):
+                return None
+        if not shared and not self.actual and not close(credit['used'], min(credit['debit'], credit['potential'])):
             return None
         if tax == 'icms':
             if regime['id'] in ('pure', 'hybrid'):
@@ -1190,7 +1232,8 @@ class DreModel:
         else:
             if regime['id'] == 'pure':
                 return None
-            matches = close(self.value(regime, tax + 'Debit'), -credit['debit']) and close(self.value(regime, tax + 'Used'), credit['used'])
+            compare = irpj_close if shared else close
+            matches = compare(self.value(regime, tax + 'Debit'), -credit['debit']) and compare(self.value(regime, tax + 'Used'), credit['used'])
         return credit.get(field) if matches else None
 
     def movement(self, key, index):
@@ -1256,6 +1299,16 @@ class DreModel:
             if identifier in ('rate.payroll', 'payroll.regular') and not selected & {'presumed', 'actual'}:
                 continue
             item = dict(entry)
+            if self.shared_purchase_credits and identifier.endswith('.rent'):
+                continue
+            if self.shared_purchase_credits and identifier.endswith('.administrative'):
+                rent = _unique(entries, 'id', identifier.rsplit('.', 1)[0] + '.rent')
+                combined = posted_total([item.get('value'), (rent or {}).get('value')])
+                item.update(label='Outras despesas', formula='Soma das despesas administrativas e do aluguel.')
+                if combined is not None:
+                    item['value'] = combined
+                else:
+                    item.update(value='Conferência necessária', unit='text', availability='UNAVAILABLE')
             if identifier.endswith('.ebitda') and isinstance(item.get('formula'), str):
                 item['formula'] = item['formula'].replace('despesas operacionais', 'outras despesas')
             if self.actual and item.get('section') == 'Valores anuais':

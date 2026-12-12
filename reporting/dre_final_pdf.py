@@ -142,8 +142,10 @@ def render_final_pdf(model, letterhead):
             rate_text += ' · ' + ('Sem redução' if rates['reduction'] == 0 else 'Redução de ' + percentage(rates['reduction'], 0))
         top -= paragraph(rate_text, LEFT, top, WIDTH, 8, color=MUTED) + 8
     fiscal_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') in ('icms-anticipation-partial', 'partial-fiscal-coverage', 'rbt12-partial-coverage')), None)
-    captions = [styled_text('As linhas ICMS (D - C) e CBS/IBS (D - C) mostram os débitos sobre as saídas '
-                            'menos os créditos utilizados. Os percentuais usam a receita bruta de vendas e serviços '
+    settlement_note = ('A linha CBS/IBS (D - C) desconta do débito nas saídas o crédito integral das compras. '
+                       'Valor negativo indica saldo credor gerencial.' if model.shared_purchase_credits else
+                       'As linhas ICMS (D - C) e CBS/IBS (D - C) mostram os débitos sobre as saídas menos os créditos utilizados.')
+    captions = [styled_text(settlement_note + ' Os percentuais usam a receita bruta de vendas e serviços '
                             'do período. O travessão (—) indica valor indisponível ou percentual sem receita positiva.',
                             7.2, color=MUTED)]
     if (model.generated_purchase_credits or model.applied_purchase_credits) and any(r['id'] == 'hybrid' for r in regimes):
@@ -207,10 +209,18 @@ def render_final_pdf(model, letterhead):
     pdf.bookmarkPage('dre')
     pdf.addOutlineEntry('DRE - Consolidado', 'dre', 0)
     top = header(2, 'Demonstração do Resultado · DRE - Consolidado')
-    credit_note = ('Nesta emissão anterior, o custo considera o crédito gerado nas compras e o imposto considera '
-                   'o crédito utilizado. Gere uma nova DRE para aplicar o critério atual.' if model.generated_purchase_credits else
-                   'Apenas o crédito utilizado de CBS e IBS reduz o custo das compras. Para conferir a página 1, '
-                   'subtraia esse crédito do débito em valor absoluto na mesma coluna.')
+    if model.shared_purchase_credits:
+        credit_note = ('O crédito de CBS e IBS é o mesmo no Híbrido, no Presumido e no Real. '
+                       'Por grupo de fornecedores, a base é (compras elegíveis − ICMS dessas compras) ÷ '
+                       '(1 + alíquota de CBS + alíquota de IBS). Cada alíquota incide sobre essa base. '
+                       'Para conferir a página 1, subtraia o crédito do débito em valor absoluto na mesma coluna. '
+                       'A linha Outras despesas inclui o aluguel.')
+    elif model.generated_purchase_credits:
+        credit_note = ('Nesta emissão anterior, o custo considera o crédito gerado nas compras e o imposto considera '
+                       'o crédito utilizado. Gere uma nova DRE para aplicar o critério atual.')
+    else:
+        credit_note = ('Apenas o crédito utilizado de CBS e IBS reduz o custo das compras. Para conferir a página 1, '
+                       'subtraia esse crédito do débito em valor absoluto na mesma coluna.')
     statement_notes = [
         styled_text('A receita bruta reúne as vendas e os serviços do período, com as devoluções já consideradas '
                     'na origem. As deduções reduzem a receita. ' + credit_note, 7.2, color=MUTED),

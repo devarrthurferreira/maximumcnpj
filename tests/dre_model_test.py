@@ -103,6 +103,44 @@ class DreModelTests(unittest.TestCase):
             self.assertIsNone(view.ratio(regime, 'netProfit'))
             self.assertIsNone(view.ratio(regime, 'totalTaxes'))
 
+    def test_rent_is_displayed_once_in_other_expenses_for_each_period_and_memory(self):
+        for variant in ('complete', 'legacy'):
+            saved = fixture(variant)
+            before = copy.deepcopy(saved)
+            view = model(saved)
+            rows = {key: label for _, section in view.sections() for key, label in section}
+            self.assertNotIn('rent', rows)
+            self.assertEqual(rows['administrative'], 'Outras despesas')
+            subtotal = 'operatingExpensesWithPayroll' if view.compact_statement else 'operatingExpenses'
+            self.assertEqual(rows[subtotal], 'Total de outras despesas')
+            for regime in view.regimes:
+                for index in (None, *range(len(view.months))):
+                    dre = view.frame(regime, index)['dre']
+                    with self.subTest(variant=variant, regime=regime['id'], month=index):
+                        other = view.value(regime, 'administrative', index)
+                        self.same(other, dre['administrative'] + dre['rent'])
+                        self.same(view.value(regime, subtotal, index), dre['personnel'] + dre['cards'] + other)
+            source = {item['id']: item['value'] for item in saved['result']['memory']}
+            visible = {item['id']: item for item in view.memory()}
+            for prefix in ('annual', *('dre.' + row['id'] for row in view.regimes)):
+                key, rent = prefix + '.administrative', prefix + '.rent'
+                self.assertNotIn(rent, visible)
+                self.assertEqual(visible[key]['label'], 'Outras despesas')
+                self.same(visible[key]['value'], source[key] + source[rent])
+            self.assertEqual(saved, before)
+
+    def test_incomplete_rent_does_not_produce_a_partial_expense(self):
+        saved = fixture()
+        result = saved['result']
+        result['memory'] = [item for item in result['memory'] if item['id'] != 'annual.rent']
+        del result['regimes'][0]['dre']['rent']
+        view = model(saved)
+        self.assertIsNone(view.value(view.regimes[0], 'administrative'))
+        self.assertIsNone(view.value(view.regimes[0], 'operatingExpensesWithPayroll'))
+        line = next(item for item in view.memory() if item['id'] == 'annual.administrative')
+        self.assertEqual(line['availability'], 'UNAVAILABLE')
+        self.assertEqual(line['value'], 'Conferência necessária')
+
     def test_separate_taxes_and_one_dre_deduction_reconcile_every_month(self):
         for variant in ('complete', 'partial', 'loss', 'zero', 'negative-revenue', 'purchases-above-revenue', 'unavailable'):
             saved = fixture(variant)

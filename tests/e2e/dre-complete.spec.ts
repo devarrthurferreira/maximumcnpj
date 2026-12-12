@@ -29,8 +29,8 @@ test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',a
   // Monthly regular base: (12,500 − 1,800 ICMS) / 1.105 − (2,500 / 1.105 × 5%) = 9,570.14.
   // In the hybrid DAS, ICMS is 136 / 1.105 and ISS is 50.25 / 1.105, giving a base of 11,155.36.
   const debit=995.29*12,hybridDebit=1160.16*12;
-  // Eligible suppliers: R$ 1,000 at 1.5% plus R$ (3,500 - 630) at 10.4%.
-  const credit=313.48*12;
+  // Round separately: 1,000 ÷ 1.0152 × 1.5% and (3,500 − 630) ÷ 1.105 × 10.4%.
+  const credit=(14.78+270.12)*12;
   expect(saved.engineInput.rates.cbs).toBe(rate);expect(saved.engineInput.credits.regular.cbsRate).toBe(rate);
   expect(saved.engineInput.credits.simple.cbsRate).toBe(.015);
   expect(saved.result.credits.cbs.debit).toBeCloseTo(debit,8);expect(saved.result.credits.cbs.used).toBeCloseTo(credit,8);
@@ -53,7 +53,7 @@ test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',a
   const csv=(await downloadText(page,'#export-dre-csv')).text,lines=csv.split('\r\n');
   const cells=(label:string,scope='DRE')=>lines.find(line=>line.startsWith(`"${scope}";`)&&line.includes(label))!.split(';').slice(5,9);
   expect(cells('Débito de CBS')).toEqual(['0,00',...[-hybridDebit,-debit,-debit].map(value=>value.toFixed(2).replace('.',','))]);
-  expect(cells('Crédito CBS utilizado')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
+  expect(cells('Crédito de CBS nas compras')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
   expect(csv).not.toMatch(/Saldo credor potencial de (CBS|IBS)|Crédito não utilizado/i);
   expect(lines.find(line=>line.startsWith('"Memória";')&&line.includes('CBS de saída'))!.split(';')[4]).toBe('10,40');
   const exported=JSON.parse((await downloadText(page,'#export-simulation')).text);
@@ -136,7 +136,9 @@ test('DRE única conserva composição, escolhas, exportação e impressão anua
   const saved=fixture();saved.result.regimes[0].dre.netProfit=123456.78;saved.result.regimes[0].annualProfit=123456.78;
   await open(page,saved);
   await expect(page.locator('.dre-complete > .dre-table-wrap > table')).toHaveCount(1);await expect(page.locator('.dre-complete > .dre-table-wrap > table > tbody')).toHaveCount(1);
-  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(50);
+  await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row]')).toHaveCount(49);
+  await expect(page.locator('.dre-complete [data-dre-row="rent"]')).toHaveCount(0);
+  await expect(page.locator('.dre-complete [data-dre-row="administrative"] td')).toHaveText(Array(4).fill('-R$ 9.600,00'));
   await expect(page.locator('[data-revenue-reconciliation="dre"] table')).toHaveCount(1);await expect(page.locator('[data-revenue-reconciliation="dre"] [data-dre-row]')).toHaveCount(5);
   await expect(page.locator('[data-revenue-reconciliation="dre"] [data-revenue-unavailable]')).toContainText('projeção histórica');
   await expect(page.locator('.dre-complete details,.dre-section-row')).toHaveCount(0);
@@ -338,8 +340,9 @@ test('memória histórica completa conserva o anual e oculta valores pendentes a
   page.on('pageerror',error=>errors.push(error.message));
   await open(page,saved);await page.locator('.sim-memory > summary').click();
   const complete=page.locator('.sim-memory');
-  await expect(complete.locator('[data-memory-id]')).toHaveCount(saved.result.memory.length);
-  await expect(complete.locator('summary')).toContainText(`${saved.result.memory.length} itens`);
+  const memoryCount=saved.result.memory.filter(item=>!item.id.endsWith('.rent')).length;
+  await expect(complete.locator('[data-memory-id]')).toHaveCount(memoryCount);
+  await expect(complete.locator('summary')).toContainText(`${memoryCount} itens`);
   await expect(complete.locator('[data-memory-id="dre.actual.revenue"] strong')).toHaveText('Receita total utilizada');
   await expect(complete.locator('[data-memory-id="dre.actual.netRevenue"] strong')).toHaveText('Receita após deduções tributárias');
   const checkAnnualMemory=async()=>{
