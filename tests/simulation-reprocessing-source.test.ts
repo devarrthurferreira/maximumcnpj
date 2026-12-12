@@ -6,7 +6,9 @@ import {resetLookupIndexes} from '../src/lookup-db.ts';
 import {importCatalog} from '../src/lookup-catalog.ts';
 import {createGeneration, attachGenerationPurchase, attachGenerationSale} from '../src/generation-store.ts';
 import {uploadLookup, finalizeLookup, processLookup} from '../src/lookup-jobs.ts';
-import {generationSimulator} from '../src/simulator-store.ts';
+import {generationSimulator, selectAnalysisSourceMonths} from '../src/simulator-store.ts';
+import {aggregateOperationAudit, monthlyReportSource} from '../src/simulation-monthly-source.ts';
+import {JAN_SEP_POLICY} from '../public/analysis-period.js';
 import {purchaseSummary} from '../src/purchase-store.ts';
 import {PURCHASE_MODE,SALES_MODE} from '../src/purchase-domain.ts';
 import {rebuildSimulationSource} from '../src/simulation-reprocessing-source.ts';
@@ -80,6 +82,46 @@ test('Recálculo reconstrói serviços, devoluções e DIFAL sobre linhas congel
         finally{await jobs.updateOne(scope({_id:job._id}),{$set:{operationVersion:current.operationVersion}});}
       }
     });
+    await t.test('confere o 5551 como venda no histórico e só o exclui na nova apuração de janeiro a setembro',async()=>{
+      const generationId=(await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId],requiredReports:['PURCHASES','SALES']}))._id;
+      const p=(await attachGenerationPurchase(actor,generationId,{importId:randomUUID(),clientId,fileName:'entradas.csv',expectedRows:1,issuerUf:'MG'})).job;
+      await uploadLookup(actor,p._id,{offset:0,rows:[line(9000,'12345678900','1102')]});
+      await finalizeLookup(actor,p._id);
+      const s=(await attachGenerationSale(actor,generationId,{importId:randomUUID(),clientId,fileName:'saidas.csv',expectedRows:3,issuerUf:'MG'})).job;
+      await uploadLookup(actor,s._id,{offset:0,rows:[
+        line(20000,'12345678900','5102'),line(5000,'12345678900','9000'),
+        {...line(150000,'12345678900','5551'),rawNatureCode:'5.551.001',documentSpecies:'NFE'}
+      ]});
+      await finalizeLookup(actor,s._id);
+      const fresh=await generationSimulator(generationId,clientId,{periodPolicy:JAN_SEP_POLICY});
+      const salesSummary=await purchaseSummary(s._id,true,SALES_MODE);
+      assert.equal(salesSummary.revenueReconciliation.revenueAfterReturnsCents,25000);
+      const months=await monthlyReportSource(await purchaseSummary(p._id),salesSummary,undefined,'MG',
+        {periodPolicy:JAN_SEP_POLICY,legacyAssetSales:true});
+      assert.ok(months);
+      const source=selectAnalysisSourceMonths({...fresh,monthlyReports:months,importedOperationAudit:aggregateOperationAudit(months)},['2026-08']);
+      assert.equal(source.sales.selectedTotalCents,175000);
+      assert.equal(source.operationAudit.natures.find(row=>row.natureCode==='5551')?.operation,'VENDA');
+      const snapshot={_id:randomUUID(),appVersion:'0.74.0',generationId,clientId,company:source.company,source,
+        analysisPeriod:source.analysisPeriod,reportMonths:1,reportPeriod:source.period};
+      const before=structuredClone(snapshot),rebuilt=await rebuildSimulationSource(snapshot);
+      assert.deepEqual(snapshot,before);
+      assert.equal(rebuilt.sales.totalCents,175000);
+      assert.equal(rebuilt.sales.selectedTotalCents,25000);
+      assert.equal(rebuilt.fields.serviceRevenueCents,5000);
+      assert.equal(rebuilt.fields.salesCpfCents,20000);
+      assert.equal(rebuilt.operationAudit.natures.find(row=>row.natureCode==='5551')?.operation,'OUTRAS');
+      assert.equal(rebuilt.operationAudit.excludedSalesCents,150000);
+      assert.equal(rebuilt.reprocessingSource.salesBalanceChangeCents,-150000);
+      assert.deepEqual(rebuilt.monthlyReports,fresh.monthlyReports);
+      assert.deepEqual(rebuilt.commercialComposition,fresh.commercialComposition);
+      const next=await rebuildSimulationSource({...snapshot,appVersion:'0.75.0',source:rebuilt});
+      assert.equal(next.reprocessingSource.salesBalanceChangeCents,0);
+      assert.equal(next.sales.selectedTotalCents,25000);
+      const tampered=structuredClone(snapshot);
+      tampered.source.importedOperationAudit!.natures.find(row=>row.natureCode==='5551')!.salesCents++;
+      await assert.rejects(rebuildSimulationSource(tampered),(error:any)=>error.code==='REPROCESS_SOURCE');
+    });
     await t.test('reconstrói receita negativa e alertas sem alterar os relatórios ou consultar novamente',async()=>{
       const negativeGeneration=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId]});
       const negativePurchases=(await attachGenerationPurchase(actor,negativeGeneration._id,{importId:randomUUID(),clientId,fileName:'compras-devolucoes-sinteticas.csv',expectedRows:2,issuerUf:'MG'})).job;
@@ -117,7 +159,7 @@ test('Recálculo reconstrói serviços, devoluções e DIFAL sobre linhas congel
     const lines = await collection('purchaseLines'), jobs = await collection('lookupJobs');
     // Archive fixture predating persisted operation/DIFAL, with the original values,
     // document snapshot, nature and destination UF still available for reconstruction.
-    await lines.updateMany(scope({jobId: sales._id}), {$unset: {operation: '', balanceCents: '', difal: ''}});
+    await lines.updateMany(scope({jobId: sales._id}), {$unset: {operation: '', balanceCents: '', difal: '', rawNatureCode:'', issExemptRental:''}});
     await lines.updateOne(scope({jobId: sales._id, index: 1}), {$set: {natureCode: '9.000.01'}});
     await jobs.updateOne(scope({_id: sales._id}), {$unset: {operationVersion:'',difalVersion: '', 'purchaseInput.difal': ''}});
     const archivedRows = await lines.find(scope({jobId: sales._id})).sort({index: 1}).toArray();

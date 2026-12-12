@@ -34,7 +34,7 @@ async function dreCsv(page:Page){
   return csvParse(Buffer.concat(chunks).toString('utf8'));
 }
 
-test('receita bruta menos devoluções concilia relatório, DRE salva e nova sessão sem duplicar a dedução',async({page,browser,baseURL},info)=>{
+test('receita sem ativo imobilizado e após devoluções concilia relatório, DRE salva e nova sessão sem duplicar a dedução',async({page,browser,baseURL},info)=>{
   test.setTimeout(120_000);
   expect(process.env.MONGODB_URI,'Use MongoDB descartável').toBeTruthy();
   const origin=new URL(baseURL!).origin,errors:string[]=[];
@@ -64,7 +64,8 @@ test('receita bruta menos devoluções concilia relatório, DRE salva e nova ses
   for(const id of ['pure','hybrid'])await page.locator(`#generation-difal-${id}`).uncheck();
   await page.locator('#generation-create').click();
   const purchases=[{month:1,nature:'1949001',value:0},{month:8,nature:'2102001',value:400},{month:8,nature:'1202001',value:150},{month:9,nature:'2102001',value:500},{month:9,nature:'1202001',value:250}];
-  const sales=[{month:1,nature:'5949001',value:0},{month:8,nature:'6102001',value:1000},{month:8,nature:'9000002',value:200},{month:8,nature:'6202001',value:100},{month:8,nature:'5901001',value:50},{month:9,nature:'6102001',value:800},{month:9,nature:'9000002',value:200}];
+  const sales=[{month:1,nature:'5949001',value:0},{month:8,nature:'6102001',value:900},{month:8,nature:'5551.003',value:100},
+    {month:8,nature:'5551',value:200},{month:8,nature:'5551.001',value:80},{month:8,nature:'5551.002',value:20},{month:8,nature:'9000002',value:200},{month:8,nature:'6202001',value:100},{month:8,nature:'5901001',value:50},{month:9,nature:'6102001',value:800},{month:9,nature:'9000002',value:200}];
   for(const [name,rows] of [['compras.csv',purchases],['vendas.csv',sales]] as const){
     await expect(page.locator('#purchase-file')).toBeEnabled();
     await expect(page.locator('#purchase-issuer-uf')).toHaveValue('MG');
@@ -78,7 +79,11 @@ test('receita bruta menos devoluções concilia relatório, DRE salva e nova ses
   await expect(page.locator('#salesCpfCents')).toHaveValue('850.00');
   await expect(page.locator('#serviceRevenue')).toHaveValue('200.00');
   const saved=await save(page);
-  expect(saved.source.operationAudit).toMatchObject({grossSalesCents:180_000,serviceSalesCents:40_000,salesReturnsCents:40_000,excludedSalesCents:15_000});
+  expect(saved.source.operationAudit).toMatchObject({grossSalesCents:180_000,serviceSalesCents:40_000,salesReturnsCents:40_000,excludedSalesCents:45_000});
+  expect(saved.source.operationAudit.natures).toEqual(expect.arrayContaining([
+    expect.objectContaining({natureCode:'5551',operation:'OUTRAS',lines:3,excludedCents:30_000,salesCents:0}),
+    expect.objectContaining({natureCode:'5551',operation:'VENDA',lines:1,salesCents:10_000})
+  ]));
   expect(saved.result.annualRevenue).toBe(1800);
   expect(saved.result.regimes.map((regime:any)=>regime.dre.revenue)).toEqual([1800,1800,1800,1800]);
   expect(saved.reportMonths).toBe(9);expect(saved.analysisPeriod.version).toBe('JAN_SEP_V1');
@@ -87,13 +92,14 @@ test('receita bruta menos devoluções concilia relatório, DRE salva e nova ses
   await expectConsolidatedDre(page);
   await expect(page.locator('#dre-demonstrativo [data-dre-row="netProfit"]')).toBeVisible();
   await expect(page.locator('#dre-demonstrativo [data-dre-row="salaries"]')).toBeVisible();
-  await expect(page.locator('.sim-dre').getByRole('heading',{name:'Fechamento da receita',exact:true})).toBeVisible();
+  await page.locator('.dre-follow-up > summary').click();
+  await expect(page.locator('.dre-follow-up').getByRole('heading',{name:'Fechamento da receita',exact:true})).toBeVisible();
   const closing=page.locator('[data-revenue-reconciliation="dre"]');
   for(const [key,value] of [['revenueSourceGross','2.200,00'],['revenueSalesReturns','400,00'],['revenueAfterReturns','1.800,00'],['revenueManualAdjustment','0,00'],['revenueUsed','1.800,00']]){
     await expect(closing.locator(`[data-dre-row="${key}"] td`).first()).toContainText(value);
   }
   await expect(closing.locator('[data-dre-row="revenueSalesReturns"] td').first()).toContainText('-');
-  await expect(page.locator('[data-dre-row="revenue"] th')).toContainText('utilizada');
+  await expect(page.locator('#dre-demonstrativo [data-dre-row="revenue"] th')).toContainText('Receita bruta');
   const rows=await dreCsv(page);
   expect(rows.filter(row=>row.some(value=>/Receita bruta de vendas e serviços/i.test(value))).some(row=>row.includes('2200,00'))).toBe(true);
   expect(rows.filter(row=>row.some(value=>/Devoluções de venda/i.test(value))).some(row=>row.includes('-400,00'))).toBe(true);
@@ -113,7 +119,7 @@ test('receita bruta menos devoluções concilia relatório, DRE salva e nova ses
   const jobId=saved.source.sales.jobId;
   const summary=await (await page.request.get(`/api/v4/sales/${jobId}/summary`)).json();
   expect(summary.revenueReconciliation).toMatchObject({version:'REVENUE_RECONCILIATION_V1',status:'AVAILABLE',available:true,grossRevenueCents:220_000,salesReturnsCents:40_000,revenueAfterReturnsCents:180_000});
-  expect(summary.totals.totalCents).toBe(215_000); // Original file balance remains distinct.
+  expect(summary.totals.totalCents).toBe(245_000); // Original file balance remains distinct.
   const exported=await post(`/api/v4/sales/${jobId}/revenue-csv`,{});
   expect(exported.content).toMatch(/Receita bruta/i);expect(exported.content).toContain('2200,00');
   expect(exported.content).toContain('400,00');expect(exported.content).toContain('1800,00');
@@ -136,6 +142,7 @@ test('receita bruta menos devoluções concilia relatório, DRE salva e nova ses
     await expectConsolidatedDre(reopened);
     await expect(reopened.locator('#dre-demonstrativo [data-dre-row="netProfit"]')).toBeVisible();
     await showDreRegimes(reopened,['pure']);
+    await reopened.locator('.dre-follow-up > summary').click();
     const savedClosing=reopened.locator('[data-revenue-reconciliation="dre"]');
     await expect(savedClosing.locator('[data-dre-row="revenueSourceGross"] td').first()).toContainText('2.200,00');
     await expect(savedClosing.locator('[data-dre-row="revenueSalesReturns"] td').first()).toContainText('400,00');
@@ -160,7 +167,8 @@ test('receita bruta menos devoluções concilia relatório, DRE salva e nova ses
     expect(child.parentSimulationId).toBe(saved._id);expect(child.result.annualRevenue).toBe(1900);
     expect(child.source.operationAudit).toEqual(saved.source.operationAudit);
     expect(child.result.regimes.map((regime:any)=>regime.dre.difal)).toEqual([0,0,0,0]);
-    expect(await (await fresh.request.get(`/api/v4/simulations/${saved._id}`)).json()).toEqual(saved);
+    expect((await fresh.request.get(`/api/v4/simulations/${saved._id}`)).status()).toBe(404);
+    expect(await (await fresh.request.get(`/api/v4/simulations/${child._id}`)).json()).toEqual({...child,parentSimulationDeleted:true});
     await reopened.goto(`/purchases.html?type=SALES&client=${clientId}&job=${jobId}`);
     const reportClosing=reopened.locator('#purchase-report-view [data-revenue-reconciliation]');
     await reportClosing.scrollIntoViewIfNeeded();

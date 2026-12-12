@@ -4,7 +4,7 @@ import {need} from './security.ts';
 import {assertGenerationNotDeleted} from './generation-deletion.ts';
 import {PURCHASE_MODE, SALES_MODE, reportPeriod, exactCents, exactSignedCents, type FinancialMode} from './purchase-domain.ts';
 import {sameReportCompetences} from './report-competence.ts';
-import {classifyOperationNature, normalizeOperationNature} from './operation-catalog.ts';
+import {classifyOperationNature, classifySalesNature, normalizeOperationNature} from './operation-catalog.ts';
 import {reconcileRevenueMonths, unavailableRevenueReconciliation, type RevenueMetadata, type RevenueReconciliation} from '../public/revenue-reconciliation.js';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -89,7 +89,7 @@ async function revenueFromPair(purchases:Summary, sales:Summary, ids:RevenueMeta
     'Os relatórios precisam conservar a base Q − Y + AA − AB para este fechamento.', ids);
   const read = async (summary:Summary) => {
     const rows = await (await jobCollection('purchaseLines',summary.job)).find(scope({jobId:summary.job._id}))
-      .project({index:1, serviceDate:1, natureCode:1, totalCents:1, balanceCents:1}).sort({index:1}).maxTimeMS(20000).toArray();
+      .project({index:1, serviceDate:1, natureCode:1, rawNatureCode:1, totalCents:1, balanceCents:1}).sort({index:1}).maxTimeMS(20000).toArray();
     need(rows.length === summary.totals.lines && rows.every((row,index) => row.index === index) &&
       rows.reduce((total,row) => exactCents(total + exactCents(row.totalCents)), 0) === summary.job.purchaseInput.totalCents &&
       rows.reduce((total,row) => exactSignedCents(total + (summary.job.mode === SALES_MODE ? row.balanceCents ?? row.totalCents : row.totalCents)), 0) === summary.totals.totalCents,
@@ -111,7 +111,11 @@ async function revenueFromPair(purchases:Summary, sales:Summary, ids:RevenueMeta
   const byMonth = new Map(monthly.map(row => [row.sourceMonth, row]));
   for (const [rows, mode] of [[purchaseRows,PURCHASE_MODE], [salesRows,SALES_MODE]] as const) {
     for (const row of rows) {
-      const target = byMonth.get(row.serviceDate.slice(0,7))!, operation = classifyOperationNature(row.natureCode);
+      const target = byMonth.get(row.serviceDate.slice(0,7))!;
+      const nature=row.rawNatureCode??row.natureCode;
+      need(normalizeOperationNature(nature)===normalizeOperationNature(row.natureCode),
+        'A natureza completa diverge do CFOP salvo no relatório.',409,'REVENUE_INCONSISTENT');
+      const operation=mode===SALES_MODE?classifySalesNature(nature):classifyOperationNature(row.natureCode);
       const field = mode === SALES_MODE ? operation === 'VENDA' ? 'grossSalesCents' : operation === 'SERVICO_VENDA' ? 'serviceSalesCents' : null :
         operation === 'DEVOLUCAO_VENDA' ? 'salesReturnsCents' : null;
       if (field) target[field] = exactCents(target[field] + row.totalCents);

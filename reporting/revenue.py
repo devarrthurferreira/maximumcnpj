@@ -24,6 +24,18 @@ def _integer(value):
     return value
 
 
+def sales_revenue_operation(row, catalog_operation):
+    """Apply the DRE rule without changing the imported operation or signed balance."""
+    original = row.get('rawNatureCode')
+    if original is None:
+        original = row.get('natureCode')
+    _check(normalize_operation_nature(original) == normalize_operation_nature(row.get('natureCode')),
+           'A natureza completa diverge dos quatro dígitos registrados.')
+    if re.fullmatch(r'5\.?551(?:\.?00[12])?', str(original).strip()):
+        return 'OUTRAS'
+    return catalog_operation
+
+
 def _ids(data):
     return {key: data[key] for key in ('generationId', 'clientId', 'purchaseJobId', 'salesJobId')
             if isinstance(data.get(key), str)}
@@ -86,8 +98,11 @@ class RevenueEvidence:
             self.complete = False
             return
         operation = classify_operation_nature(nature)
-        field = ({'VENDA': 'grossSalesCents', 'SERVICO_VENDA': 'serviceSalesCents'}.get(operation)
-                 if self.job['mode'] == 'SALES_V1' else 'salesReturnsCents' if operation == 'DEVOLUCAO_VENDA' else None)
+        if self.job['mode'] == 'SALES_V1':
+            operation = sales_revenue_operation(row, operation)
+            field = {'VENDA': 'grossSalesCents', 'SERVICO_VENDA': 'serviceSalesCents'}.get(operation)
+        else:
+            field = 'salesReturnsCents' if operation == 'DEVOLUCAO_VENDA' else None
         if field:
             target[field] = _integer(target[field] + cents)
 

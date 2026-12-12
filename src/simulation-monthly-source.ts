@@ -4,7 +4,7 @@ import {need} from './security.ts';
 import {exactCents, exactSignedCents, financialReportingStatus, SALES_MODE, PURCHASE_MODE, reportPeriod} from './purchase-domain.ts';
 import {summarizeDifal, normalizeUf, salesOperation} from './difal.ts';
 import {isAnticipationVersion,summarizeAnticipation} from './icms-anticipation.ts';
-import {OPERATION_CATALOG_VERSION, classifyOperationNature, normalizeOperationNature, isIssExemptRentalNature, type CatalogOperation} from './operation-catalog.ts';
+import {OPERATION_CATALOG_VERSION, classifyOperationNature, classifySalesNature, normalizeOperationNature, isIssExemptRentalNature, type CatalogOperation} from './operation-catalog.ts';
 import {sameReportCompetences} from './report-competence.ts';
 import {MONTHLY_FIELDS, type MonthlyReport} from '../public/simulator-monthly.js';
 import {summarizeIcmsOperations, type IcmsOperations} from '../public/simulator-icms.js';
@@ -31,7 +31,7 @@ export type OperationMonthlyReport = MonthlyReport & {
   salesSpecies: {version:'SALES_SPECIES_V1'; nfceLines:number; nfceBaseCents:number; missingLines:number; missingBaseCents:number};
 };
 const emptyAudit = (): OperationAudit => ({...Object.fromEntries(AUDIT_FIELDS.map(key=>[key,0])) as Record<typeof AUDIT_FIELDS[number],number>,natures:[]});
-const natureKey = (row: NatureAudit) => `${row.side}:${row.natureCode}`;
+const natureKey = (row: NatureAudit) => `${row.side}:${row.natureCode}:${row.operation}`;
 
 /** Audit sums retain the original reconciled report and a separate bridge to the selected scenario base. */
 export function aggregateOperationAudit(reports: readonly OperationMonthlyReport[]): OperationAudit {
@@ -51,7 +51,7 @@ export function aggregateOperationAudit(reports: readonly OperationMonthlyReport
 }
 
 type ReconciledRows = {rows: any[]; statuses: Map<string,unknown>};
-export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY};
+export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean};
 /** Pure selection over frozen row values: descriptions and the old operation flag never override column D. */
 export function selectOperationMonths(purchases: ReconciledRows, sales: ReconciledRows, issuerUf?: string, purchaseIssuerUf=issuerUf, options:MonthlySourceOptions={}): OperationMonthlyReport[] | null {
   if([...purchases.rows,...sales.rows].some(row=>!row.serviceDate))return null;
@@ -85,9 +85,10 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
       const rentalEvidence=isIssExemptRentalNature(originalNature);
       need(row.rawNatureCode===undefined||row.issExemptRental===undefined||row.issExemptRental===(mode===SALES_MODE&&rentalEvidence),
         'A classificação de locação sem ISS diverge da natureza original. Reimporte o relatório.',409,'SIMULATION_OPERATIONS');
-      const operation=classifyOperationNature(natureCode),total=exactCents(row.totalCents),balance=exactSignedCents(row.balanceCents??total);
+      const operation=mode===SALES_MODE?classifySalesNature(originalNature,options.legacyAssetSales):classifyOperationNature(natureCode);
+      const total=exactCents(row.totalCents),balance=exactSignedCents(row.balanceCents??total);
       const side=mode===SALES_MODE?'SALES':'PURCHASES',audit=target.operationAudit;
-      const key=`${side}:${natureCode}`,natures=auditNatures.get(target.sourceMonth)!;
+      const key=`${side}:${natureCode}:${operation}`,natures=auditNatures.get(target.sourceMonth)!;
       const entry=natures.get(key)||{side,natureCode,operation,lines:0,sourceCents:0,sourceBalanceCents:0,salesCents:0,purchasesCents:0,salesReturnsCents:0,excludedCents:0};
       entry.lines++;entry.sourceCents=exactCents(entry.sourceCents+total);entry.sourceBalanceCents=exactSignedCents(entry.sourceBalanceCents+balance);natures.set(key,entry);
       const group=financialReportingStatus({...row,status},mode),salesGroup=financialReportingStatus({...row,status},SALES_MODE);
@@ -139,12 +140,12 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
   }
   for(const month of months){
     if(options.periodPolicy===JAN_SEP_POLICY)month.commercialComposition=summarizeCommercialMonth(month.sourceMonth,
-      purchasesByMonth.get(month.sourceMonth)||[],salesByMonth.get(month.sourceMonth)||[]);
+      purchasesByMonth.get(month.sourceMonth)||[],salesByMonth.get(month.sourceMonth)||[],options.legacyAssetSales);
     month.operationAudit.natures=[...auditNatures.get(month.sourceMonth)!.values()].sort((a,b)=>natureKey(a).localeCompare(natureKey(b)));
     month.difal=summarizeDifal((salesByMonth.get(month.sourceMonth)||[]).map(row=>({...row,operation:salesOperation(row.natureCode,'')})),issuerUf);
     month.anticipation=summarizeAnticipation(purchasesByMonth.get(month.sourceMonth)||[],purchaseIssuerUf);
     month.icmsOperations=summarizeIcmsOperations({sourceMonth:month.sourceMonth,purchases:purchasesByMonth.get(month.sourceMonth)||[],
-      sales:salesByMonth.get(month.sourceMonth)||[],issuerUf,purchaseIssuerUf});
+      sales:salesByMonth.get(month.sourceMonth)||[],issuerUf,purchaseIssuerUf,legacyAssetSales:options.legacyAssetSales});
     const audit=month.operationAudit;
     need(exactSignedCents(audit.grossSalesCents+audit.serviceSalesCents+audit.excludedSalesCents+audit.reportSalesBalanceAdjustmentCents)===audit.reportSalesCents&&
       exactCents(audit.purchaseGoodsCents+audit.purchaseServicesCents+audit.salesReturnsCents+audit.excludedPurchaseCents)===audit.reportPurchasesCents,

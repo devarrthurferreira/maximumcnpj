@@ -22,7 +22,6 @@ operations.set('9000','SERVICO_VENDA');
 export function normalizeOperationNature(value: unknown): string {
   return String(value ?? '').replace(/\D/g,'').slice(0,4);
 }
-/** Unknown codes remain explicit and are never inferred from product descriptions. */
 /** Strict ISS exclusion for pure movable-property rental nature codes. Never exclude sibling 9000 service codes. */
 export function isIssExemptRentalNature(value: unknown): boolean {
   return /^90005(?:\.(?:001|002))?$/.test(String(value ?? '').trim());
@@ -30,11 +29,17 @@ export function isIssExemptRentalNature(value: unknown): boolean {
 export function classifyOperationNature(value: unknown): CatalogOperation {
   return operations.get(normalizeOperationNature(value)) ?? 'NAO_CLASSIFICADA';
 }
+/** Preserve the import catalogue for validation. Only the managerial sales base excludes these asset sales.
+ * The legacy path is used solely to verify evidence captured before this exclusion. */
+export function classifySalesNature(value: unknown, legacyAssetSales = false): CatalogOperation {
+  if (!legacyAssetSales && /^5\.?551(?:\.?00[12])?$/.test(String(value ?? '').trim())) return 'OUTRAS';
+  return classifyOperationNature(value);
+}
 export function isPurchaseOperation(value: unknown): boolean {
   const operation = classifyOperationNature(value);
   return operation === 'COMPRAS' || operation === 'SERVICO_COMPRA';
 }
 export function isRevenueOperation(value: unknown): boolean {
-  const operation = classifyOperationNature(value);
+  const operation = classifySalesNature(value);
   return operation === 'VENDA' || operation === 'SERVICO_VENDA';
 }

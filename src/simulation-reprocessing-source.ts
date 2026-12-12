@@ -51,7 +51,12 @@ async function originalSource(snapshot: Doc, purchases: Summary, sales: Summary)
       'Os períodos completos dos relatórios divergem das evidências congeladas.');
   }
   if (source.operationVersion === OPERATION_CATALOG_VERSION) {
-    const imported=await monthlyReportSource(purchases,sales,undefined,normalizeUf(source.sales.difal?.issuerUf),source.analysisPeriod?{periodPolicy:JAN_SEP_POLICY}:{});
+    // Only the original evidence may include asset sales. The new projection always uses the current selection.
+    const assetRows=(source.importedOperationAudit??source.operationAudit)?.natures?.filter(
+      (row:any)=>row.side==='SALES'&&row.natureCode==='5551');
+    const legacyAssetSales=assetRows?.length===1&&assetRows[0].operation==='VENDA';
+    const imported=await monthlyReportSource(purchases,sales,undefined,normalizeUf(source.sales.difal?.issuerUf),
+      {periodPolicy:source.analysisPeriod?JAN_SEP_POLICY:undefined,legacyAssetSales});
     check(imported,'O histórico não conserva as competências mensais originais.');
     const months=source.analysisPeriod?imported!.filter(row=>source.analysisPeriod.includedMonths.includes(row.sourceMonth)):imported;
     if(source.analysisPeriod){

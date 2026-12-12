@@ -25,7 +25,7 @@ test('MongoDB: fechamento bruto menos devoluções usa par exato, preserva arqui
     const clientId=catalog.items[0].id, otherClient=catalog.items[1].id;
     const generation=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId,otherClient],requiredReports:['PURCHASES','SALES']});
     const purchases=[row('2102',40000),row('1202',15000),row('2102',5000,'2026-09-25'),row('1202',25000,'2026-09-25')];
-    const sales=[row('6102',100000),row('9000102',20000),row('6202',10000),row('5901',5000),row('6102',100000,'2026-09-02')];
+    const sales=[row('6102',90000),row('5551.003',10000),row('5551',3000),row('5551.001',4000),row('5551.002',5000),row('9000102',20000),row('6202',10000),row('5901',5000),row('6102',100000,'2026-09-02')];
     const purchase=(await attachGenerationPurchase(actor,generation._id,{clientId,importId:randomUUID(),fileName:'compras.csv',expectedRows:purchases.length,issuerUf:'MG'})).job;
     await uploadLookup(actor,purchase._id,{offset:0,rows:purchases});await finalizeLookup(actor,purchase._id);
     const pending=(await purchaseSummary(purchase._id)).revenueReconciliation;
@@ -36,7 +36,7 @@ test('MongoDB: fechamento bruto menos devoluções usa par exato, preserva arqui
     const beforeJobs=await jobs.find(scope({_id:{$in:[purchase._id,sale._id]}})).sort({_id:1}).toArray();
     const beforeLines=await lines.find(scope({jobId:{$in:[purchase._id,sale._id]}})).sort({_id:1}).toArray();
     const summary=await purchaseSummary(sale._id,true,SALES_MODE),closing=summary.revenueReconciliation;
-    assert.equal(summary.totals.totalCents,215000);assert.equal(summary.components?.totalCents,235000);
+    assert.equal(summary.totals.totalCents,227000);assert.equal(summary.components?.totalCents,247000);
     assert.equal(closing.available,true);assert.equal(closing.version,'REVENUE_RECONCILIATION_V1');
     assert.equal(closing.grossSalesCents,200000);assert.equal(closing.serviceSalesCents,20000);
     assert.equal(closing.grossRevenueCents,220000);assert.equal(closing.salesReturnsCents,40000);assert.equal(closing.revenueAfterReturnsCents,180000);
@@ -59,6 +59,7 @@ test('MongoDB: fechamento bruto menos devoluções usa par exato, preserva arqui
     const originalCsv=await purchaseExport(sale._id,'ALL',1,SALES_MODE);
     assert.equal(originalCsv.content.trim().split('\r\n').length,sales.length+1);
     assert(!originalCsv.content.includes('Fechamento da receita'));
+    for (const code of ['5551.001','5551.002','5551.003']) assert(originalCsv.content.includes('"'+code+'"'));
     assert.deepEqual(await jobs.find(scope({_id:{$in:[purchase._id,sale._id]}})).sort({_id:1}).toArray(),beforeJobs);
     assert.deepEqual(await lines.find(scope({jobId:{$in:[purchase._id,sale._id]}})).sort({_id:1}).toArray(),beforeLines);
     await jobs.updateOne(scope({_id:sale._id}),{$set:{clientName:'=HYPERLINK("https://example.test")'}});

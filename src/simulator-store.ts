@@ -21,6 +21,8 @@ export function financialSourceWarnings(reports:readonly OperationMonthlyReport[
     const purchases=exactCents(fields.purchasesOptantCents+fields.purchasesNonOptantCents);
     const notes:string[]=[];
     const returnNatures: NatureAudit[]=row.operationAudit?.natures||[];
+    const assetSales=returnNatures.find(nature=>nature.side==='SALES'&&nature.natureCode==='5551'&&nature.operation==='OUTRAS');
+    if(assetSales)notes.push(`Venda de ativo imobilizado (CFOP 5551, 5551.001 ou 5551.002) de ${formatCents(assetSales.excludedCents)} fora da receita de vendas e serviços. O valor permanece no relatório de saídas.`);
     const purchaseReturns=exactCents(returnNatures
       .filter(nature=>nature.side==='SALES'&&nature.operation==='DEVOLUCAO_COMPRA')
       .reduce((sum,nature)=>sum+nature.excludedCents,0));

@@ -1,4 +1,4 @@
-import {classifyOperationNature} from './operation-catalog.js';
+import {classifyOperationNature,classifySalesNature} from './operation-catalog.js';
 import {normalizeUf} from './difal.js';
 import {isNfce} from './sales-document-species.js';
 
@@ -35,14 +35,14 @@ function addOperation(bucket,row,issuerUf,forceInternal=false){
 }
 
 /** Reads only reconciled imported rows; does not change the financial cost or revenue selection. */
-export function summarizeIcmsOperations({sourceMonth,purchases,sales,issuerUf,purchaseIssuerUf=issuerUf}){
+export function summarizeIcmsOperations({sourceMonth,purchases,sales,issuerUf,purchaseIssuerUf=issuerUf,legacyAssetSales=false}){
   check(/^\d{4}-(0[1-9]|1[0-2])$/.test(sourceMonth),'Competência de ICMS inválida.');
   const result={version:ICMS_OPERATIONS_VERSION,sourceMonth,issuerUf:normalizeUf(issuerUf),purchaseIssuerUf:normalizeUf(purchaseIssuerUf),
     internalRatePercent:ICMS_INTERNAL_RATE_PERCENT,interstateRatePercent:ICMS_INTERSTATE_RATE_PERCENT,
     sales:emptyBucket(),purchases:emptyBucket(),salesReturns:emptyBucket(),
     excludedServicePurchasesCents:0,excludedSimplePurchasesCents:0,sourceRegularPurchasesCents:0};
   for(const row of sales){
-    if(classifyOperationNature(row.natureCode)==='VENDA')addOperation(result.sales,row,result.issuerUf,isNfce(row.documentSpecies));
+    if(classifySalesNature(row.rawNatureCode??row.natureCode,legacyAssetSales)==='VENDA')addOperation(result.sales,row,result.issuerUf,isNfce(row.documentSpecies));
   }
   for(const row of purchases){
     const operation=classifyOperationNature(row.natureCode);

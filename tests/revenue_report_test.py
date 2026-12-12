@@ -68,6 +68,56 @@ def pure_closing(snapshots):
 
 
 class RevenueReportTests(unittest.TestCase):
+    def test_fixed_assets_leave_revenue_only_for_requested_natures(self):
+        for raw in (None, '5551', '5.551', '5551.001', '5551.002', '5.551.001', '5.551.002', '5551001', '5551002'):
+            with self.subTest(raw=raw):
+                _, snapshots = revenue_fixture()
+                first, last = snapshots[SALE][1][0], snapshots[SALE][1][-1]
+                first.update(natureCode='5551')
+                if raw is not None:
+                    first.update(rawNatureCode=raw)
+                last.update(natureCode='5551', rawNatureCode='5551.003')
+                original = deepcopy(snapshots)
+                _, sale, closing = pure_closing(snapshots)
+                self.assertEqual(snapshots, original)
+                self.assertEqual(sale['totalCents'], 215000)
+                self.assertEqual(sale['components']['totalCents'], 235000)
+                self.assertEqual([item for item in sale['natureTotals'] if item['natureCode'] == '5551'], [
+                    {'natureCode': '5551', 'operation': 'OUTRAS', 'lines': 1, 'totalCents': 100000},
+                    {'natureCode': '5551', 'operation': 'VENDA', 'lines': 1, 'totalCents': 100000}])
+                self.assertEqual(closing['grossSalesCents'], 100000)
+                self.assertEqual(closing['serviceSalesCents'], 20000)
+                self.assertEqual(closing['salesReturnsCents'], 40000)
+                self.assertEqual(closing['revenueAfterReturnsCents'], 80000)
+                self.assertEqual([row['revenueAfterReturnsCents'] for row in closing['monthly']], [5000, 75000])
+
+    def test_other_cfops_and_suffixes_keep_their_catalog_classification(self):
+        for nature, raw in [('5551', '5551003'), ('5551', '5551.0010'), ('6551', '6551.001'), ('7551', '7551.002')]:
+            with self.subTest(raw=raw):
+                _, snapshots = revenue_fixture()
+                snapshots[SALE][1][0].update(natureCode=nature, rawNatureCode=raw)
+                self.assertEqual(pure_closing(snapshots)[2]['grossSalesCents'], 200000)
+
+    def test_fixed_asset_rule_does_not_override_snapshot_validation(self):
+        for mutation in ({'rawNatureCode': '6102.001'}, {'natureOperation': 'OUTRAS'}):
+            with self.subTest(mutation=mutation):
+                _, snapshots = revenue_fixture()
+                snapshots[SALE][1][0].update(natureCode='5551', **mutation)
+                with self.assertRaises(ReportError):
+                    pure_closing(snapshots)
+
+    def test_pdf_identifies_asset_sales_outside_revenue_and_keeps_file_balance(self):
+        _, snapshots = revenue_fixture()
+        snapshots[SALE][1][0].update(natureCode='5551', rawNatureCode='5551.001')
+        _, sale, closing = pure_closing(snapshots)
+        sale['revenueReconciliation'] = closing
+        with fitz.open(stream=render_purchase_pdf(sale), filetype='pdf') as reader:
+            text = ' '.join(' '.join(page.get_text().split()) for page in reader)
+            self.assertIn('5551 Outras operações 1 R$ 1.000,00 Fora das bases da DRE', text)
+            self.assertIn('ativo imobilizado', text)
+            self.assertIn('Saldo do arquivo de vendas: R$ 2.150,00', text)
+            self.assertIn('R$ 800,00', reader[-1].get_text())
+
     def test_gross_minus_returns_matches_months_without_changing_raw_report(self):
         _, snapshots = revenue_fixture()
         original = deepcopy(snapshots)
@@ -169,6 +219,15 @@ class RevenueMongoTests(unittest.TestCase):
 
     def metadata(self):
         return purchase_metadata(self.db, self.db.lookupJobs.find_one({'_id': SALE}), WORKSPACE)
+
+    def test_reconciliation_projection_preserves_full_fixed_asset_nature(self):
+        for index, raw in ((0, '5.551.002'), (4, '5551.003')):
+            self.db.purchaseLines.update_one({'jobId': SALE, 'index': index},
+                                             {'$set': {'natureCode': '5551', 'rawNatureCode': raw}})
+        self.assertEqual(self.metadata()['revenueReconciliation']['revenueAfterReturnsCents'], 80000)
+        generation = generation_metadata(self.db, GENERATION, WORKSPACE)
+        self.assertEqual(generation['revenueTotals']['revenueAfterReturnsCents'], 80000)
+        self.assertEqual(generation['totalsByType']['SALES']['totalCents'], 215000)
 
     def test_projection_single_and_generation_pdf_preserve_jobs_and_lines(self):
         before_jobs = list(self.db.lookupJobs.find({}).sort('_id', 1))

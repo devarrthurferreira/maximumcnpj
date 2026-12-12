@@ -20,7 +20,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 
 from .brand import draw_brand_header
 from .difal_policy import report_difal_policy, direction_selection
-from .revenue import RevenueEvidence, report_revenue_reconciliation, unavailable_revenue
+from .revenue import RevenueEvidence, report_revenue_reconciliation, sales_revenue_operation, unavailable_revenue
 from .core import VERSION, display_date, number, percent, require, utcnow, snapshot_source
 from .storage import job_database
 from .difal import DIFAL_VERSION, DIFAL_CPF_CNPJ_VERSION, DIFAL_VERSIONS, DIFAL_RATE_PERCENT, PENDING_REASONS, normalize_uf, calculate_difal, sales_operation
@@ -315,7 +315,10 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
                    row['recipientUf'] == normalize_uf(row['recipientUf']))
             nature_operation = classify_operation_nature(nature_code)
             _check(row.get('natureOperation') == nature_operation)
-            nature = nature_totals.setdefault(nature_code, {'natureCode': nature_code,
+            if sales:
+                nature_operation = sales_revenue_operation(row, nature_operation)
+            # The same four digits can cover both excluded and ordinary sales.
+            nature = nature_totals.setdefault((nature_code, nature_operation), {'natureCode': nature_code,
                 'operation': nature_operation, 'lines': 0, 'totalCents': 0})
             nature['lines'] += 1
             nature['totalCents'] = _integer(nature['totalCents'] + raw_cents)
@@ -527,7 +530,7 @@ def reconciled_purchase_metadata(db, job, workspace):
     query = {'workspaceId': workspace, 'jobId': job['_id']}
     lines = payload.purchaseLines.find(query, {'_id': 0, 'workspaceId': 1, 'jobId': 1, 'index': 1, 'document': 1,
                                         'documentKind': 1, 'cnpj': 1, 'quantity': 1, 'operation': 1, 'balanceCents': 1, 'totalCents': 1, 'valid': 1, 'kind': 1,
-                                        'natureCode': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
+                                        'natureCode': 1, 'rawNatureCode': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
                                         'natureOperation': 1, 'operationVersion': 1, 'anticipation': 1,
                                         **{key: 1 for key in COMPONENT_FIELDS}})
     lines = lines.limit(50_001).batch_size(500).max_time_ms(20000)
@@ -692,6 +695,10 @@ def purchase_story(meta, width, styles):
                     'Os totais deste relatório reconciliam o arquivo completo. Na DRE, as vendas e os serviços de venda '
                     'compõem a receita; as devoluções de venda encontradas nas compras abatem essa receita. '
                     'As compras consideradas incluem apenas operações de compra e serviços de natureza 8000.', 'small')]
+        if any(item['natureCode'] == '5551' and item['operation'] == 'OUTRAS' for item in meta['natureTotals']):
+            story.append(p('As vendas de ativo imobilizado com natureza 5551, 5551.001 ou 5551.002 ficam em '
+                           'Outras operações. Os valores permanecem no saldo do arquivo e ficam fora da receita '
+                           'de vendas e serviços da DRE.', 'small'))
     unknown = display['unconfirmed']
     if sales:
         story.append(p(f'Já incluídos em Não optantes SN: não confirmados na fonte = {number(unknown["suppliers"])} CNPJs '

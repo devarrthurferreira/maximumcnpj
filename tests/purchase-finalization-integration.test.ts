@@ -13,7 +13,7 @@ import {digits} from '../src/domain.ts';
 const actor={_id:'finalization-tester',role:'admin',name:'Equipe sintética',email:'finalization@example.test'};
 const cnpjs=['178654320001','279876540001'].map(base=>base+digits(base));
 const copiedFields=['_id','workspaceId','jobId','index','document','documentKind','cnpj','name','serviceDate','quantity',
-  'natureCode','description','documentSpecies','operation','natureOperation','operationVersion','recipientUf','difal','anticipation',
+  'natureCode','rawNatureCode','issExemptRental','description','documentSpecies','operation','natureOperation','operationVersion','recipientUf','difal','anticipation',
   'totalCents','balanceCents','valid','kind','grossCents','discountCents','accessoryCents','freightCents','abatementCents'];
 const approved=(row:any)=>Object.fromEntries(copiedFields.filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]));
 const opts={skip:!process.env.MONGODB_URI,timeout:120000};
@@ -133,6 +133,18 @@ test('Finalização retoma uma cópia parcial legada sem checkpoint nem substitu
   await assertCopies(job._id,source);
   assert.equal(ready.purchaseInput.totalCents,input.reduce((sum,row)=>sum+row.totalCents,0));
   assert.equal(await(await collection('lookupItems')).countDocuments(scope({jobId:job._id})),2);
+}));
+
+test('cópia iniciada na V1 termina com as evidências originais sem misturar versões',opts,async()=>isolated(async()=>{
+  const {job,input,source}=await uploaded(1001);
+  const progress={version:'FINANCIAL_FINALIZE_V1',phase:'COPYING',copiedRows:500,totalRows:input.length,
+    preparedCnpjs:0,totalCnpjs:0,verifiedRows:0,lastCnpj:''};
+  const legacy=source.map(({rawNatureCode,issExemptRental,...row})=>row);
+  await(await collection('purchaseLines')).insertMany(legacy.slice(0,500).map(approved) as any);
+  await(await collection('lookupJobs')).updateOne(scope({_id:job._id}),{$set:{finalization:progress}});
+  const {job:ready}=await finish(job._id,input.length);
+  assert.equal(ready.status,'PROCESSING');
+  await assertCopies(job._id,legacy);
 }));
 
 test('A finalização parcial continua bloqueando componentes adulterados sem publicar resumo',opts,async()=>isolated(async()=>{

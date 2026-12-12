@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {selectOperationMonths,aggregateOperationAudit} from '../src/simulation-monthly-source.ts';
 import {baselineMonth,calculateMonthlySimulation,monthlyProjection} from '../public/simulator-monthly.js';
+import {JAN_SEP_POLICY} from '../public/analysis-period.js';
+import {buildSimulationRbt12Schedule} from '../public/simulator-rbt12.js';
 import {OPERATION_CATALOG_VERSION} from '../src/operation-catalog.ts';
 import {rentalIssRefreshPending,rentalIssVersionForSource} from '../src/rental-iss-refresh.ts';
 import {RENTAL_ISS_POLICY_VERSION} from '../public/simulator-engine.js';
@@ -9,6 +11,66 @@ import {RENTAL_ISS_POLICY_VERSION} from '../public/simulator-engine.js';
 const row=(natureCode:string,totalCents:number,extra:Record<string,unknown>={})=>({natureCode,totalCents,serviceDate:'2026-01-15',
   document:'12345678900',documentKind:'CPF',cnpj:'',valid:false,recipientUf:'SP',description:'Descrição não classifica operação',...extra});
 const report=(rows:any[],statuses:Map<string,unknown>=new Map())=>({rows,statuses});
+
+// The imported V1 classification is frozen. Only the managerial selection changes.
+const importedSale=(natureCode:string,rawNatureCode:string,totalCents:number,serviceDate='2026-01-15')=>
+  row(natureCode,totalCents,{rawNatureCode,serviceDate,natureOperation:'VENDA',operation:'VENDA',
+    operationVersion:OPERATION_CATALOG_VERSION,documentSpecies:'NFE',balanceCents:totalCents});
+
+test('imobilizado 5551, 001 e 002 fica fora da DRE e permanece no total original das saídas',()=>{
+  const purchases=report([row('1102',1000),row('1202',500)]);
+  const codes=['5551','5.551','5551.001','5551.002','5.551.001','5.551.002','5551001','5551002'];
+  const sales=report([...codes.map(code=>importedSale('5551',code,10001)),
+    importedSale('5102','5102',20000),row('9000',3000,{rawNatureCode:'9000'})]);
+  const before=structuredClone(sales);
+  const months=selectOperationMonths(purchases,sales,'MG','MG',{periodPolicy:JAN_SEP_POLICY})!;
+  const [month]=months,audit=aggregateOperationAudit(months);
+  assert.equal(month.salesLines,10);
+  assert.equal(audit.reportSalesCents,103008);
+  assert.equal(audit.reportSalesGrossCents,103008);
+  assert.equal(audit.excludedSalesCents,80008);
+  assert.equal(audit.unknownSalesLines,0);
+  const assets=audit.natures.find(item=>item.side==='SALES'&&item.natureCode==='5551')!;
+  assert.equal(assets.operation,'OUTRAS');
+  assert.equal(assets.lines,8);
+  assert.equal(assets.salesCents,0);
+  assert.equal(assets.excludedCents,80008);
+  assert.equal(month.fields.salesCpfCents,19500);
+  assert.equal(month.fields.serviceRevenueCents,3000);
+  assert.equal(month.icmsOperations.sales.totalBaseCents,20000);
+  assert.equal(month.commercialComposition!.revenue.totalCents,22500);
+  assert.equal(monthlyProjection(months).totals.sales.totalCents,22500);
+  const schedule=buildSimulationRbt12Schedule(null,months);
+  assert.equal(schedule.rows[0].rbt12Cents,22500);
+  const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:null,
+    values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
+  const calc=calculateMonthlySimulation(draft,months,[baselineMonth(month)],'synthetic-assets',schedule);
+  assert.equal(calc.result.annualRevenue,225);
+  for(const regime of calc.result.regimes.filter(item=>item.available)){
+    assert.equal(regime.dre.sales,195);
+    assert.equal(regime.dre.services,30);
+    assert.equal(regime.dre.revenue,225);
+  }
+  assert.deepEqual(sales,before);
+});
+
+test('5551.003, 6551 e 7551 continuam como vendas mesmo quando há 5551 excluído na mesma competência',()=>{
+  const feb='2026-02-15';
+  const purchases=report([row('1102',100),row('1102',200,{serviceDate:feb})]);
+  const sales=report([importedSale('5551','5551.003',1000),importedSale('5551','5551.001',2000),
+    importedSale('6551','6551',3000),importedSale('7551','7551',4000),importedSale('5551','5551.002',5000,feb)]);
+  const months=selectOperationMonths(purchases,sales,'MG')!;
+  assert.deepEqual(months.map(m=>m.fields.salesCpfCents),[8000,0]);
+  assert.deepEqual(months.map(m=>m.fields.serviceRevenueCents),[0,0]);
+  const audit=aggregateOperationAudit(months);
+  assert.equal(audit.reportSalesCents,15000);
+  assert.equal(audit.excludedSalesCents,7000);
+  assert.equal(audit.grossSalesCents,8000);
+  const split=audit.natures.filter(item=>item.side==='SALES'&&item.natureCode==='5551');
+  assert.equal(split.length,2);
+  assert.equal(split.find(item=>item.operation==='OUTRAS')!.excludedCents,7000);
+  assert.equal(split.find(item=>item.operation==='VENDA')!.salesCents,1000);
+});
 
 test('espécie da saída chega ao ICMS e sinaliza vendas antigas sem identificar NFC-e',()=>{
   const sales=report([row('5102',10000,{documentSpecies:'NFC-e'}),row('6102',20000,{documentSpecies:'NFE'}),row('5102',3000)]);

@@ -281,11 +281,12 @@ export async function purchaseJob(id: string, mode: FinancialMode = PURCHASE_MOD
   need(isFinancialMode(mode) && job.mode === mode, `Relatório de ${financialLabel(mode)} não encontrado.`, 404, 'NOT_FOUND');
   return job;
 }
-const FINALIZATION_VERSION = 'FINANCIAL_FINALIZE_V1';
+const LEGACY_FINALIZATION_VERSION = 'FINANCIAL_FINALIZE_V1';
+const FINALIZATION_VERSION = 'FINANCIAL_FINALIZE_V2';
 const FINALIZATION_BATCH = 500;
 const FINALIZATION_ROWS_PER_REQUEST = 1000;
 const FINANCIAL_COPY_FIELDS = ['_id','workspaceId','jobId','index','document','documentKind','cnpj','name','serviceDate','quantity',
-  'natureCode','description','documentSpecies','operation','natureOperation','operationVersion','recipientUf','difal','anticipation','totalCents','balanceCents','valid','kind',...COMPONENT_FIELDS];
+  'natureCode','rawNatureCode','issExemptRental','description','documentSpecies','operation','natureOperation','operationVersion','recipientUf','difal','anticipation','totalCents','balanceCents','valid','kind',...COMPONENT_FIELDS];
 const financialCopyProjection = Object.fromEntries(FINANCIAL_COPY_FIELDS.map(field=>[field,1]));
 type FinalizationProgress = {version:string;phase:'COPYING'|'PREPARING'|'VERIFYING'|'COMMITTING';copiedRows:number;totalRows:number;
   preparedCnpjs:number;totalCnpjs:number;verifiedRows:number;lastCnpj:string};
@@ -303,8 +304,14 @@ async function checkCopiedFinancialRows(job:Doc,source:Doc[]) {
     'A cópia financeira diverge do documento enviado. Os dados foram preservados para conferência.',409,'PURCHASE_TOTAL');
 }
 async function financialSourceBatch(job:Doc,offset:number) {
+  // A V1 upload already copying rows must finish with its original projection.
+  const projection={...financialCopyProjection};
+  if(job.finalization?.version===LEGACY_FINALIZATION_VERSION){
+    delete projection.rawNatureCode;
+    delete projection.issExemptRental;
+  }
   const source=await (await jobCollection('lookupStage',job)).find(scope({jobId:job._id,index:{$gte:offset,$lt:Math.min(job.expectedRows,offset+FINALIZATION_BATCH)}}))
-    .project<Doc>(financialCopyProjection).sort({index:1}).maxTimeMS(20000).toArray();
+    .project<Doc>(projection).sort({index:1}).maxTimeMS(20000).toArray();
   need(source.length===Math.min(FINALIZATION_BATCH,job.expectedRows-offset)&&source.every((line,index)=>line.index===offset+index),
     'Envio incompleto ou expirado. Reenvie a planilha.',409,'INCOMPLETE');
   return source;
@@ -316,7 +323,7 @@ async function saveFinalizationProgress(job:Doc,progress:FinalizationProgress) {
 function finalizationProgress(job:Doc):FinalizationProgress {
   const progress=job.finalization;
   if(!progress)return {version:FINALIZATION_VERSION,phase:'COPYING',copiedRows:0,totalRows:job.expectedRows,preparedCnpjs:0,totalCnpjs:0,verifiedRows:0,lastCnpj:''};
-  need(progress.version===FINALIZATION_VERSION&&['COPYING','PREPARING','VERIFYING','COMMITTING'].includes(progress.phase)&&
+  need([FINALIZATION_VERSION,LEGACY_FINALIZATION_VERSION].includes(progress.version)&&['COPYING','PREPARING','VERIFYING','COMMITTING'].includes(progress.phase)&&
     progress.totalRows===job.expectedRows&&Number.isInteger(progress.copiedRows)&&progress.copiedRows>=0&&progress.copiedRows<=job.expectedRows&&
     Number.isInteger(progress.verifiedRows)&&progress.verifiedRows>=0&&progress.verifiedRows<=job.expectedRows&&
     Number.isInteger(progress.preparedCnpjs)&&progress.preparedCnpjs>=0&&progress.preparedCnpjs<=job.expectedRows&&

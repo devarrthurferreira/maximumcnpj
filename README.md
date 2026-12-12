@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.74.0
+# Maximum CNPJ · v0.75.0
+
+A venda de ativo imobilizado nas saídas **5551, 5551.001 e 5551.002** permanece no arquivo fiscal e aparece entre as operações excluídas. O valor fica fora da receita de vendas e serviços, da composição comercial e do ICMS estimado das vendas. O fechamento mensal e a RBT12 calculada a partir dos relatórios usam a receita corrigida. Extratos e referências manuais permanecem como informados.
+
+As novas importações conservam a natureza completa. Quando o histórico só contém quatro dígitos, a regra usa o código registrado. Ao gerar outra DRE com essas saídas, revise o Fiscal e eventuais ajustes manuais de receita. As DREs salvas conservam os valores originais até a emissão de uma nova versão.
+
+## v0.74.0
 
 As novas DREs incluem **Simples Puro e Simples Híbrido** mesmo quando a configuração indica somente Lucro Presumido ou Lucro Real. A seleção dos demais regimes e os filtros de exibição continuam disponíveis.
 

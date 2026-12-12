@@ -481,9 +481,12 @@ async function saveSimulatorAccounting(analysis){
 function accountingRevision(){
   return S.savedAccounting?S.savedAccounting.analysisId+':'+S.savedAccounting.revision:null;
 }
+function excludesAssetSales() {
+  return S.source.operationAudit?.natures?.some(row=>row.side==='SALES'&&row.natureCode==='5551'&&row.operation==='OUTRAS')??false;
+}
 function saveDraft() {
   captureMonth();
-  const data={accountingEdits:S.accountingEdits,accountingRevision:accountingRevision(),cbsIbsPercent:Number($('#cbs-ibs-percent').value),icmsOutside:localTaxesOutside(),difalPolicy:parseDifalPolicy(S.difalPolicy),monthlyInputs:actualMonths()?S.monthlyInputs:undefined,entry:S.entry,projectionVersion:actualMonths()?'REPORT_MONTHS_V1':hasImportedServices()?'AVERAGE_X12_V2':'AVERAGE_X12_V1',operationVersion:S.source.operationVersion||null,revenueSplitVersion:S.source.revenueSplit?.version||null,serviceMigrationConfirmed:$('#service-migration-confirm')?.checked===true,months:S.months,edited:S.edited,confirmed:$('#period-confirm').checked,rbt12ExtractionId:S.rbt12ExtractionId,rbt12Document:S.rbt12DocumentId?{documentId:S.rbt12DocumentId,sourceKey:rbt12SourceKey()}:null,rbt12Mode:S.rbt12Mode,rbt12ManualConfirmed:S.rbt12Mode==='MANUAL'&&$('#rbt12-manual-confirm').checked,fields:Object.fromEntries([...IMPORTED,...MANUAL,'rbt12'].map(key=>{const field=$('#'+key);return [key,field.value!==''&&field.validity.valid?Number(field.value).toFixed(2):field.value];})),year:$('#simulation-year').value,salesAnnex:$('#sales-annex').value,serviceAnnex:$('#service-annex').value};
+  const data={accountingEdits:S.accountingEdits,accountingRevision:accountingRevision(),cbsIbsPercent:Number($('#cbs-ibs-percent').value),icmsOutside:localTaxesOutside(),difalPolicy:parseDifalPolicy(S.difalPolicy),monthlyInputs:actualMonths()?S.monthlyInputs:undefined,entry:S.entry,projectionVersion:actualMonths()?'REPORT_MONTHS_V1':hasImportedServices()?'AVERAGE_X12_V2':'AVERAGE_X12_V1',operationVersion:S.source.operationVersion||null,excludesAssetSales:excludesAssetSales(),revenueSplitVersion:S.source.revenueSplit?.version||null,serviceMigrationConfirmed:$('#service-migration-confirm')?.checked===true,months:S.months,edited:S.edited,confirmed:$('#period-confirm').checked,rbt12ExtractionId:S.rbt12ExtractionId,rbt12Document:S.rbt12DocumentId?{documentId:S.rbt12DocumentId,sourceKey:rbt12SourceKey()}:null,rbt12Mode:S.rbt12Mode,rbt12ManualConfirmed:S.rbt12Mode==='MANUAL'&&$('#rbt12-manual-confirm').checked,fields:Object.fromEntries([...IMPORTED,...MANUAL,'rbt12'].map(key=>{const field=$('#'+key);return [key,field.value!==''&&field.validity.valid?Number(field.value).toFixed(2):field.value];})),year:$('#simulation-year').value,salesAnnex:$('#sales-annex').value,serviceAnnex:$('#service-annex').value};
   try { sessionStorage.setItem(S.key,JSON.stringify(data)); $('#draft-status').textContent='Rascunho salvo nesta aba. Após alterar valores, gere a simulação novamente.'; }
   catch { $('#draft-status').textContent='Não foi possível guardar o rascunho nesta aba. Mantenha a página aberta até concluir.'; }
 }
@@ -496,7 +499,7 @@ function restoreDraft() {
     if(S.source.periodBasis!=='COLUMN_H')S.months=data.months; $('#period-months').value=String(S.months);applyReports();
     const matchingMonths=data.months===S.months;
     const matchingMonthly=!actualMonths()||data.projectionVersion==='REPORT_MONTHS_V1';
-    const matchingOperations=(data.operationVersion||null)===(S.source.operationVersion||null);
+    const matchingOperations=(data.operationVersion||null)===(S.source.operationVersion||null)&&Boolean(data.excludesAssetSales)===excludesAssetSales();
     if(actualMonths()&&!matchingMonthly){for(const entry of S.monthlyInputs)for(const key of MANUAL.slice(1))if(/^\d+(\.\d{1,2})?$/.test(data.fields?.[key]||''))entry.values[key]=Number(data.fields[key]);showMonth();}
     if(actualMonths()&&matchingMonthly&&data.monthlyInputs?.length===S.source.monthlyReports.length&&data.monthlyInputs.every((row,index)=>row.sourceMonth===S.source.monthlyReports[index].sourceMonth)){
       if(matchingOperations)S.monthlyInputs=data.monthlyInputs;

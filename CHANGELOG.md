@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## [0.75.0] - 2026-12-12
+
+- Exclui as saídas 5551, 5551.001 e 5551.002 de vendas e serviços no fechamento e na DRE. A composição comercial, as bases mensais e o ICMS estimado das vendas seguem a mesma seleção.
+- Mantém o total fiscal original e identifica os valores excluídos na conferência. Preserva o catálogo de importação e valida as evidências históricas antes do recálculo.
+- Preserva a natureza completa nas novas importações e no CSV das linhas de saída 5551 para distinguir as extensões.
+- Evita que o rascunho anterior da aba restaure a receita de imobilizado ao abrir a base corrigida.
+
 ## [0.74.0] - 2026-12-12
 
 - Inclui o Simples Puro e o Híbrido nas novas comparações e conserva a referência do PGDAS-D ao mudar os regimes selecionados.
