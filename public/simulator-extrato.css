@@ -83,3 +83,16 @@
   .sim-calendar th:first-child{position:static!important}
   .sim-calendar select{display:none}
 }
+
+/* Allow the missing months and the basis of each Simples estimate to wrap. */
+.dre-rbt12-details{margin:12px 0}
+.dre-rbt12-details>summary{cursor:pointer;font-weight:700;color:#750207;padding:10px}
+.dre-rbt12-details .projection-table-wrap table,
+.sim-rbt12-schedule>.sim-extrato-content>.projection-table-wrap table{min-width:550px;table-layout:fixed}
+.dre-rbt12-details .projection-table-wrap th:first-child,
+.sim-rbt12-schedule>.sim-extrato-content>.projection-table-wrap th:first-child{width:82px;min-width:0}
+.dre-rbt12-details .projection-table-wrap th:nth-child(2),
+.sim-rbt12-schedule>.sim-extrato-content>.projection-table-wrap th:nth-child(2){width:144px}
+.dre-rbt12-details .projection-table-wrap :is(th,td),
+.sim-rbt12-schedule>.sim-extrato-content>.projection-table-wrap :is(th,td){white-space:normal;line-height:1.5}
+.sim-rbt12-schedule>.sim-extrato-content>.projection-table-wrap small{display:block;margin-top:4px;font-size:inherit;color:#76575e}

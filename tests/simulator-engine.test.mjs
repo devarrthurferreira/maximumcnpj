@@ -162,7 +162,7 @@ test('CBS de 10,40% usa o ICMS das vendas no débito e o das compras na base reg
   assert.equal(DEFAULT_RATES.cbs, .104);
   assert.equal(DEFAULT_RATES.ibs, .001);
   close(DEFAULT_RATES.cbs + DEFAULT_RATES.ibs, .105);
-  assert.equal(MODEL_VERSION, '1.34.0-quarterly-income-tax-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1');
+  assert.equal(MODEL_VERSION, '1.35.0-quarterly-income-tax-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1');
   const input = zero();
   Object.assign(input, {salesRevenue:10000, rbt12:120000, simplePurchases:2000, simpleRegularPurchases:500, regularPurchases:3000});
   input.credits.simple.base = 1500;

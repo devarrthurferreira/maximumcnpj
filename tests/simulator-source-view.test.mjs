@@ -5,8 +5,8 @@ import {difalDirectionSelection} from '../public/difal-policy.js';
 import {defaultDifalPolicy,OUTGOING_DIFAL_MESSAGE} from '../public/simulator-engine.js';
 import {legacyOutgoingDreFixture} from './fixtures/dre-outgoing-legacy.mjs';
 import {renderSection22} from '../public/simulator-extrato-view.js';
-import {buildRbt12Schedule} from '../public/simulator-rbt12.js';
-import {section22Year2025} from './fixtures/section22.ts';
+import {buildRbt12Schedule,buildSimulationRbt12Schedule} from '../public/simulator-rbt12.js';
+import {section22,section22Year2025} from './fixtures/section22.ts';
 import {renderFinancialAlerts} from '../public/financial-alerts-view.js';
 
 test('DRE parcial identifica o setor ausente e retoma seu preenchimento na mesma análise',()=>{
@@ -416,4 +416,31 @@ test('seleção capturada no resultado prevalece na leitura e a ausência manté
   assert.deepEqual(sourceView('exit',policy,difalReports(),{snapshot}).values.map(row=>row.id),['pure','hybrid']);
   snapshot.engineInput={regimeSelection:{version:'REGIME_SELECTION_V1',selected:['pure']}};
   assert.deepEqual(sourceView('exit',policy,difalReports(),{snapshot}).values.map(row=>row.id),['pure']);
+});
+
+test('referência parcial do extrato mostra a soma disponível, meses faltantes e método por competência',()=>{
+  const schedule=buildRbt12Schedule(section22(),['2026-01','2026-08']),before=structuredClone(schedule);
+  const html=renderRbt12Schedule(schedule);
+  assert.match(html,/Histórico incompleto/);
+  assert.match(html,/Soma parcial de 5 de 12 meses, sem anualizar/);
+  assert.match(html,/Faltam: 01\/2025, 02\/2025, 03\/2025, 04\/2025, 05\/2025, 06\/2025, 07\/2025/);
+  assert.match(html,/R\$\s62\.500,00/);
+  assert.match(html,/R\$\s150\.000,00/);
+  assert.match(html,/Mercado interno/);
+  assert.match(html,/data-rbt12-managerial/);
+  assert.doesNotMatch(html,/Pendente/);
+  assert.deepEqual(schedule,before);
+});
+
+test('relatórios sem extrato distinguem mês sem base, receita do mês, janela parcial e zero informado',()=>{
+  const reports=[0,0,12345,9].map((salesCpfCents,index)=>({sourceMonth:`2026-0${index+1}`,
+    fields:{salesOptantCents:0,salesNonOptantCents:0,salesCpfCents,serviceRevenueCents:0}}));
+  const schedule=buildSimulationRbt12Schedule(null,reports,{salesMissingMonths:['2026-01']});
+  const html=renderRbt12Schedule(schedule);
+  assert.match(html,/01\/2026<\/th><td><strong>Pendente/);
+  assert.match(html,/02\/2026<\/th><td><strong>R\$\s0,00/);
+  assert.match(html,/Receita do próprio mês, sem anualizar/);
+  assert.match(html,/Soma parcial de 2 de 12 meses, sem anualizar/);
+  assert.match(html,/04\/2026<\/th><td><strong>R\$\s123,45/);
+  assert.doesNotMatch(html,/Mercado interno|Mercado externo|NaN|undefined/);
 });

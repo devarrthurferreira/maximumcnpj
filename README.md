@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.73.0
+# Maximum CNPJ · v0.74.0
+
+As novas DREs incluem **Simples Puro e Simples Híbrido** mesmo quando a configuração indica somente Lucro Presumido ou Lucro Real. A seleção dos demais regimes e os filtros de exibição continuam disponíveis.
+
+Com histórico incompleto do Simples, a tabela de RBT12 soma as receitas disponíveis em cada janela e mostra a quantidade de meses usada, o valor e as competências ausentes. A tela, a impressão, o CSV e o PDF identificam as **estimativas gerenciais**. [Como conferir os valores](docs/calculadora-tributaria.md#simples-nacional-com-histórico-parcial).
+
+## v0.73.0
 
 Os três regimes que apuram CBS e IBS fora do DAS usam o **mesmo crédito por compra e competência**. O simulador desconta o ICMS da compra elegível, divide o restante por 1 + CBS + IBS do grupo fornecedor e aplica as duas taxas separadamente. O débito de cada regime segue as regras de suas vendas. Quando o crédito supera o débito, a diferença negativa entra no total gerencial com seu sinal. O Simples Puro mantém o valor zero nessa linha. [Fórmula e exemplo](docs/calculadora-tributaria.md#conferência-de-cbs-e-ibs).
 

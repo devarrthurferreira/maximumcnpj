@@ -106,7 +106,7 @@ test('históricos preservam o custo gerado na 1.32 e o crédito limitado ao déb
     const saved=oneMonth();
     // Valores capturados pelas versões anteriores na mesma compra sintética de R$ 200 mil.
     for(const result of [saved.result,saved.result.monthlyResults[0].result]){
-      result.version=result.version.replace('1.34.0',generated?'1.32.0':'1.33.0')
+      result.version=result.version.replace('1.35.0',generated?'1.32.0':'1.33.0')
         .replace('shared-used-credits',generated?'generated-credits':'used-credits');
       for(const tax of ['cbs','ibs','hybridCbs','hybridIbs']){
         const credit=result.credits[tax];

@@ -36,7 +36,7 @@ async function failAfterUpload(page:Page){
 test('Ler novamente invalida a simulação antes da rede e não reaplica extração anterior após falha',async({page})=>{
  await setup(page);await page.goto(url);await upload(page);await expect(page.locator('#rbt12')).toHaveValue('150000.00');
  await page.locator('#period-confirm').check();
- for(const id of ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses'])await page.locator('#'+id).fill('0');
+ for(const id of ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses','financialExpenses','financialIncome'])await page.locator('#'+id).fill('0');
  await page.locator('#generate-simulation').click();await expect(page.locator('#simulation-save-status')).toContainText('Simulação salva');
  const pending=gate();
  await page.route('**/api/v4/simples-documents/*/process-urls',async r=>{await pending.promise;await r.fulfill({status:503,json:{message:'Não foi possível preparar a nova leitura.'}});});

@@ -24,6 +24,12 @@ export function parseRegimeSelection(value) {
 export function resolveRegimeSelection(value) {
   return value === undefined ? defaultRegimeSelection() : parseRegimeSelection(value);
 }
+/** Apply only when issuing a comparison. Stored selections and historical
+ * results must still be read and filtered exactly as originally captured. */
+export function comparisonRegimeSelection(value){
+  const selection=resolveRegimeSelection(value);
+  return {...selection,selected:REGIME_IDS.filter(id=>id==='pure'||id==='hybrid'||selection.selected.includes(id))};
+}
 export function requiresSimplesReference(value) {
   return resolveRegimeSelection(value).selected.some(id=>id === 'pure' || id === 'hybrid');
 }
@@ -37,7 +43,7 @@ export function regimeMemoryApplies(id, selection, separateHybridDas=false) {
   if(id.startsWith('regular.')&&!selected.some(id=>id==='presumed'||id==='actual'))return false;
   if(/^presumed\./.test(id)&&!selected.includes('presumed'))return false;
   if(/^actual\./.test(id)&&!selected.includes('actual'))return false;
-  if(!simples&&(/^(?:simples\.|difal\.|icmsAnticipation\.)/.test(id)||['rbt12','sublimit','simplesLimit','outside','payroll.simple'].includes(id)))return false;
+  if(!simples&&(/^(?:simples\.|difal\.|icmsAnticipation\.)/.test(id)||['rbt12','rbt12.schedule','sublimit','simplesLimit','outside','payroll.simple'].includes(id)))return false;
   if((id==='simples.pureDas'||(id==='simples.ipiIncluded'&&separateHybridDas))&&!selected.includes('pure'))return false;
   if(['simples.hybridDas','simples.cbsRemoved','simples.ibsRemoved'].includes(id)&&!selected.includes('hybrid'))return false;
   if(/^rate\.(?:irSales|csSales|irServices|csServices)$/.test(id)&&!selected.includes('presumed'))return false;
@@ -48,7 +54,7 @@ export function regimeMemoryApplies(id, selection, separateHybridDas=false) {
 /** Filter regime-specific notices without changing warnings captured in old snapshots. */
 export function regimeWarningApplies(code, selection) {
   const selected=resolveRegimeSelection(selection).selected,simples=selected.some(id=>id==='pure'||id==='hybrid');
-  if(!simples&&['sublimit','simples-unavailable','service-annex','annex-iv-payroll','rbt12-source','estimated-rbt12','difal-estimate','difal-partial','icms-anticipation','icms-anticipation-partial'].includes(code))return false;
+  if(!simples&&['sublimit','simples-unavailable','service-annex','annex-iv-payroll','rbt12-source','rbt12-partial-coverage','rbt12-not-provided','estimated-rbt12','difal-estimate','difal-partial','icms-anticipation','icms-anticipation-partial'].includes(code))return false;
   if(!selected.includes('actual')&&code==='actual-expenses-zero')return false;
   if(!selected.includes('presumed')&&['presumed-eligibility','presumed-limit-reference','presumption-increase'].includes(code))return false;
   return true;

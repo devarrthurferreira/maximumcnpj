@@ -132,7 +132,7 @@ test('lote e modelos de receita líquida de IBS/CBS preservam as chaves de revis
   const workspace='ws',originalId='10000000-0000-4000-8000-000000000005';
   assert.equal(REPROCESS_VERSION,'PRESUMED_NET_REVENUE_2026_12_V22');
   assert.equal(MONTHLY_MODEL_VERSION,MODEL_VERSION);
-  assert.equal(JAN_SEP_MODEL_VERSION,'1.34.0-quarterly-income-tax-available-months-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1');
+  assert.equal(JAN_SEP_MODEL_VERSION,'1.35.0-quarterly-income-tax-available-months-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1');
   for(const [revision,model] of [
     ['QUARTERLY_INCOME_TAX_2026_11_V15','1.20.0-quarterly-income-tax-available-months'],
     ['QUARTERLY_INCOME_TAX_2026_11_V16','1.20.1-quarterly-income-tax-available-months-loss-zero'],
@@ -372,11 +372,15 @@ test('recálculo preserva ausência explícita de RBT12 e rejeita valor ou extra
  assert.throws(()=>planReprocessing(legacy,source,'ws'),(error:any)=>error.code==='RBT12_REQUIRED',
   'Um histórico antigo sem origem explícita não vira uma simulação sem RBT12 automaticamente.');
 });
-test('recálculo bloqueia lacuna anterior à janela do PA sem completar a receita ou modificar o snapshot',()=>{
+test('recálculo usa as receitas disponíveis sem completar o histórico ou modificar o snapshot',()=>{
  const {original,source}=fixture();original.rbt12Source='SIMPLES_SECTION_22';delete original.rbt12Manual;original.draft.rbt12=210000;
  original.rbt12Extraction={id:'10000000-0000-4000-8000-000000000006',...section22Year2025()};
  original.rbt12Extraction.priorRevenues.splice(0,1);const before=structuredClone(original);
- assert.throws(()=>planReprocessing(original,source,'ws'),(error:any)=>error.code==='RBT12_MONTHS_MISSING'&&error.message.includes('2024-01'));
+ const planned=planReprocessing(original,source,'ws');
+ const schedule=buildRbt12Schedule(planned.context.rbt12Extraction,['2025-01']);
+ assert.equal(schedule.rows[0].status,'PARTIAL');
+ assert.equal(schedule.rows[0].rbt12Cents,7700000);
+ assert.deepEqual(schedule.rows[0].missingMonths,['2024-01']);
  assert.deepEqual(original,before);
 });
 test('regra atual exige resultado, motor, projeção e calendário reconciliados, não apenas versão',()=>{

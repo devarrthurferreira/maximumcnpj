@@ -1,4 +1,4 @@
-# Simulador integrado · v0.73.0
+# Simulador integrado · v0.74.0
 
 ## Origem e escopo
 
@@ -39,6 +39,16 @@ Essas taxas/bases são hipóteses do simulador. Classificar um fornecedor como f
 Na v0.64.0, o motor usa as referências de CBS de 11,20% e IBS de 0,10% adotadas na v0.63.0. O acréscimo dos coeficientes do Lucro Presumido para o excedente de R$ 5 milhões anuais segue a vigência de cada tributo no ano do cenário. [Memória de IRPJ e CSLL](irpj-adicional.md).
 
 Desde a v0.69.0, a referência total de CBS e IBS é **10,50%**, sendo CBS de **10,40%** e IBS de **0,10%**. As reduções de saída são aplicadas proporcionalmente aos dois tributos, e os créditos regulares usam essa mesma referência. A mudança vale para novos cálculos; as DREs publicadas mantêm os parâmetros e valores da emissão.
+
+## Simples Nacional com histórico parcial
+
+Desde a v0.74.0, as novas DREs incluem Simples Puro e Híbrido e mantêm as opções de Lucro Presumido e Real. O comparativo usa a competência de origem e a data de abertura confirmada. O ano do cenário continua independente.
+
+- A RBT12 informada manualmente e confirmada permanece fixa. O extrato continua sujeito à conferência do CNPJ, dos totais e da composição do próprio período de apuração.
+- Uma janela completa conserva a regra anterior, inclusive para início de atividade. Nas janelas incompletas, o comparativo gerencial soma os valores disponíveis em centavos, sem extrapolar a soma. Um zero explícito conta como mês informado. A tabela registra os meses ausentes.
+- Para fevereiro de 2026, se a janela de fevereiro de 2025 a janeiro de 2026 contém receitas apenas a partir de junho de 2025, entram oito competências. Março, abril e maio usam nove, dez e onze competências se as demais receitas estiverem informadas.
+- Sem extrato ou valor manual, a referência vem das vendas e serviços dos relatórios de origem, respeitando a cobertura de saídas. Quando não há nenhum mês da janela disponível, a receita da própria competência, se informada, fornece uma estimativa separada, sem multiplicação por 12. Sem base, o Simples aparece com aviso. A DRE exclusivamente contábil continua sem receita fiscal presumida.
+- Confira as estimativas com o PGDAS-D antes do uso fiscal. O limite do modelo, as validações de ICMS e a integridade documental permanecem vigentes. As grades antigas conservam os valores e as pendências originais.
 
 ## Conferência de CBS e IBS
 

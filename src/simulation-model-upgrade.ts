@@ -21,6 +21,7 @@ const netPresumptionModels=new Set<string>([
   '1.31.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1','1.31.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-v1',
   '1.32.0-quarterly-income-tax-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1','1.32.0-quarterly-income-tax-available-months-lc239-net-revenue-generated-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1',
   '1.33.0-quarterly-income-tax-lc239-net-revenue-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1','1.33.0-quarterly-income-tax-available-months-lc239-net-revenue-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1',
+  '1.34.0-quarterly-income-tax-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1','1.34.0-quarterly-income-tax-available-months-lc239-net-revenue-shared-used-credits-cbs-ibs-10-5-startup-cent-reconciliation-v1',
   MONTHLY_MODEL_VERSION,JAN_SEP_MODEL_VERSION
 ]);
 const batchId=(version:string)=>'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,version]));

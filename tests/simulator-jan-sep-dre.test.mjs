@@ -367,6 +367,10 @@ test('simulador avulso preserva as competências fiscais com cobertura parcial d
   assert.equal(selected.schedule.complete,false);assert.deepEqual(selected.omittedMonths,[]);
   assert.deepEqual(selected.schedule.rows.filter(row=>row.status==='CONFIRMED').map(row=>row.sourceMonth),['2026-08']);
   assert.deepEqual({source,monthlyInputs},before);
-  const legacy={...source,analysisPeriod:undefined};assert.throws(()=>selectAvailableRbt12Months(legacy,monthlyInputs,section22()),/janela RBT12 completa/);
+  const legacy={...source,analysisPeriod:undefined},standalone=selectAvailableRbt12Months(legacy,monthlyInputs,section22());
+  assert.deepEqual(standalone.schedule,selected.schedule);
+  assert.equal(standalone.schedule.rows[0].status,'PARTIAL');
+  assert.equal(standalone.schedule.rows[0].rbt12Cents,6250000);
+  assert.deepEqual(standalone.omittedMonths,[]);
   const one=fixture({selectedMonths:['2026-01']}).source;assert.deepEqual(selectAvailableRbt12Months(one,monthlyInputs.slice(0,1),section22()).source.analysisPeriod.includedMonths,['2026-01']);
 });

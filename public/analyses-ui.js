@@ -9,7 +9,7 @@ import {isReadyToFinalize} from './purchase-finalization.js';
 import {normalizeUf} from './difal.js';
 import {defaultRegimeSelection,parseRegimeSelection,requiresSimplesReference,REGIME_SELECTION_VERSION} from './regime-selection.js';
 import {defaultDifalPolicy,parseDifalPolicy} from './simulator-engine.js';
-import {buildRbt12Schedule} from './simulator-rbt12.js';
+import {buildRbt12Schedule,buildSimulationRbt12Schedule} from './simulator-rbt12.js';
 import {analysisDocumentStatus,analysisDocumentReadingMessage,loadAnalysisExtraction,retryAnalysisExtraction,uploadAnalysisExtraction} from './analyses-extrato.js';
 import {accountingAverage,accountingAverageMonths,accountingAverageInputValues} from './analysis-accounting-average.js';
 import {prepareSavedAccounting} from './company-dre.js';
@@ -195,10 +195,6 @@ async function advanceWizard() {
         const config=S.configDraft,priorFiscalRevision=S.analysis.fiscal.revision;
         const response=await analysisRequest(apiPath('/'+S.analysis.id+'/config?summary=1'),{method:'PATCH',body:{expectedConfigRevision:S.analysis.config.revision,year:config.year,regimeSelection:config.regimeSelection}});
         adoptConfigResponse(response.analysis,priorFiscalRevision);
-        // Regime changes can remove the reference requirement. The captured draft
-        // is normalized against the configuration returned by the server.
-        if(!requiresSimplesReference(S.analysis.config.regimeSelection))Object.assign(S.fiscalDraft,{rbt12Source:'NOT_REQUIRED',rbt12:null,rbt12ExtractionId:null,rbt12DocumentId:null,rbt12ManualConfirmed:false});
-        else if(S.fiscalDraft.rbt12Source==='NOT_REQUIRED')S.fiscalDraft.rbt12Source='NOT_PROVIDED';
         setBusy(false);S.modalSteps.fiscal=state.next;renderDetail();return;
       }
     }
@@ -401,7 +397,8 @@ async function confirmDeleteAnalysis() {
 
 function selectionFrom(form) {
   const selected=[...form.querySelectorAll('input[name=regime]:checked')].map(input=>input.value);
-  if(!selected.length){const field=form.querySelector('input[name=regime]');revealWizardField(field);field?.focus();throw new Error('Selecione pelo menos um regime tributário para esta análise.');}
+  // Clearing every optional regime still requests the automatic Simples comparison.
+  if(!selected.length)selected.push('pure','hybrid');
   return parseRegimeSelection({version:REGIME_SELECTION_VERSION,selected});
 }
 function difalSelection(prefix) {
@@ -740,7 +737,7 @@ async function ensureEvidence({force=false}={}) {
     const sourceRead=analysisRequest(apiPath('/'+id+'?includeSource=1'),{signal:controller.signal});
     const generationRead=generationMetadata(record,{force});
     const generationSequence=metadataSequence;
-    const referenceRead=requiresSimplesReference(record.config.regimeSelection)&&fiscal.rbt12Source==='SIMPLES_SECTION_22'&&fiscal.rbt12ExtractionId?
+    const referenceRead=fiscal.rbt12Source==='SIMPLES_SECTION_22'&&fiscal.rbt12ExtractionId?
       S.reference?.extractionId===fiscal.rbt12ExtractionId&&S.reference?.documentId===fiscal.rbt12DocumentId?Promise.resolve(S.reference):
         loadAnalysisExtraction({clientId:record.clientId,documentId:fiscal.rbt12DocumentId,extractionId:fiscal.rbt12ExtractionId,cnpj:record.company.cnpj,signal:controller.signal}):Promise.resolve(null);
     const active=()=>!controller.signal.aborted&&evidenceTask===task&&
@@ -835,9 +832,15 @@ function schedule() {
   if(!S.reference||!period?.sourceYear)return null;
   const months=period.availableMonths||period.includedMonths||[],key=months.join(',');
   if(!months.length)return null;
-  if(scheduleCache.reference===S.reference&&scheduleCache.months===key)return scheduleCache.value;
-  let value=null;try{value=buildRbt12Schedule(S.reference,months);}catch{}
-  scheduleCache={reference:S.reference,months:key,value};return value;
+  if(scheduleCache.reference===S.reference&&scheduleCache.months===key&&scheduleCache.source===S.source)return scheduleCache.value;
+  const reports=S.source?.monthlyReports;
+  let value=null;
+  try{
+    value=reports?.length===months.length&&reports.every((row,index)=>row.sourceMonth===months[index])
+      ?buildSimulationRbt12Schedule(S.reference,reports,period)
+      :buildRbt12Schedule(S.reference,months);
+  }catch{}
+  scheduleCache={reference:S.reference,source:S.source,months:key,value};return value;
 }
 function detailOptions() {
   return {analysis:S.analysis,sector:S.sector,modalKind:S.modalKind,configDraft:S.configDraft,
@@ -965,9 +968,7 @@ function captureFiscal() {
   if($('#analysis-icms-outside'))result.icmsOutside=$('#analysis-icms-outside').value==='outside';
   result.difalPolicy=captureDifalPolicy('analysis',result.difalPolicy);
   if(S.fiscalDifalChoice!==undefined)result.difalChoice=S.fiscalDifalChoice;
-  if(!requiresSimplesReference(S.analysis.config.regimeSelection)){
-    result.rbt12Source='NOT_REQUIRED';result.rbt12=null;result.rbt12ExtractionId=null;result.rbt12DocumentId=null;result.rbt12ManualConfirmed=false;
-  }else if(result.rbt12Source==='MANUAL'){
+  if(result.rbt12Source==='MANUAL'){
     result.rbt12=readNumber($('#analysis-rbt12'),{label:'a RBT12'});result.rbt12ManualConfirmed=$('#analysis-rbt12-confirm')?.checked===true;
     result.rbt12ExtractionId=null;result.rbt12DocumentId=null;
   }else if(result.rbt12Source==='NOT_REQUIRED'||result.rbt12Source==='NOT_PROVIDED'){
@@ -1015,9 +1016,6 @@ function adoptConfigResponse(value,priorFiscalRevision) {
     S.draftRevisions.fiscal=saved.fiscal.revision;
   }
   S.configDirty=false;adoptAnalysis(saved,{preserveDrafts:true});
-  if(!requiresSimplesReference(saved.config.regimeSelection))Object.assign(S.fiscalDraft,{rbt12Source:'NOT_REQUIRED',rbt12:null,
-    rbt12ExtractionId:null,rbt12DocumentId:null,rbt12ManualConfirmed:false});
-  else if(S.fiscalDraft.rbt12Source==='NOT_REQUIRED')S.fiscalDraft.rbt12Source='NOT_PROVIDED';
 }
 
 async function saveConfig() {

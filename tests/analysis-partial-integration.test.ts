@@ -72,7 +72,14 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       assert.deepEqual(accountingOnly.analysisPeriod.includedMonths,['2026-01','2026-03']);
       assert.deepEqual(accountingOnly.partialData.missingSectors,['fiscal']);
       assert.ok(accountingOnly.result.warnings.some((value:any)=>value.code==='analysis-partial-sectors'));
-      for(const regime of accountingOnly.result.regimes){assert.equal(regime.dre.salaries,-300);assert.equal(regime.dre.benefits,-100);assert.equal(regime.dre.revenue,0);}
+      assert.equal(accountingOnly.rbt12Schedule,undefined,'As linhas de apoio do Contábil não são um histórico de vendas.');
+      assert.deepEqual(accountingOnly.result.regimes.map((regime:any)=>[regime.id,regime.available]),
+        [['pure',false],['hybrid',false],['presumed',true],['actual',true]]);
+      assert.equal(accountingOnly.result.simplesDiagnostic.statusCode,'MISSING_RBT12');
+      for(const regime of accountingOnly.result.regimes){
+        assert.equal(regime.dre.revenue,0);
+        if(regime.available){assert.equal(regime.dre.salaries,-300);assert.equal(regime.dre.benefits,-100);}
+      }
       assert.equal(await(await collection('generations')).countDocuments(scope({clientId})),0);
       assert.equal(await(await collection('lookupJobs')).countDocuments(scope({clientId})),0);
       assert.deepEqual((await getSimulation(accountingOnly._id)).partialData,accountingOnly.partialData);

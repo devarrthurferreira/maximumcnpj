@@ -34,6 +34,31 @@ def rendered(variant, period='complete', show_percent=False):
     return render(fixture(variant), period, show_percent)
 
 
+def managerial_snapshot(mode='sales'):
+    script = """
+import {drePdfFixture} from './tests/fixtures/dre-pdf.mjs';
+import {buildSimulationRbt12Schedule} from './public/simulator-rbt12.js';
+import {calculateMonthlySimulation} from './public/simulator-monthly.js';
+import {buildMonthlyDre} from './public/simulator-calendar.js';
+const mode=process.argv[1];
+const s=drePdfFixture({variant:mode==='missing'?'negative-revenue':'without-rbt12'});
+delete s.rbt12Manual;
+s.draft.rbt12=null;
+const extraction=mode==='statement'?{parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',pa:'10/2025',
+  priorRevenues:[{month:'2024-12',period:'12/2024',internalCents:5001234,externalCents:0,totalCents:5001234}]}:null;
+if(mode==='long'){delete s.analysisPeriod;delete s.source.analysisPeriod;}
+const reports=s.source.monthlyReports;
+const schedule=buildSimulationRbt12Schedule(extraction,reports,s.analysisPeriod);
+Object.assign(s,calculateMonthlySimulation(s.draft,reports,s.monthlyInputs,s.source.sales.jobId,schedule,s.analysisPeriod));
+s.rbt12Source=schedule.source;
+s.monthlyDre=buildMonthlyDre(s.result,s.year,null,s.reportPeriod);
+process.stdout.write(JSON.stringify(s));
+"""
+    result = subprocess.run(['node', '--input-type=module', '-e', script, mode], cwd=ROOT,
+                            check=True, capture_output=True, text=True, timeout=30)
+    return validate_dre_snapshot(json.loads(result.stdout))
+
+
 def section_text(document, label, following):
     if document.page_count == 2 and document.get_toc()[0][1] == 'Impostos e indicadores':
         index = 1 if label == 'DRE comparativa detalhada' else 0
@@ -44,6 +69,61 @@ def section_text(document, label, following):
 
 
 class DrePdfTests(unittest.TestCase):
+    def test_managerial_simples_keeps_saved_values_and_lists_missing_months_per_pa(self):
+        saved = managerial_snapshot()
+        before = copy.deepcopy(saved)
+        with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
+            self.assertEqual(len(pdf), 3)
+            self.assertEqual(pdf.get_toc()[-1], [1, 'Simples Nacional · Conferência da RBT12', 3])
+            taxes, dre, review = [normalized(page.get_text()) for page in pdf]
+            for page in pdf:
+                self.assertIn(f'{page.number + 1} / 3', normalized(page.get_text()))
+                for x0, y0, x1, y1, *_ in page.get_text('words'):
+                    self.assertTrue(0 <= x0 < x1 <= page.rect.width)
+                    self.assertTrue(74 <= y0 < y1 <= page.rect.height - 62)
+            for page in (taxes, dre):
+                self.assertIn('Simples Nacional estimado', page)
+                self.assertIn('Confira os meses ausentes na página 3.', page)
+            for regime in saved['result']['regimes']:
+                self.assertTrue(regime['available'])
+                self.assertIn(amount(regime['totalTaxes']), taxes)
+                self.assertIn(amount(regime['dre']['netProfit']), dre)
+            self.assertIn('relatórios de vendas', review)
+            self.assertIn('sem anualizar', review)
+            self.assertIn('Jan/2025 163.325,00 Receita do próprio PA 01/2024, 02/2024', review)
+            self.assertIn('Mar/2025 345.895,00 Soma parcial de 2 de 12 meses 03/2024, 04/2024', review)
+            self.assertIn('Set/2025 1.614.970,00 Soma parcial de 8 de 12 meses 09/2024, 10/2024, 11/2024, 12/2024', review)
+        filtered = render(saved, regime_ids=['presumed', 'actual'])
+        self.verify_document(filtered)
+        with pymupdf.open(stream=filtered, filetype='pdf') as pdf:
+            self.assertNotIn('RBT12', normalized(' '.join(page.get_text() for page in pdf)))
+        self.assertEqual(saved, before)
+
+    def test_managerial_statement_and_absent_history_do_not_fabricate_values(self):
+        saved = managerial_snapshot('statement')
+        with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
+            review = normalized(pdf[2].get_text())
+            self.assertIn('extrato do Simples Nacional', review)
+            self.assertIn('Jan/2025 50.012,34 Soma parcial de 1 de 12 meses 01/2024', review)
+        missing = managerial_snapshot('missing')
+        with pymupdf.open(stream=render(missing), filetype='pdf') as pdf:
+            self.assertIn('Simples Nacional sem referência', normalized(pdf[0].get_text()))
+            self.assertIn('Jan/2025 — Sem referência 01/2024', normalized(pdf[2].get_text()))
+        # A saved version from before this rule remains pending, without a new estimate.
+        old = fixture('without-rbt12')
+        old['rbt12Schedule'] = {**missing['rbt12Schedule'], 'version': 'RBT12_MONTHLY_SECTION_22_V2',
+                                'source': 'SIMPLES_SECTION_22'}
+        self.verify_document(render(old))
+
+    def test_long_report_preserves_estimated_reference_and_coverage(self):
+        saved = managerial_snapshot('long')
+        with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
+            self.assertIn('Simples Nacional estimado', normalized(pdf[0].get_text()))
+            text = normalized(' '.join(page.get_text() for page in pdf))
+            self.assertIn('Referência de RBT12: Relatórios de vendas', text)
+            self.assertIn('Jan/2025 163.325,00 Receita do próprio PA. Faltam 01/2024', text)
+            self.assertIn('Mar/2025 345.895,00 Soma parcial de 2 de 12 meses. Faltam 03/2024', text)
+
     def test_startup_reference_note_keeps_two_pages_and_saved_financial_values(self):
         saved = fixture()
         saved['rbt12Schedule'] = {'version': 'RBT12_MONTHLY_SECTION_22_V2', 'rows': [
@@ -112,7 +192,7 @@ class DrePdfTests(unittest.TestCase):
                    (24599.23, 241.53), (25528.11, 250.64)]
         frames = [saved['result'], *(entry['result'] for entry in saved['result']['monthlyResults'])]
         for result, (cbs, ibs) in zip(frames, amounts, strict=True):
-            result['version'] = result['version'].replace('1.34.0', '1.32.0').replace('shared-used-credits', 'generated-credits')
+            result['version'] = result['version'].replace('1.35.0', '1.32.0').replace('shared-used-credits', 'generated-credits')
             result.pop('incomeTaxAssessment', None)
             for tax, credit in result['credits'].items():
                 if tax != 'icms':
@@ -160,7 +240,7 @@ class DrePdfTests(unittest.TestCase):
     def test_pre_shared_statements_keep_their_original_expense_and_credit_rows(self):
         saved = fixture()
         for result in [saved['result'], *(row['result'] for row in saved['result']['monthlyResults'])]:
-            result['version'] = result['version'].replace('1.34.0', '1.33.0').replace('shared-used-credits', 'used-credits')
+            result['version'] = result['version'].replace('1.35.0', '1.33.0').replace('shared-used-credits', 'used-credits')
         saved['modelVersion'] = saved['result']['version']
         before = copy.deepcopy(saved)
         with pymupdf.open(stream=render(validate_dre_snapshot(saved)), filetype='pdf') as pdf:

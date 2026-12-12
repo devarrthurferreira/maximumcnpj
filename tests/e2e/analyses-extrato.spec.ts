@@ -187,7 +187,7 @@ test('RBT12 é enviada junto de entradas e saídas, retomada em nova sessão e d
     const linked=(await get(page.request,`/api/v4/analyses/${id}`)).analysis;
     expect(linked.fiscal).toMatchObject({status:'DRAFT',data:{rbt12Source:'SIMPLES_SECTION_22',rbt12:150000.01,
       rbt12DocumentId:documentId,rbt12ExtractionId:extractionId,rbt12ManualConfirmed:false}});
-    expect(linked.readiness.months).toEqual([]); // No accounting month has been filled yet.
+    expect(linked.readiness.months).toEqual(linked.readiness.analysisPeriod.includedMonths);
     expect(linked.readiness.analysisPeriod.includedMonths).toEqual(Array.from({length:9},(_,index)=>'2025-0'+(index+1)));
     const confirmed=await completeFiscal(page,id);
     const storedDocument=await db.collection<any>('simplesDocuments').findOne(documentFilter);
@@ -206,6 +206,17 @@ test('RBT12 é enviada junto de entradas e saídas, retomada em nova sessão e d
     expect((await get(resumed.request,`/api/v4/analyses/${id}`)).analysis.fiscal).toEqual(confirmed.fiscal);
     expect(counts).toEqual({tickets:1,uploads:1,reads:1,loads:1});
 
+    // Switching to Real only must preserve the linked statement, also after a reload.
+    await fiscalStep(resumed,'regimes');
+    await resumed.locator('#analysis-fiscal-regime-actual').check();
+    await resumed.locator('#analysis-fiscal-regime-pure').uncheck();
+    await fiscalStep(resumed,'rbt12');
+    await expect(resumed.locator('.analysis-reference > strong')).toHaveText('R$ 150.000,01');
+    await resumed.reload();await fiscalStep(resumed,'rbt12');
+    await expect(resumed.locator('.analysis-reference > strong')).toHaveText('R$ 150.000,01');
+    const retained=(await get(resumed.request,`/api/v4/analyses/${id}`)).analysis;
+    expect(retained.config.regimeSelection.selected).toEqual(['actual']);
+    expect(retained.fiscal.data).toMatchObject({rbt12DocumentId:documentId,rbt12ExtractionId:extractionId});
     await resumed.locator('#analysis-extrato-manual').click();
     await expect(resumed.locator('#analysis-rbt12')).toHaveValue('');await expect(resumed.locator('#analysis-rbt12-confirm')).not.toBeChecked();
     await expect(resumed.locator('.analysis-reference,#analysis-rbt12-pdf')).toHaveCount(0);
@@ -219,23 +230,27 @@ test('RBT12 é enviada junto de entradas e saídas, retomada em nova sessão e d
     await resumed.reload();await fiscalStep(resumed,'rbt12');await expect(resumed.locator('#analysis-rbt12')).toHaveValue('180000.25');
     await expect(resumed.locator('#analysis-rbt12-confirm')).toBeChecked();
     await expect(resumed.locator('.analysis-reference,#analysis-rbt12-pdf')).toHaveCount(0);
-    expect(counts).toEqual({tickets:1,uploads:1,reads:1,loads:1});expect(errors).toEqual([]);
+    expect(counts).toEqual({tickets:1,uploads:1,reads:1,loads:2});expect(errors).toEqual([]);
 
     // Read-only access never exposes the new upload controls.
     await db.collection<any>('users').updateOne({_id:account.id,workspaceId},{$set:{role:'viewer'}});
     await resumed.goto(`/analyses.html?id=${id}&sector=fiscal&step=documents`);
     await expect(resumed.locator('#analysis-inline-rbt12-view')).toContainText('Referência manual registrada');
     await expect(resumed.locator('#analysis-inline-rbt12-pdf,#analysis-add-rbt12-document')).toHaveCount(0);
-    expect(counts).toEqual({tickets:1,uploads:1,reads:1,loads:1});
+    expect(counts).toEqual({tickets:1,uploads:1,reads:1,loads:2});
 
-    // Regimes without Simples keep RBT12 optional and do not ask for a PDF.
+    // Real alone still allows both input methods.
     await db.collection<any>('users').updateOne({_id:account.id,workspaceId},{$set:{role:'admin'}});
-    const configSaved=await resumed.request.patch(`/api/v4/analyses/${id}/config`,{headers:{Origin:new URL(baseURL!).origin},data:{
-      expectedConfigRevision:manual.config.revision,year:2027,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['actual']}
-    }});expect(configSaved.ok(),await configSaved.text()).toBe(true);
     await resumed.reload();await expect(resumed.locator('#analysis-wizard')).toHaveAttribute('data-wizard-step','documents');
-    await expect(resumed.locator('#analysis-inline-rbt12-view,#analysis-inline-rbt12-pdf,#analysis-add-rbt12-document')).toHaveCount(0);
-    expect(counts).toEqual({tickets:1,uploads:1,reads:1,loads:1});expect(errors).toEqual([]);
+    await expect(resumed.locator('#analysis-inline-rbt12-view')).toContainText('Referência manual registrada');
+    await fiscalStep(resumed,'rbt12');
+    await expect(resumed.locator('#analysis-rbt12')).toHaveValue('180000.25');
+    await expect(resumed.locator('#analysis-rbt12-confirm')).toBeChecked();
+    await expect(resumed.locator('#analysis-extrato-pdf')).toBeEnabled();
+    await resumed.locator('#analysis-extrato-none').click();
+    await fiscalStep(resumed,'documents');
+    await expect(resumed.locator('#analysis-add-rbt12-document')).toBeEnabled();
+    expect(counts).toEqual({tickets:1,uploads:1,reads:1,loads:2});expect(errors).toEqual([]);
   }finally{
     releaseRead();
     await fresh?.close();

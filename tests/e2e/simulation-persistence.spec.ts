@@ -1,4 +1,4 @@
-import {showDreRegimes,expectConsolidatedDre,readDreMonthlyCsv,dreMonthlyValues} from './dre-controls.ts';
+import {expectConsolidatedDre,readDreMonthlyCsv,dreMonthlyValues} from './dre-controls.ts';
 import {MongoClient} from 'mongodb';
 import {mockStatement,statementHistory,documentId} from './extrato-helper.ts';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
@@ -40,8 +40,9 @@ async function generate(page: Page) {
   expect(response.ok(), await response.text()).toBe(true);
   const snapshot = await response.json();
   await expect(page.locator('#simulation-save-status')).toContainText('Simulação salva');
-  await expect(page.locator('#saved-simulation-link')).toHaveAttribute('href', `/simulator.html?simulation=${snapshot._id}&historical=1`);
-  await expect(page.locator('[data-dre-regime-result]')).toHaveCount(4);
+  await expect(page.locator('#saved-simulation-link')).toHaveAttribute('href', `/simulator.html?simulation=${snapshot._id}&current=1`);
+  await expect(page.locator('[data-dre-visible-regime]:checked')).toHaveCount(4);
+  await expect(page.locator('#dre-demonstrativo [data-dre-row="netProfit"] td')).toHaveCount(4);
   return snapshot;
 }
 
@@ -56,7 +57,7 @@ async function openCompleteDre(page:Page){
   await expect(page.locator('#dre-demonstrativo [data-dre-row="salaries"]')).toBeVisible();
 }
 
-test('Real saved simulation survives a fresh login and a new version preserves every original detail', async ({ page, browser, baseURL }) => {
+test('Simulação persistida preserva o extrato e os lançamentos ao reabrir e mantém somente a última DRE', async ({ page, browser, baseURL }) => {
   test.setTimeout(120_000);
   const origin = baseURL!;
   const browserErrors: string[] = [];
@@ -153,22 +154,22 @@ test('Real saved simulation survives a fresh login and a new version preserves e
   // while Playwright's default toHaveText reads the underlying textContent.
   const originalDre = await page.locator('.sim-dre tbody tr > *').allTextContents();
   await expectConsolidatedDre(page);
-  // Each selected competence compares the four captured regimes side by side.
-  // The source has no confirmed issuer UF: August's Presumido/Real calculations
-  // are explicitly pending in the saved result, not zero or an inferred revenue.
+  // Missing issuer UF blocks the August purchase credit in all three regimes
+  // that settle CBS/IBS outside the DAS, despite a complete RBT12 schedule.
   expect(first.result.monthlyResults[7]).toMatchObject({sourceMonth:'2026-08',result:{regimes:[
     {id:'pure',available:true,dre:{revenue:13_250.50}},
-    {id:'hybrid',available:true,dre:{revenue:13_250.50}},
-    {id:'presumed',available:false,status:expect.stringMatching(/ICMS pendente:.*sem UF confirmada/)},
-    {id:'actual',available:false,status:expect.stringMatching(/ICMS pendente:.*sem UF confirmada/)},
+    {id:'hybrid',available:false,status:expect.stringMatching(/Crédito de CBS\/IBS pendente.*ICMS pendente:.*sem UF confirmada/)},
+    {id:'presumed',available:false,status:expect.stringMatching(/Receita para a presunção indisponível.*CBS e IBS/)},
+    {id:'actual',available:false,status:expect.stringMatching(/Resultado antes de IRPJ\/CSLL indisponível/)},
   ]}});
-  // Covered months without movement remain zero; August preserves availability
-  // and the exact positive values captured for both Simples regimes.
+  // September resumes Simples independently. Presumido and Real still depend
+  // on the incomplete August base for their cumulative Jan–Sep provision.
   const monthlyCsv=await readDreMonthlyCsv(page);
   for(const regime of ['Simples Puro','Simples Híbrido','Lucro Presumido','Lucro Real']){
     const values=dreMonthlyValues(monthlyCsv,regime,'Receita Total utilizada');
-    for(let month=0;month<9;month++)expect(values[month]).toBe(month===7?
-      regime.startsWith('Simples')?'13250,50':'Não disponível':'0,00');
+    const august=regime==='Simples Puro'?'13250,50':'Não disponível';
+    const september=regime.startsWith('Simples')?'0,00':'Não disponível';
+    expect(values).toEqual([...Array(7).fill('0,00'),august,september,august]);
   }
   await expectConsolidatedDre(page);
 
@@ -183,12 +184,13 @@ test('Real saved simulation survives a fresh login and a new version preserves e
     await reopened.goto('/simulations.html');
     await reopened.locator('#simulation-search').fill(code);
     await reopened.locator('#history-filters').getByRole('button', { name: 'Buscar', exact: true }).click();
-    const permalink = `/simulator.html?simulation=${first._id}&historical=1`;
-    const historyLink = reopened.locator(`#history-results a[href="${permalink}"]`);
+    const permalink = `/simulator.html?simulation=${first._id}&current=1`;
+    const historyLink = reopened.locator(`#history-results a[href^="${permalink}"]`);
+    await expect(reopened.locator('#history-results')).toContainText(companyName);
     await expect(historyLink).toBeVisible();
     await historyLink.click();
-    await expect(reopened).toHaveURL(new RegExp(`simulation=${first._id}&historical=1$`));
     await expect(reopened.locator('#simulation-snapshot')).toBeVisible();
+    await expect(reopened).toHaveURL(origin+permalink);
     await expect(reopened.locator('#simulator-form')).toHaveCount(0);
     await expect(reopened.locator('#simulation-snapshot .sim-captured-details')).toContainText('RBT12 de referência do PA 09/2026: R$ 150.000,00');
     const august=reopened.locator('#simulation-snapshot table tbody tr').filter({hasText:'2026-08'});
@@ -219,44 +221,31 @@ test('Real saved simulation survives a fresh login and a new version preserves e
     expect(second.result.annualRevenue).toBe(13_750.50);
     expect(second.source).toEqual(first.source);
     expect(second.result.regimes).not.toEqual(first.result.regimes);
-    expect(await get(fresh.request, `/api/v4/simulations/${first._id}`)).toEqual(original);
-    const history = await get(fresh.request, `/api/v4/simulations?clientId=${clientId}`);
-    expect(history.total).toBe(2);
-    expect(history.items.map((item: { _id: string }) => item._id).sort()).toEqual([first._id, second._id].sort());
-
-    await reopened.goto(permalink);
+    expect(second.rbt12Schedule).toEqual(first.rbt12Schedule);
+    // The legacy form is now linked to the company's analysis. Publishing
+    // replaces the prior snapshot while preserving the source documents.
+    const secondUrl=`/simulator.html?simulation=${second._id}&current=1`;
+    const latest=await get(fresh.request,`/api/v4/simulations/${second._id}`);
+    expect(latest).toEqual({...second,parentSimulationDeleted:true});
+    const secondDre=await reopened.locator('.sim-dre tbody tr > *').allTextContents();
+    expect(secondDre).not.toEqual(originalDre);
+    expect((await fresh.request.get(`/api/v4/simulations/${first._id}`)).status()).toBe(404);
+    const history=await get(fresh.request,`/api/v4/simulations?clientId=${clientId}`);
+    expect(history.total).toBe(1);
+    expect(history.items.map((item:{_id:string})=>item._id)).toEqual([second._id]);
+    await reopened.goto(secondUrl);
     await expect(reopened.locator('#simulation-snapshot')).toBeVisible();
     await openCompleteDre(reopened);
-    await expect(reopened.locator('.sim-dre tbody tr > *')).toHaveText(originalDre);
+    await expect(reopened.locator('.sim-dre tbody tr > *')).toHaveText(secondDre);
 
-    // Delete only the newly created version through the authenticated history UI.
-    // The original version and its immutable source snapshot must remain available.
-    await reopened.goto(`/simulations.html?clientId=${clientId}`);
-    await reopened.locator(`[data-delete-simulation="${second._id}"]`).click();
-    await expect(reopened.locator('#delete-simulation-company')).toContainText(companyName);
-    const deletion=reopened.waitForResponse(response=>new URL(response.url()).pathname===`/api/v4/simulations/${second._id}`&&response.request().method()==='DELETE');
-    await reopened.locator('#delete-simulation-confirm').click();
-    const deleted=await deletion;expect(deleted.ok(),await deleted.text()).toBe(true);
-    expect(await deleted.json()).toEqual({deleted:true,id:second._id});
-    await expect(reopened.locator(`[data-delete-simulation="${second._id}"]`)).toHaveCount(0);
-    await expect(reopened.locator(`#history-results a[href="${permalink}"]`)).toBeVisible();
-    expect((await fresh.request.get(`/api/v4/simulations/${second._id}`)).status()).toBe(404);
-    expect(await get(fresh.request,`/api/v4/simulations/${first._id}`)).toEqual(original);
-    const afterDelete=await get(fresh.request,`/api/v4/simulations?clientId=${clientId}`);
-    expect(afterDelete.total).toBe(1);expect(afterDelete.items[0]._id).toBe(first._id);
-    const deletionDb=new MongoClient(process.env.MONGODB_URI!);
-    try{
-      await deletionDb.connect();const db=deletionDb.db(process.env.MONGODB_DB),workspaceId=process.env.WORKSPACE_ID||'maximum';
-      expect(await db.collection('simulations').findOne({_id:second._id,workspaceId})).toBeNull();
-      expect(await db.collection('simulations').countDocuments({_id:first._id,workspaceId})).toBe(1);
-      expect(await db.collection('simplesExtractions').countDocuments({_id:extractionId as any,workspaceId})).toBe(1);
-    }finally{await deletionDb.close();}
-    await reopened.locator(`#history-results a[href="${permalink}"]`).click();await openCompleteDre(reopened);await expect(reopened.locator('.sim-dre tbody tr > *')).toHaveText(originalDre);
-
+    // Removing the imports leaves the latest DRE, its source and the PDF extraction intact.
     const generationDb=new MongoClient(process.env.MONGODB_URI!);
     try{
       await generationDb.connect();const db=generationDb.db(process.env.MONGODB_DB),workspaceId=process.env.WORKSPACE_ID||'maximum';
       const ids=Object.values(jobIds),chunks=ids.map(id=>`lookup:${id}:0`);
+      expect(await db.collection('simulations').countDocuments({clientId,workspaceId})).toBe(1);
+      expect(await db.collection('simulations').findOne({_id:first._id,workspaceId})).toBeNull();
+      expect(await db.collection('simulations').countDocuments({_id:second._id,workspaceId})).toBe(1);
       expect(await db.collection<any>('lookupJobs').countDocuments({_id:{$in:ids},workspaceId})).toBe(2);
       expect(await db.collection('purchaseLines').countDocuments({jobId:{$in:ids},workspaceId})).toBe(6);
       expect(await db.collection<any>('chunks').countDocuments({_id:{$in:chunks},workspaceId})).toBe(2);
@@ -274,9 +263,30 @@ test('Real saved simulation survives a fresh login and a new version preserves e
       expect(await db.collection<any>('chunks').countDocuments({_id:{$in:chunks},workspaceId})).toBe(0);
       expect(await db.collection<any>('clients').countDocuments({_id:clientId,workspaceId})).toBe(1);
       expect(await db.collection<any>('simplesExtractions').countDocuments({_id:extractionId,workspaceId})).toBe(1);
-      expect(await get(fresh.request,`/api/v4/simulations/${first._id}`)).toEqual(original);
-      await reopened.goto(permalink);await openCompleteDre(reopened);await expect(reopened.locator('.sim-dre tbody tr > *')).toHaveText(originalDre);
+      expect(await get(fresh.request,`/api/v4/simulations/${second._id}`)).toEqual(latest);
+      await reopened.goto(secondUrl);await openCompleteDre(reopened);await expect(reopened.locator('.sim-dre tbody tr > *')).toHaveText(secondDre);
     }finally{await generationDb.close();}
+
+    // Deleting that DRE explicitly cannot revive its superseded parent.
+    await reopened.goto(`/simulations.html?clientId=${clientId}`);
+    await expect(reopened.locator(`#history-results a[href^="${secondUrl}"]`)).toBeVisible();
+    await expect(reopened.locator(`#history-results a[href^="${permalink}"]`)).toHaveCount(0);
+    await reopened.locator(`[data-delete-simulation="${second._id}"]`).click();
+    await expect(reopened.locator('#delete-simulation-company')).toContainText(companyName);
+    const deletion=reopened.waitForResponse(response=>new URL(response.url()).pathname===`/api/v4/simulations/${second._id}`&&response.request().method()==='DELETE');
+    await reopened.locator('#delete-simulation-confirm').click();
+    const deleted=await deletion;expect(deleted.ok(),await deleted.text()).toBe(true);
+    expect(await deleted.json()).toEqual({deleted:true,id:second._id});
+    await expect(reopened.locator(`[data-delete-simulation="${second._id}"]`)).toHaveCount(0);
+    expect((await fresh.request.get(`/api/v4/simulations/${second._id}`)).status()).toBe(404);
+    const afterDelete=await get(fresh.request,`/api/v4/simulations?clientId=${clientId}`);
+    expect(afterDelete.total).toBe(0);expect(afterDelete.items).toEqual([]);
+    const deletionDb=new MongoClient(process.env.MONGODB_URI!);
+    try{
+      await deletionDb.connect();const db=deletionDb.db(process.env.MONGODB_DB),workspaceId=process.env.WORKSPACE_ID||'maximum';
+      expect(await db.collection('simulations').countDocuments({clientId,workspaceId})).toBe(0);
+      expect(await db.collection('simplesExtractions').countDocuments({_id:extractionId as any,workspaceId})).toBe(1);
+    }finally{await deletionDb.close();}
     expect(browserErrors).toEqual([]);
   } finally {
     await fresh.close();

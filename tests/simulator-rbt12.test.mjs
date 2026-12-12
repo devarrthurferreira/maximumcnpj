@@ -19,13 +19,13 @@ test('Cada mercado entra no mês correto; a receita do próprio PA e campos do q
  source.reportedRbt12Section21=99999999999;source.paRevenueCents=999999999;
  const schedule=buildRbt12Schedule(source,['2025-01','2025-02','2026-01']);
  assert.equal(schedule.rows[0].rbt12Cents,7812345);assert.equal(schedule.rows[1].rbt12Cents,9000000);
- assert.equal(schedule.rows[2].rbt12Cents,null);assert.deepEqual(schedule.rows[2].missingMonths,['2025-12']);
+ assert.equal(schedule.rows[2].rbt12Cents,19800000);assert.deepEqual(schedule.rows[2].missingMonths,['2025-12']);
  assert.equal(schedule.complete,false);
 });
-test('Competência ausente permanece pendente; não vira zero, média nem RBT12 fixa',()=>{
+test('Competência ausente gera estimativa parcial sem zero, média ou RBT12 fixa',()=>{
  const source=section22Year2025();source.priorRevenues.splice(1,1);
  const schedule=buildRbt12Schedule(source,['2025-01','2025-12']);
- assert.equal(schedule.complete,false);assert.equal(schedule.rows[0].status,'MISSING_MONTHS');assert.equal(schedule.rows[0].rbt12Cents,null);
+ assert.equal(schedule.complete,false);assert.equal(schedule.rows[0].status,'PARTIAL');assert.equal(schedule.rows[0].rbt12Cents,7600000);
  assert.deepEqual(schedule.rows[0].missingMonths,['2024-02']);assert.equal(schedule.rows[0].window.length,11);
  assert.equal(schedule.rows[1].status,'CONFIRMED');assert.equal(schedule.rows[1].rbt12Cents,21000000);
 });
@@ -37,7 +37,7 @@ test('Zero explicitamente informado é válido em todas as janelas',()=>{
 test('Extrato legado sem histórico adicional fornece somente suas competências conhecidas',()=>{
  const source=section22();delete source.priorRevenues;
  const schedule=buildRbt12Schedule(source,['2026-07','2026-08']);
- assert.deepEqual(schedule.rows[0].missingMonths,['2025-07']);assert.equal(schedule.rows[0].rbt12Cents,null);
+ assert.deepEqual(schedule.rows[0].missingMonths,['2025-07']);assert.equal(schedule.rows[0].rbt12Cents,13750000);
  assert.equal(schedule.rows[1].rbt12Cents,15000000);assert.equal(schedule.rows[1].status,'CONFIRMED');
 });
 test('Meses inválidos, duplicados, valores inexatos e histórico conflitante são rejeitados',()=>{
@@ -90,12 +90,12 @@ test('MaximumCNPJ gera somente nove RBT12 de janeiro a setembro, com janela móv
   assert.throws(()=>buildJanSepRbt12Schedule(source,2025.5),TypeError);
 });
 
-test('Histórico ausente bloqueia somente as janelas que dependem dele, sem fabricar meses zerados',()=>{
+test('Histórico ausente torna parciais somente as janelas que dependem dele, sem fabricar meses zerados',()=>{
   const source=section22Year2025();source.priorRevenues.splice(0,1);
   const schedule=buildJanSepRbt12Schedule(source,2025);
   assert.equal(schedule.rows.length,9);assert.equal(schedule.complete,false);
   assert.deepEqual(schedule.rows[0].missingMonths,['2024-01']);
-  assert.equal(schedule.rows[0].rbt12Cents,null);
+  assert.equal(schedule.rows[0].rbt12Cents,7700000);
   assert.equal(schedule.rows[1].status,'CONFIRMED');
 });
 
@@ -111,7 +111,7 @@ test('abertura em agosto conta o mês sem receita e elimina somente a exigência
  });
  const source=startupExtraction('2025-08-12','09/2026',history),before=structuredClone(source);
  const schedule=buildJanSepRbt12Schedule(source,2026);
- assert.equal(schedule.version,'RBT12_MONTHLY_SECTION_22_V2');assert.equal(schedule.complete,true);
+ assert.equal(schedule.version,RBT12_SCHEDULE_VERSION);assert.equal(schedule.complete,true);
  const january=schedule.rows[0],july=schedule.rows[6],august=schedule.rows[7],september=schedule.rows[8];
  assert.equal(january.rbt12Cents,2400000);assert.equal(january.rawRevenueCents,1000000);assert.equal(january.months,5);
  assert.equal(january.factor,2.4);assert.equal(january.startMonth,'2025-08');assert.equal(january.endMonth,'2025-12');
@@ -123,7 +123,7 @@ test('abertura em agosto conta o mês sem receita e elimina somente a exigência
  assert.deepEqual(source,before);
  const missing=structuredClone(source);missing.priorRevenues=missing.priorRevenues.filter(row=>row.month!=='2025-10');
  const pending=buildRbt12Schedule(missing,['2026-01']).rows[0];
- assert.equal(pending.status,'MISSING_MONTHS');assert.equal(pending.rbt12Cents,null);assert.equal(pending.rawRevenueCents,null);
+ assert.equal(pending.status,'PARTIAL');assert.equal(pending.rbt12Cents,800000);assert.equal(pending.rawRevenueCents,800000);
  assert.deepEqual(pending.missingMonths,['2025-10']);assert.equal(pending.months,5);
  const unknown=structuredClone(source);delete unknown.activityStartDate;
  assert.equal(buildRbt12Schedule(unknown,['2026-01']).complete,false);
@@ -209,6 +209,6 @@ test('data explícita inválida ou conflitante não autoriza proporcionalizaçã
  const row=buildRbt12Schedule(zeroBefore,['2026-02']).rows[0];
  assert.equal(row.months,1);assert.equal(row.rbt12Cents,1200);assert.deepEqual(row.window.map(value=>value.month),['2026-01']);
  const unlabelled={...source};delete unlabelled.activityStartDate;
- assert.throws(()=>buildRbt12Schedule(unlabelled,['2026-02']),/histórico/);
+ assert.equal(buildRbt12Schedule(unlabelled,['2026-02']).rows[0].rbt12Cents,100);
  assert.equal(buildRbt12Schedule(unlabelled,['2026-02'],{activityStartDate:'2026-01-15'}).rows[0].rbt12Cents,1200);
 });

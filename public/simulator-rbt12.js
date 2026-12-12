@@ -1,7 +1,8 @@
 import {analysisMonthsForYear} from './analysis-period.js';
 
-export const RBT12_SCHEDULE_VERSION='RBT12_MONTHLY_SECTION_22_V2';
-export const RBT12_SCHEDULE_VERSIONS=Object.freeze(['RBT12_MONTHLY_SECTION_22_V1',RBT12_SCHEDULE_VERSION]);
+export const RBT12_SCHEDULE_VERSION='RBT12_MONTHLY_SECTION_22_V3';
+export const REPORT_RBT12_VERSION='RBT12_REPORT_SALES_V1';
+export const RBT12_SCHEDULE_VERSIONS=Object.freeze(['RBT12_MONTHLY_SECTION_22_V1','RBT12_MONTHLY_SECTION_22_V2',RBT12_SCHEDULE_VERSION,REPORT_RBT12_VERSION]);
 const limit=100_000_000_000_000;
 const validCents=value=>Number.isSafeInteger(value)&&value>=0&&value<=limit;
 const check=(condition,message)=>{if(!condition)throw new TypeError(message);};
@@ -80,7 +81,7 @@ export function section22RevenueHistory(extraction,options={}){
     typeof extraction.pa==='string'&&/^(0[1-9]|1[0-2])\/20\d{2}$/.test(extraction.pa),error);
   const pa=extractionMonth(extraction),start=activityStartDate(extraction,options);
   const source=extraction.priorRevenues===undefined?extraction.rbt12Window:extraction.priorRevenues;
-  check(Array.isArray(source)&&source.length>=(start?0:12)&&source.length<=1200,error);
+  check(Array.isArray(source)&&source.length>=(start||options.allowPartial?0:12)&&source.length<=1200,error);
   const plan=referencePlan(pa,start,{legacy:!hasNewBasis(extraction)&&!options.activityStartDate});
   const used=new Set(plan.expected);
   let previous='';
@@ -101,8 +102,8 @@ function composeReference(extraction,byMonth,sourceMonth,start,options={}){
   if(plan.method==='STARTUP_FIRST_MONTH'&&current?.month===sourceMonth&&!source.has(sourceMonth))source.set(sourceMonth,current);
   const missingMonths=plan.expected.filter(month=>!source.has(month));
   const window=plan.expected.filter(month=>source.has(month)).map(month=>({...source.get(month),usedInRbt12:true}));
-  const internalCents=window.reduce((total,row)=>total+row.internalCents,0),externalCents=window.reduce((total,row)=>total+row.externalCents,0);
-  const total=internalCents+externalCents;
+  const internalCents=window.reduce((total,row)=>total+(row.internalCents??0),0),externalCents=window.reduce((total,row)=>total+(row.externalCents??0),0);
+  const total=window.reduce((sum,row)=>sum+row.totalCents,0);
   check(validCents(total),'A soma das receitas do quadro 2.2 excede o limite da calculadora.');
   const rbt12Cents=missingMonths.length?null:annualizedCents(total,plan);
   const revenueSourceSection=plan.method==='STARTUP_FIRST_MONTH'&&byMonth.has(sourceMonth)?'2.2':plan.section;
@@ -144,10 +145,10 @@ export function reconcileSection22Extraction(extraction){
 
 /** Build each PA's legal window; pre-opening months are never missing history. */
 export function buildRbt12Schedule(extraction,sourceMonths,options={}){
-  const history=section22RevenueHistory(extraction,options),byMonth=new Map(history.map(row=>[row.month,row])),start=activityStartDate(extraction,options);
+  const history=section22RevenueHistory(extraction,{...options,allowPartial:true}),byMonth=new Map(history.map(row=>[row.month,row])),start=activityStartDate(extraction,options);
   check(Array.isArray(sourceMonths)&&sourceMonths.length>=1&&sourceMonths.length<=12&&
     sourceMonths.every(validMonth)&&new Set(sourceMonths).size===sourceMonths.length,'As competências da RBT12 mensal são inválidas ou duplicadas.');
-  const rows=sourceMonths.map(sourceMonth=>composeReference(extraction,byMonth,sourceMonth,start).row);
+  const rows=sourceMonths.map(sourceMonth=>availableReference(composeReference(extraction,byMonth,sourceMonth,start).row));
   return {version:RBT12_SCHEDULE_VERSION,source:'SIMPLES_SECTION_22',sourceSection:'2.2',pa:extraction.pa,
     ...(start?{activityStartDate:start}:{}),complete:rows.every(row=>row.status==='CONFIRMED'),rows};
 }
@@ -155,4 +156,75 @@ export function buildRbt12Schedule(extraction,sourceMonths,options={}){
 /** The source year identifies the legal PAs, not the reform-scenario year. */
 export function buildJanSepRbt12Schedule(extraction,sourceYear,options={}){
   return buildRbt12Schedule(extraction,analysisMonthsForYear(sourceYear),options);
+}
+
+/** Only the comparison may use partial sums. Reconciliation of the original PDF
+ * still requires every month, matching totals and a consistent extraction. */
+function availableReference(row){
+  if(row.status!=='MISSING_MONTHS'||!row.window.length)return row;
+  const total=row.window.reduce((sum,entry)=>sum+entry.totalCents,0);
+  return {...row,status:'PARTIAL',rbt12Cents:total,rawRevenueCents:total,factor:1};
+}
+
+/** Only actual sales-report months are evidence. Never use accounting placeholders,
+ * dates without sales coverage, scenario overrides, or a future month's revenue. */
+export function buildSimulationRbt12Schedule(extraction,reports,analysisPeriod){
+  const unavailable=new Set(analysisPeriod?.salesMissingMonths||[]);
+  const byMonth=new Map(),seen=new Set();
+  for(const {sourceMonth:month,fields} of reports){
+    check(validMonth(month)&&!seen.has(month),'Competência inválida ou duplicada para a RBT12.');
+    seen.add(month);
+    if(unavailable.has(month))continue;
+    const values=[fields.salesOptantCents,fields.salesNonOptantCents,fields.salesCpfCents,fields.serviceRevenueCents];
+    check(values.every(Number.isSafeInteger),'Receitas inválidas para a composição da RBT12.');
+    const totalCents=values.reduce((sum,value)=>sum+value,0);
+    if(totalCents<0)continue;
+    check(validCents(totalCents),'Receita acima do limite da RBT12.');
+    byMonth.set(month,{period:period(month),month,totalCents});
+  }
+  const months=reports.map(row=>row.sourceMonth);
+  const schedule=extraction?buildRbt12Schedule(extraction,months):{
+    version:REPORT_RBT12_VERSION,source:'REPORT_SALES',sourceSection:null,complete:false,
+    rows:months.map(month=>{
+      const row=availableReference(composeReference({},byMonth,month,null).row);
+      return {...row,revenueSourceSection:null};
+    })
+  };
+  for(const row of schedule.rows){
+    if(row.status!=='MISSING_MONTHS'||!byMonth.has(row.sourceMonth))continue;
+    const current=byMonth.get(row.sourceMonth).totalCents;
+    Object.assign(row,{status:'CURRENT_MONTH',rbt12Cents:current,rawRevenueCents:current,factor:1,revenueSourceSection:null});
+  }
+  return schedule;
+}
+
+/** New estimates must reconcile to the exact window, with absent months kept
+ * separate from explicit zeroes. Older schedules retain their original contract. */
+export function validScheduleRow(schedule,row){
+  const modern=[RBT12_SCHEDULE_VERSION,REPORT_RBT12_VERSION].includes(schedule.version);
+  if(!modern)return row.status==='CONFIRMED'?validCents(row.rbt12Cents):
+    row.status==='MISSING_MONTHS'&&row.rbt12Cents===null&&Array.isArray(row.missingMonths)&&row.missingMonths.length>0;
+  if(!Array.isArray(row.window)||!Array.isArray(row.missingMonths))return false;
+  const plan=referencePlan(row.sourceMonth,schedule.activityStartDate);
+  const known=new Set(row.window.map(entry=>entry.month));
+  const missing=plan.expected.filter(month=>!known.has(month));
+  if(row.months!==plan.months||row.method!==plan.method||row.startMonth!==(plan.expected[0]??null)||
+     row.endMonth!==(plan.expected.at(-1)??null)||known.size!==row.window.length||
+     missing.length+known.size!==plan.months||JSON.stringify(missing)!==JSON.stringify(row.missingMonths)||
+     !row.window.every(entry=>validCents(entry.totalCents)))return false;
+  const total=row.window.reduce((sum,entry)=>sum+entry.totalCents,0);
+  if(!missing.length)return row.status==='CONFIRMED'&&validCents(total)&&row.rbt12Cents===annualizedCents(total,plan);
+  if(schedule.complete)return false;
+  if(!known.size&&row.status==='MISSING_MONTHS')return row.rbt12Cents===null;
+  return row.factor===1&&validCents(row.rbt12Cents)&&row.rbt12Cents===row.rawRevenueCents&&
+    (known.size?row.status==='PARTIAL'&&total===row.rbt12Cents:row.status==='CURRENT_MONTH');
+}
+
+export function describeRbt12Estimate(row){
+  const missing=row.missingMonths.map(period).join(', ');
+  if(row.status==='MISSING_MONTHS')return `Sem receita disponível para a referência. Faltam ${missing}.`;
+  const amount=(row.rbt12Cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  const basis=row.status==='CURRENT_MONTH'?'receita da própria competência, sem histórico anterior':
+    `soma de ${row.window.length} de ${row.months} meses da janela`;
+  return `Estimativa gerencial de ${amount} pela ${basis}. Faltam ${missing}.`;
 }

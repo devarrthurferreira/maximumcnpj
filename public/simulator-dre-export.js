@@ -3,6 +3,7 @@ import {unifiedDreRows,dreDifalNotes,dreReportCoverage,dreRegimeStatuses,dreRepo
 import {buildDreExecutiveSummary,readDreValue} from './simulator-dre-summary.js';
 import {filterDreVisibleRegimes} from './simulator-dre-visibility.js';
 import {regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
+import {dreManagerialRbt12,dreRbt12Coverage,rbt12Method} from './simulator-dre-rbt12.js';
 import {irpjRowLabel} from './simulator-irpj-display.js';
 
 const BOM = '\uFEFF';
@@ -93,6 +94,8 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   const monthly = period === 'monthly',complete=period==='complete';
   const fixed=presentation.analysisPeriod?.version==='JAN_SEP_V1',monthCount=fixed?(presentation.months?.length||0):12;
   const regimes = presentation.regimes;
+  const management=dreManagerialRbt12(presentation);
+  const simplesVisible=regimes.some(regime=>['pure','hybrid'].includes(regime.id));
   const sharedCredits=presentation.report?.modelVersion?.includes('shared-used-credits');
   const regimeScope=regimes.length===4?'todos os regimes':regimes.length===1?'regime selecionado':'regimes selecionados';
   const rows = unifiedDreRows(presentation);
@@ -108,7 +111,7 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   textLine(['Empresa', company.name || '', 'Código', company.code || '', 'CNPJ', company.cnpj || '']);
   textLine(['Ano do cenário', year ?? presentation.year ?? presentation.calendarYear ?? '', 'Versão da apresentação', presentation.version || '']);
   textLine(['Unidades', 'Valores monetários em BRL (R$); percentuais em %.']);
-  textLine(['Critério',fixed?`Janela de janeiro a setembro: consolidado de ${monthCount} competências confirmadas, sem zerar ou projetar os meses ausentes. A RBT12 do Simples mantém sua referência própria de 12 meses.`:presentation.method==='REPORT_MONTHS_V1'?'Valores por competência dos relatórios. Total anual é a soma dos meses importados; meses fora do período sem dados.':'Valores da simulação preservados. Projeção mensal, não lançamentos históricos.']);
+  textLine(['Critério',fixed?`Janela de janeiro a setembro: consolidado de ${monthCount} competências confirmadas, sem zerar ou projetar os meses ausentes.${dreRbt12Coverage(presentation)}`:presentation.method==='REPORT_MONTHS_V1'?'Valores por competência dos relatórios. Total anual é a soma dos meses importados; meses fora do período sem dados.':'Valores da simulação preservados. Projeção mensal, não lançamentos históricos.']);
   if(presentation.statement?.version==='DRE_STATEMENT_V1'){
     textLine(['Critério da DRE',presentation.statement.note]);
     if(taxRows.length){
@@ -132,13 +135,21 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   textLine(['Cobertura dos relatórios',coverage.label,coverage.detail]);
   if(coverage.actual)textLine(['Competências de origem',coverage.sourceMonths.join(', ')]);
   if(fixed)textLine(['Competências excluídas do período fixo',(presentation.analysisPeriod.excludedMonths||[]).join(', ')||'Nenhuma']);
-  if(presentation.rbt12Source==='NOT_PROVIDED')textLine(['Referência de RBT12','Não informada nesta versão','Os cenários do Simples não foram calculados.']);
+  if(simplesVisible&&presentation.rbt12Source==='NOT_PROVIDED')textLine(['Referência de RBT12','Não informada nesta versão','Os cenários do Simples não foram calculados.']);
+  if(management){
+    textLine(['RBT12 gerencial',management.origin,management.notice]);
+    textLine(['Competência de origem','Base do Simples (R$)','Critério','Receitas ausentes']);
+    for(const row of management.rows){
+      const amount=row.firstBand?textCell('1ª faixa do anexo'):numberCell(Number.isSafeInteger(row.rbt12Cents)?row.rbt12Cents/100:null);
+      lines.push([textCell(row.sourceMonth),amount,textCell(rbt12Method(row)),textCell((row.missingMonths||[]).join(', '))].join(';'));
+    }
+  }
   for(const status of dreRegimeStatuses(presentation)){
     textLine(['Situação do regime',status.name,status.available?'Cálculo disponível':'Conferência necessária',status.status]);
     for(const group of status.months)textLine(['Situação por competência',status.name,group.months.join(', '),group.status]);
   }
   const diagnostic=presentation.simplesDiagnostic;
-  if(diagnostic?.version==='SIMPLES_DIAGNOSTIC_V1'){
+  if(simplesVisible&&diagnostic?.version==='SIMPLES_DIAGNOSTIC_V1'){
     textLine(['Simples Nacional',diagnostic.message,'Ação',diagnostic.action]);
     textLine(['Simples · critério',diagnostic.revenueBasis==='ACTUAL_REPORT_MONTHS'?'Receita real das competências importadas':'Receita anual da projeção salva','O cálculo não confirma a opção ou permanência legal no regime.']);
     for(const [label,value] of [['Receita de referência',diagnostic.revenueReference],['RBT12',diagnostic.rbt12],['Menor RBT12',diagnostic.rbt12Min],['Maior RBT12',diagnostic.rbt12Max],['Limite federal',diagnostic.federalLimit],['Sublimite de ICMS/ISS',diagnostic.sublimit]]){
@@ -226,11 +237,21 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
   const report=presentation.report;
   if(report){
     lines.push('');textLine(['Premissas e referências do cálculo','Versão do motor',report.modelVersion||'Não registrada']);
-    for(const warning of report.warnings||[])textLine(['Premissa / aviso',warning.title,warning.detail]);
+    // Keep one captured explanation per competence, including the months missing
+    // from its window. Concatenating the year can exceed the CSV reader's cell limit.
+    const byMonth=value=>management&&typeof value==='string'?value.split(/ (?=\d{4}-\d{2}(?::| · ))/):[value];
+    for(const warning of report.warnings||[]){
+      const details=warning.code==='rbt12-partial-coverage'?byMonth(warning.detail):[warning.detail];
+      for(const detail of details)textLine(['Premissa / aviso',warning.title,detail]);
+    }
     const entries=dreReportMemory(presentation);
     if(entries.length){
       textLine(['Memória consolidada','Seção','Item','Fórmula','Valor','Unidade']);
-      for(const item of entries)lines.push([textCell('Memória'),textCell(item.section),textCell(item.label),textCell(item.formula),typeof item.value==='number'?numberCell(item.value,item.unit==='percent'):textCell(item.value),textCell(item.unit==='percent'?'%':item.unit==='currency'?'BRL':item.unit)].join(';'));
+      for(const item of entries){
+        const values=['rbt12.schedule','simples.diagnostic'].includes(item.id)?byMonth(item.value):[item.value];
+        for(const value of values)lines.push([textCell('Memória'),textCell(item.section),textCell(item.label),textCell(item.formula),
+          typeof value==='number'?numberCell(value,item.unit==='percent'):textCell(value),textCell(item.unit==='percent'?'%':item.unit==='currency'?'BRL':item.unit)].join(';'));
+      }
     }
     for(const source of report.sources||[])textLine(['Referência normativa',source.label,source.url]);
   }

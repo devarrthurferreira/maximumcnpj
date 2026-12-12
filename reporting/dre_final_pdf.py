@@ -1,4 +1,4 @@
-"""Two fixed pages, using only the authorized and reconciled saved snapshot."""
+"""Two statement pages and, only for gaps in new RBT12 schedules, a review page."""
 from __future__ import annotations
 
 import io
@@ -10,7 +10,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, Table, TableStyle
 from .dre_charts import FONT, BOLD
-from .dre_model import SUBTOTALS, PERCENT_ROWS, money, percentage, finite, JAN_SEP_METHOD
+from .dre_model import SUBTOTALS, PERCENT_ROWS, money, percentage, finite, month_label, JAN_SEP_METHOD
 
 PAGE_W, PAGE_H = A4
 LEFT, RIGHT, BOTTOM = 34, PAGE_W - 34, 87
@@ -30,6 +30,7 @@ def render_final_pdf(model, letterhead):
     pdf.setTitle('Simulador Reforma Tributária - ' + str(model.company.get('name') or 'Empresa'))
     pdf.setAuthor('Maximum Contábil')
     regimes = model.regimes
+    pages = 3 if model.rbt12_review else 2
     label_width = 205 if len(regimes) == 4 else 220
     column_width = (WIDTH - label_width) / len(regimes)
 
@@ -55,6 +56,9 @@ def render_final_pdf(model, letterhead):
             'Cenário ' + str(model.year)] if value)
         top -= paragraph(identity, LEFT, top, WIDTH, 7.5, color=MUTED) + 4
         top -= paragraph(model.period_label + ' · ' + model.coverage, LEFT, top, WIDTH, 7.5, color=MUTED) + 12
+        if model.rbt12_review and page < 3:
+            top -= paragraph(model.simples_notice + ' Confira os meses ausentes na página 3.',
+                             LEFT, top, WIDTH, 7.2, True, BURGUNDY) + 6
         partial = model.snapshot.get('partialData') or {}
         if partial.get('status') == 'INCOMPLETE':
             missing = ' e '.join({'fiscal': 'Fiscal', 'accounting': 'Contábil'}[sector]
@@ -68,7 +72,7 @@ def render_final_pdf(model, letterhead):
         pdf.setStrokeColor(colors.HexColor('#E2D9DA'))
         pdf.line(LEFT, 82, RIGHT, 82)
         paragraph('Maximum Contábil · Simulação gerencial · Valores em R$', LEFT, 75, WIDTH - 45, 6.8, color=MUTED)
-        paragraph(f'{page} / 2', RIGHT - 35, 75, 35, 7.5, True, BURGUNDY, 2)
+        paragraph(f'{page} / {pages}', RIGHT - 35, 75, 35, 7.5, True, BURGUNDY, 2)
         return top
 
     def table(top, definitions, *, taxes=False, body_height=None):
@@ -141,7 +145,10 @@ def render_final_pdf(model, letterhead):
         if finite(rates['reduction']):
             rate_text += ' · ' + ('Sem redução' if rates['reduction'] == 0 else 'Redução de ' + percentage(rates['reduction'], 0))
         top -= paragraph(rate_text, LEFT, top, WIDTH, 8, color=MUTED) + 8
-    fiscal_warning = next((w for w in model.result.get('warnings', []) if isinstance(w, dict) and w.get('code') in ('icms-anticipation-partial', 'partial-fiscal-coverage', 'rbt12-partial-coverage')), None)
+    fiscal_codes = {'icms-anticipation-partial', 'partial-fiscal-coverage'}
+    if not model.managerial_rbt12:
+        fiscal_codes.add('rbt12-partial-coverage')
+    fiscal_warning = any(isinstance(w, dict) and w.get('code') in fiscal_codes for w in model.result.get('warnings', []))
     settlement_note = ('A linha CBS/IBS (D - C) desconta do débito nas saídas o crédito integral das compras. '
                        'Valor negativo indica saldo credor gerencial.' if model.shared_purchase_credits else
                        'As linhas ICMS (D - C) e CBS/IBS (D - C) mostram os débitos sobre as saídas menos os créditos utilizados.')
@@ -172,7 +179,7 @@ def render_final_pdf(model, letterhead):
         pending.append(regime['name'] + ': ' + reason)
     if pending:
         captions.append(styled_text(' | '.join(pending), 6.3, color=BURGUNDY))
-    schedule = model.snapshot.get('rbt12Schedule') or model.result.get('rbt12Schedule') or model.calendar.get('rbt12Schedule')
+    schedule = model.rbt12_schedule
     reference_rows = schedule.get('rows', []) if isinstance(schedule, dict) else []
     startup_rows = [row for row in reference_rows if row.get('status') == 'CONFIRMED' and
                     row.get('method') in ('STARTUP_FIRST_MONTH', 'STARTUP_AVERAGE', 'STARTUP_FIRST_BAND')]
@@ -235,5 +242,30 @@ def render_final_pdf(model, letterhead):
         note.drawOn(pdf, LEFT, cursor - height)
         cursor -= height + 4
     pdf.showPage()
+    if model.rbt12_review:
+        title = 'Simples Nacional · Conferência da RBT12'
+        pdf.bookmarkPage('rbt12')
+        pdf.addOutlineEntry(title, 'rbt12', 0)
+        top = header(3, title)
+        top -= paragraph('A tabela mostra os períodos de apuração (PA) com histórico incompleto. ' + model.simples_basis_note,
+                         LEFT, top, WIDTH, 8) + 10
+        rows = [[styled_text(label, 7.5, True, '#FFFFFF', 2 if index == 1 else 0)
+                 for index, label in enumerate(('PA', 'Referência (R$)', 'Base utilizada', 'Meses ausentes na janela'))]]
+        for month, (basis, value, missing) in model.rbt12_review.items():
+            rows.append([styled_text(month_label(month, True), 7.5, True),
+                         styled_text(money(value, False) if value is not None else '—', 7.5, align=2),
+                         styled_text(basis, 7.5), styled_text(missing, 7.5)])
+        review = Table(rows, colWidths=[60, 95, 140, WIDTH - 295], style=TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(BURGUNDY)),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.HexColor('#F7F8FA'), colors.white]),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        _, height = review.wrap(WIDTH, PAGE_H)
+        top -= height
+        review.drawOn(pdf, LEFT, top)
+        paragraph('As referências são gerenciais. Confira o histórico antes da apuração fiscal.',
+                  LEFT, top - 12, WIDTH, 8, True, BURGUNDY)
+        pdf.showPage()
     pdf.save()
     return stream.getvalue()

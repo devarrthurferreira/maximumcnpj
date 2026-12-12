@@ -2,7 +2,7 @@ import {test as base,expect,type Page,type APIRequestContext} from '@playwright/
 import {randomUUID} from 'node:crypto';
 import {MongoClient,type Db} from 'mongodb';
 import {hashPassword} from '../../src/security.ts';
-import {csvParse} from '../../src/domain.ts';
+import {readDreMonthlyCsv} from './dre-controls.ts';
 
 type Credentials={id:string;email:string;password:string};
 type Accounts={db:Db;workspaceId:string;accounting:Credentials;fiscal:Credentials};
@@ -238,9 +238,10 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     analysis=await saveSector(fiscalPage,id,'fiscal');expect(analysis.readiness.ready).toBe(true);
     expect(analysis.accounting.updatedBy.id).toBe(accounting.id);expect(analysis.fiscal.updatedBy.id).toBe(fiscal.id);
     const first=await generate(fiscalPage,id);
-    expect(first.analysisId).toBe(id);expect(first.rbt12Source).toBe('NOT_REQUIRED');expect(first.rbt12Extraction).toBeNull();
-    expect(first.draft.rbt12).toBeUndefined();expect(first.engineInput.rbt12).toBeNull();expect(first.rbt12Schedule).toBeUndefined();
-    expect(first.result.regimes.map((row:any)=>row.id)).toEqual(['presumed','actual']);expect(first.result.annualRevenue).toBe(3000);
+    expect(first.analysisId).toBe(id);expect(first.rbt12Source).toBe('NOT_PROVIDED');expect(first.rbt12Extraction).toBeNull();
+    expect(first.draft.rbt12).toBeNull();expect(first.rbt12Schedule.source).toBe('REPORT_SALES');
+    expect(analysis.config.regimeSelection.selected).toEqual(['presumed','actual']);
+    expect(first.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','presumed','actual']);expect(first.result.annualRevenue).toBe(3000);
     expect(first.reportMonths).toBe(9);
     expect(first.source.analysisPeriod).toMatchObject({version:'JAN_SEP_V1',sourceYear:2025,months:9,complete:true,
       excludedMonths:['2025-10','2025-11','2025-12'],missingMonths:[]});
@@ -254,8 +255,8 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     const storedAccounting=await db.collection<any>('analyses').findOne({_id:id,workspaceId});
     expect(storedAccounting?.accounting.data.months[0].sourceMonth).toBe('2026-01');
     expect(storedAccounting?.accounting.data.months.map((row:any)=>row.salariesCents)).toEqual(Array(9).fill(10000));
-    await expect(fiscalPage.locator('#dre-demonstrativo table thead th:not(:first-child)')).toHaveCount(2);
-    await expect(fiscalPage.locator('#dre-demonstrativo [data-dre-row="revenue"] td')).toHaveCount(2);
+    await expect(fiscalPage.locator('#dre-demonstrativo table thead th:not(:first-child)')).toHaveCount(4);
+    await expect(fiscalPage.locator('#dre-demonstrativo [data-dre-row="revenue"] td')).toHaveCount(4);
     await expect(fiscalPage.locator('#dre-demonstrativo [data-dre-row="revenue"] td').first()).toHaveText('R$ 3.000,00');
     await expect(fiscalPage.locator('[data-commercial-side="revenue"] [data-commercial-total]')).toHaveText('R$ 3.000,00');
     await expect(fiscalPage.locator('[data-commercial-side="purchases"] [data-commercial-total]')).toHaveText('R$ 600,00');
@@ -266,18 +267,17 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     const frozenRows=await db.collection('purchaseLines').find({workspaceId,jobId:{$in:jobIds}}).sort({jobId:1,index:1}).toArray();
     expect(frozenRows).toHaveLength(24);
 
-    const downloading=fiscalPage.waitForEvent('download');await fiscalPage.locator('#export-dre-csv').click();
-    const download=await downloading,stream=await download.createReadStream();let csv='';for await(const chunk of stream!)csv+=chunk;
-    const rows=csvParse(csv,';');expect(rows.some(row=>row[0]==='Lucro Presumido')).toBe(true);expect(rows.some(row=>row[0]==='Lucro Real')).toBe(true);
-    expect(rows.some(row=>['Simples Puro','Simples Híbrido'].includes(row[0]))).toBe(false);
-    expect(csv).toContain('Consolidado Jan–Set');
+    const rows=await readDreMonthlyCsv(fiscalPage);
+    expect(rows.some(row=>row[0]==='Lucro Presumido')).toBe(true);expect(rows.some(row=>row[0]==='Lucro Real')).toBe(true);
+    for(const label of ['Simples Puro','Simples Híbrido'])expect(rows.some(row=>row[0]===label)).toBe(true);
+    expect(rows.flat().some(cell=>cell.includes('Consolidado Jan–Set'))).toBe(true);
     const monthlyHeader=rows.find(row=>row[0]==='Regime'&&row[3]==='Indicador');
     expect(monthlyHeader).toBeTruthy();
     expect(monthlyHeader!.slice(6,15)).toEqual(['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro']);
     expect(monthlyHeader!.slice(15)).toEqual(['Consolidado Jan–Set / indicador do período','Observações','Referências']);
     await fiscalPage.evaluate(()=>{window.print=()=>{};});await fiscalPage.locator('#print-dre').click();
     await expect(fiscalPage.locator('#dre-print-document .dre-final-page')).toHaveCount(2);
-    await fiscalPage.pdf({path:info.outputPath('analysis-two-regimes-complete.pdf'),format:'A4',landscape:true,printBackground:true,preferCSSPageSize:true});
+    await fiscalPage.pdf({path:info.outputPath('analysis-four-regimes-complete.pdf'),format:'A4',landscape:true,printBackground:true,preferCSSPageSize:true});
 
     // A new login resumes shared costs; publication keeps only the latest DRE.
     await page.goto(`/analyses.html?id=${id}&sector=accounting`);
@@ -287,7 +287,7 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     await page.locator('[data-accounting-average="salariesCents"]').fill('150');
     analysis=await saveSector(page,id,'accounting',false);
     expect(analysis.currentSimulation).toMatchObject({id:first._id,stale:true});await expect(page.locator('#analysis-generate')).toBeEnabled();
-    expect(analysis.readiness.partial).toMatchObject({allowed:true,missingSectors:['accounting']});
+    expect(analysis.readiness).toMatchObject({canCompleteAccounting:true,partial:{allowed:false,missingSectors:[]}});
     expect(await get(page.request,`/api/v4/simulations/${first._id}`)).toEqual(first);
     await saveSector(page,id,'accounting');const second=await generate(page,id);
     expect(second._id).not.toBe(first._id);expect(second.parentSimulationId).toBe(first._id);expect(second.monthlyInputs[0].values.salaries).toBe(150);
@@ -298,12 +298,12 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     await saveConfig(page);
     await page.goto(`/analyses.html?id=${id}&sector=fiscal`);await saveSector(page,id,'fiscal');
     await page.goto(`/analyses.html?id=${id}&sector=accounting`);await saveSector(page,id,'accounting');
-    const single=await generate(page,id);expect(single.result.regimes.map((row:any)=>row.id)).toEqual(['actual']);
-    await expect(page.locator('#dre-demonstrativo table thead th:not(:first-child)')).toHaveCount(1);await expect(page.locator('#dre-display-status')).toContainText('1 de 1 regime gerado');
-    await expect(page.locator('#dre-demonstrativo [data-dre-row="revenue"] td')).toHaveCount(1);
+    const single=await generate(page,id);expect(single.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','actual']);
+    await expect(page.locator('#dre-demonstrativo table thead th:not(:first-child)')).toHaveCount(3);await expect(page.locator('#dre-display-status')).toContainText('3 de 3 regimes gerados');
+    await expect(page.locator('#dre-demonstrativo [data-dre-row="revenue"] td')).toHaveCount(3);
     await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
     await expect(page.locator('#dre-print-document .dre-final-page')).toHaveCount(2);
-    await page.pdf({path:info.outputPath('analysis-single-regime-complete.pdf'),format:'A4',landscape:true,printBackground:true,preferCSSPageSize:true});
+    await page.pdf({path:info.outputPath('analysis-three-regimes-complete.pdf'),format:'A4',landscape:true,printBackground:true,preferCSSPageSize:true});
     await page.goto(`/analyses.html?id=${id}&view=versions`);
     await expect(page.locator('[data-analysis-version]')).toHaveCount(1);
     await expect(page.locator(`[data-analysis-version="${single._id}"]`)).toContainText('Última DRE salva');
@@ -319,7 +319,7 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
   }finally{await fiscalContext.close();}
 });
 
-test('PDF escolhido exige leitura confirmada, trocar regimes retira a referência e conflito mantém campos digitados',async({page,browser,baseURL,analysisAccounts})=>{
+test('PDF escolhido exige leitura confirmada, trocar regimes preserva a referência e conflito mantém campos digitados',async({page,browser,baseURL,analysisAccounts})=>{
   test.setTimeout(120_000);
   await signIn(page.request,baseURL!,analysisAccounts.accounting);const client=await company(page.request,baseURL!);
   let analysis=(await post(page.request,baseURL!,'/api/v4/analyses',{clientId:client.id,year:2027,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['pure','hybrid']}})).analysis;
@@ -339,8 +339,9 @@ test('PDF escolhido exige leitura confirmada, trocar regimes retira a referênci
   await page.locator('#analysis-config-form input[name="regime"][value="hybrid"]').uncheck();
   await page.locator('#analysis-config-form input[name="regime"][value="actual"]').check();
   await saveConfig(page);await openSector(page,'fiscal','documents');
-  await expect(page.locator('#analysis-rbt12-pdf,#analysis-rbt12')).toHaveCount(0);
-  analysis=await saveSector(page,id,'fiscal');expect(analysis.fiscal.data).toMatchObject({rbt12Source:'NOT_REQUIRED',rbt12:null,rbt12DocumentId:null,rbt12ExtractionId:null,rbt12ManualConfirmed:false});
+  await expect(page.locator('#analysis-rbt12')).toHaveValue('100000.00');
+  analysis=await saveSector(page,id,'fiscal');expect(analysis.fiscal.data).toMatchObject({rbt12Source:'MANUAL',rbt12:100000,rbt12DocumentId:null,rbt12ExtractionId:null,rbt12ManualConfirmed:true});
+  expect(analysis.config.regimeSelection.selected).toEqual(['actual']);
 
   await page.goto(`/analyses.html?id=${id}&sector=accounting`);
   await fillAverage(page,'2025',[100,0,0,0,0]);
@@ -365,7 +366,7 @@ test('PDF escolhido exige leitura confirmada, trocar regimes retira a referênci
     expect((await get(page.request,`/api/v4/analyses/${id}`)).analysis.accounting.data.months[0].salariesCents).toBe(11100);
     concurrent.on('dialog',dialog=>dialog.accept());await concurrent.getByRole('button',{name:'Recarregar o trabalho salvo'}).click();
     await expect(concurrent.locator('[data-accounting-average="salariesCents"]')).toHaveValue('111.00');
-    const saved=await generate(concurrent,id);expect(saved.result.regimes.map((row:any)=>row.id)).toEqual(['actual']);expect(saved.rbt12Source).toBe('NOT_REQUIRED');
+    const saved=await generate(concurrent,id);expect(saved.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','actual']);expect(saved.rbt12Source).toBe('MANUAL');
   }finally{await context.close();}
 });
 
@@ -395,23 +396,26 @@ test('Análise conclui e exporta sem RBT12 ou PDF; informar PGDAS-D manualmente 
   analysis=await saveSector(page,id,'accounting');expect(analysis.readiness.ready).toBe(true);
   const first=await generate(page,id);
   expect(first.rbt12Source).toBe('NOT_PROVIDED');expect(first.draft.rbt12).toBeNull();
-  expect(first.rbt12Extraction).toBeNull();expect(first.rbt12Manual).toBeUndefined();expect(first.rbt12Schedule).toBeUndefined();
-  expect(first.result.regimes.filter((row:any)=>row.available).map((row:any)=>row.id)).toEqual(['presumed','actual']);
-  expect(first.result.simplesDiagnostic).toMatchObject({available:false,statusCode:'MISSING_RBT12',rbt12:null});
-  for(const month of first.result.monthlyResults)expect(month.engineInput.rbt12).toBeNull();
+  expect(first.rbt12Extraction).toBeNull();expect(first.rbt12Manual).toBeUndefined();
+  expect(first.rbt12Schedule.source).toBe('REPORT_SALES');
+  expect(first.result.regimes.filter((row:any)=>row.available).map((row:any)=>row.id)).toEqual(['pure','hybrid','presumed','actual']);
+  expect(first.result.simplesDiagnostic).toMatchObject({available:true,rbt12Min:1000,rbt12Max:3000});
+  expect(first.result.monthlyResults.map((month:any)=>month.engineInput.rbt12)).toEqual([1000,1000,...Array(7).fill(3000)]);
   await expect(page.locator('#dre-demonstrativo [data-dre-row=netProfit]')).toBeVisible();
-  await page.locator('#tax-demonstrativo .dre-tax-details > summary').click();
-  await expect(page.locator('#tax-demonstrativo [data-simples-diagnostic="MISSING_RBT12"]')).toBeVisible();
-  await expect(page.locator('#simulation-snapshot')).toContainText('não informada · opcional');
+  await expect(page.locator('#tax-demonstrativo [data-rbt12-managerial]')).toContainText('relatórios de vendas');
+  await page.locator('#tax-demonstrativo .dre-tax-details > summary').filter({hasText:'Conferir cálculo dos impostos'}).click();
+  await expect(page.locator('#tax-demonstrativo [data-simples-diagnostic]')).toContainText('Cálculo disponível');
+  await expect(page.locator('#simulation-snapshot')).toContainText('RBT12 gerencial');
   await expect(page.locator('#simulation-result')).not.toContainText('NaN');
   const downloading=page.waitForEvent('download');await page.locator('#export-dre-csv').click();
   const download=await downloading,stream=await download.createReadStream();let csv='';for await(const chunk of stream!)csv+=chunk;
-  expect(csv).toContain('Não informada nesta versão');expect(csv).toContain('Os cenários do Simples não foram calculados');
+  expect(csv).toContain('RBT12 gerencial');expect(csv).toContain('Relatórios de vendas');expect(csv).not.toContain('Os cenários do Simples não foram calculados');
   expect(csv).not.toContain('RBT12 fixa: 0');
   await page.screenshot({path:info.outputPath('analysis-without-rbt12-result.png'),fullPage:true});
   await page.reload();await expect(page.locator('#dre-demonstrativo [data-dre-row=netProfit]')).toBeVisible();
-  await page.locator('#tax-demonstrativo .dre-tax-details > summary').click();
-  await expect(page.locator('#tax-demonstrativo [data-simples-diagnostic="MISSING_RBT12"]')).toBeVisible();
+  await expect(page.locator('#tax-demonstrativo [data-rbt12-managerial]')).toContainText('relatórios de vendas');
+  await page.locator('#tax-demonstrativo .dre-tax-details > summary').filter({hasText:'Conferir cálculo dos impostos'}).click();
+  await expect(page.locator('#tax-demonstrativo [data-simples-diagnostic]')).toContainText('Cálculo disponível');
   expect(await get(page.request,`/api/v4/simulations/${first._id}`)).toEqual(first);
 
   await page.goto(`/analyses.html?id=${id}&sector=fiscal`);await openSector(page,'fiscal','rbt12');

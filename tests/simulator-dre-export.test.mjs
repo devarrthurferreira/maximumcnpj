@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {buildDreCsv, buildDreExportPayload} from '../public/simulator-dre-export.js';
 import {buildDrePresentation, unifiedDreRows, dreReportCoverage, dreRegimeStatuses, dreReportMemory} from '../public/simulator-dre.js';
 import {renderDrePrintDocument,renderAnnualDre} from '../public/simulator-dre-view.js';
+import {csvParse} from '../src/domain.ts';
+import {buildSimulationRbt12Schedule} from '../public/simulator-rbt12.js';
+import {calculateMonthlySimulation} from '../public/simulator-monthly.js';
 import {buildMonthlyDre, DRE_ROWS} from '../public/simulator-calendar.js';
 import {drePdfFixture} from './fixtures/dre-pdf.mjs';
 import {irpjRowLabel} from '../public/simulator-irpj-display.js';
@@ -398,4 +401,42 @@ test('CSV anual, mensal e completo terminam a DRE com apuração informativa de 
     for(const row of [...annual,...monthly])assert(row.at(-2).includes('não somar novamente'));
   }
   assert.deepEqual(presentation,before);assert.deepEqual(result,original);
+});
+
+test('Simples sem extrato mantém a mesma referência gerencial na tela, no CSV e nas duas páginas impressas',()=>{
+  const saved=drePdfFixture({variant:'without-rbt12'}),reports=saved.source.monthlyReports;
+  const schedule=buildSimulationRbt12Schedule(null,reports,saved.analysisPeriod);
+  const calculated=calculateMonthlySimulation(saved.draft,reports,saved.monthlyInputs,saved.source.sales.jobId,schedule,saved.analysisPeriod);
+  const calendar=buildMonthlyDre(calculated.result,saved.year,null,saved.reportPeriod);
+  const presentation=buildDrePresentation({...calculated,source:saved.source,rbt12Source:'NOT_PROVIDED',calendar});
+  const options={presentation,calendar,year:saved.year},before=structuredClone(options);
+  assert.equal(presentation.rbt12Source,'REPORT_SALES');
+  for(const render of [renderAnnualDre,renderDrePrintDocument,buildDreCsv]){
+    const output=render(options);
+    assert.match(output,/Simples Nacional · referência gerencial/);
+    assert.match(output,/sem anualizar/);
+    assert.doesNotMatch(output,/A RBT12 do Simples mantém sua referência própria de 12 meses|RBT12 não informada|NaN|undefined/);
+    assert.doesNotMatch(render({...options,visibleRegimeIds:['actual']}),/data-rbt12-managerial|Simples Nacional · referência gerencial|Base do Simples/);
+  }
+  const screen=renderAnnualDre(options),print=renderDrePrintDocument(options);
+  for(const document of [screen,print]){
+    assert.match(document,/R\$ 163\.325,00/);
+    assert.match(document,/R\$ 1\.614\.970,00/);
+  }
+  assert.match(screen,/01\/2024, 02\/2024/);
+  assert.equal((print.match(/class="dre-final-page"/g)||[]).length,2);
+  for(const period of ['annual','monthly','complete']){
+    const csv=buildDreCsv({...options,period}),rows=csvParse(csv),start=rows.findIndex(row=>row[0]==='Competência de origem');
+    assert.doesNotMatch(csv,/Os cenários do Simples não foram calculados/);
+    const references=rows.filter(row=>row[0]==='Memória'&&row[2]==='RBT12 e início de atividade por competência');
+    assert.equal(references.length,9);
+    assert.match(references[8][4],/^2025-09/);
+    assert(start>=0);
+    assert.equal(rows[start+1][1],'163325,00');
+    assert.match(rows[start+1][2],/Receita do próprio mês/);
+    assert.equal(rows[start+9][1],'1614970,00');
+    assert.match(rows[start+9][2],/8 de 12 meses/);
+    assert.equal(rows[start+9][3],'2024-09, 2024-10, 2024-11, 2024-12');
+  }
+  assert.deepEqual(options,before);
 });

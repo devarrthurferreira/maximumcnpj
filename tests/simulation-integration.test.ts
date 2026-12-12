@@ -156,7 +156,11 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
       await records.updateOne(scope({_id:input.rbt12ExtractionId}),{$set:{result:extraction}});
       const incomplete=structuredClone(extraction);incomplete.priorRevenues.splice(5,1);
       await records.updateOne(scope({_id:input.rbt12ExtractionId}),{$set:{result:incomplete}});
-      await assert.rejects(createSimulation(actor,fresh),(error:any)=>error.code==='RBT12_MONTHS_MISSING'&&error.message.includes('2024-06'));
+      const estimated=await createSimulation(actor,fresh);
+      assert.equal(estimated.rbt12Schedule.rows[0].status,'PARTIAL');
+      assert.deepEqual(estimated.rbt12Schedule.rows[0].missingMonths,['2024-06']);
+      assert.equal(estimated.engineInput.months[0].input.rbt12,132000);
+      assert(estimated.result.simplesDiagnostic.available);
       assert.deepEqual(await getSimulation(saved._id),saved,'Receitas removidas da fonte não apagam a composição móvel congelada.');
       const changed=structuredClone(extraction);changed.priorRevenues[5].internalCents+=100;changed.priorRevenues[5].totalCents+=100;
       await records.updateOne(scope({_id:input.rbt12ExtractionId}),{$set:{result:changed}});
@@ -472,7 +476,7 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
       assert.deepEqual(await getSimulation(saved._id),saved,'O histórico OCR anterior permanece imutável.');
     });
 
-    await t.test('RBT12 opcional salva e reabre sem PDF ou estimativa, mantendo cálculos dos demais regimes e autorização',async()=>{
+    await t.test('RBT12 opcional salva e reabre sem PDF com referência gerencial, mantendo cálculos dos demais regimes e autorização',async()=>{
       const {rbt12:_omitted,...withoutRbt12}=draft;
       const request={...input,simulationId:randomUUID(),rbt12ExtractionId:undefined,rbt12Source:'NOT_PROVIDED',
         draft:{...withoutRbt12,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['pure','hybrid','presumed','actual']}}};
@@ -484,23 +488,25 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
       for(const rbt12 of [0,123456])await assert.rejects(createSimulation(actor,{...request,draft:{...request.draft,rbt12}}),code('RBT12_SOURCE'));
       const noReference=await createSimulation(operator,request);
       assert.equal(noReference.rbt12Source,'NOT_PROVIDED');assert.equal(noReference.draft.rbt12,null);
-      assert.equal(noReference.rbt12Extraction,null);assert.equal(noReference.rbt12Manual,undefined);assert.equal(noReference.rbt12Schedule,undefined);
-      assert.equal(noReference.engineInput.rbt12,null);assert(noReference.engineInput.months.every((row:any)=>row.input.rbt12===null));
-      assert.deepEqual(noReference.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',false],['hybrid',false],['presumed',true],['actual',true]]);
-      assert.equal(noReference.result.simplesDiagnostic.statusCode,'MISSING_RBT12');
-      assert.equal(noReference.result.simplesDiagnostic.rbt12,null);
+      assert.equal(noReference.rbt12Extraction,null);assert.equal(noReference.rbt12Manual,undefined);assert.equal(noReference.rbt12Schedule.source,'REPORT_SALES');
+      assert.equal(noReference.rbt12Schedule.rows[0].status,'CURRENT_MONTH');
+      assert.equal(noReference.rbt12Schedule.rows[1].status,'PARTIAL');
+      assert.equal(noReference.engineInput.months[0].input.rbt12,noReference.rbt12Schedule.rows[0].rbt12Cents/100);
+      assert.equal(noReference.engineInput.months[1].input.rbt12,noReference.engineInput.months[0].input.rbt12);
+      assert.deepEqual(noReference.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',true],['hybrid',true],['presumed',true],['actual',true]]);
+      assert(noReference.result.simplesDiagnostic.available);
       assert(noReference.monthlyDre.regimes.filter((row:any)=>['pure','hybrid'].includes(row.id)).every((row:any)=>
-        row.available===false&&row.rows.every((value:any)=>value.annual===null&&value.months.every((amount:any)=>amount===null))));
-      assert(['presumed','actual'].includes(noReference.result.bestRegimeId));
-      assert(!noReference.result.warnings.some((row:any)=>row.code==='estimated-rbt12'));
+        row.available&&row.rows.find((value:any)=>value.key==='das').annual<0));
+      assert(noReference.result.warnings.some((row:any)=>row.code==='rbt12-partial-coverage'));
       assert.deepEqual(await getSimulation(noReference._id),noReference);
       assert.deepEqual(await createSimulation(operator,{...request,draft:{...request.draft,rbt12:null}}),noReference,
         'Ausência omitida e null explícito têm a mesma representação idempotente.');
       const onlySimples=await createSimulation(operator,{...request,simulationId:randomUUID(),
         draft:{...request.draft,rbt12:null,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['pure']}}});
-      assert.equal(onlySimples.result.regimes.length,1);assert.equal(onlySimples.result.regimes[0].available,false);
-      assert.equal(onlySimples.result.bestRegimeId,null);assert.equal(onlySimples.bestAnnualProfit,null);
-      assert.equal(onlySimples.bestRegimeName,null);assert.deepEqual(await getSimulation(onlySimples._id),onlySimples);
+      assert.deepEqual(onlySimples.result.regimes.map((row:any)=>row.id),['pure','hybrid']);
+      assert(onlySimples.result.regimes.every((row:any)=>row.available));
+      assert(['pure','hybrid'].includes(onlySimples.result.bestRegimeId));
+      assert.deepEqual(await getSimulation(onlySimples._id),onlySimples);
       assert.deepEqual(await getSimulation(saved._id),saved);assert.equal(providerCalls,4);
     });
 

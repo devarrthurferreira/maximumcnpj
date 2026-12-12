@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## [0.74.0] - 2026-12-12
+
+- Inclui o Simples Puro e o Híbrido nas novas comparações e conserva a referência do PGDAS-D ao mudar os regimes selecionados.
+- Soma as receitas disponíveis de cada janela parcial de RBT12, identifica as competências ausentes e separa estimativas gerenciais de janelas completas.
+- Na ausência de extrato ou referência manual, usa os relatórios de vendas. Sem histórico na janela, sinaliza a receita do próprio mês quando disponível. Sem nenhuma base, mantém o aviso de indisponibilidade.
+- Mostra a conferência na DRE, no CSV, na impressão e no PDF. Mantém os valores das emissões anteriores e as demais regras da calculadora.
+
 ## [0.73.0] - 2026-12-12
 
 - Calcula o valor líquido das compras elegíveis com o divisor de CBS e IBS do fornecedor depois de excluir o ICMS proporcional da compra. O Híbrido, o Presumido e o Real recebem o mesmo crédito mensal, independentemente do débito nas vendas.

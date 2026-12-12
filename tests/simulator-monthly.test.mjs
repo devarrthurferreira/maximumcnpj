@@ -51,7 +51,7 @@ test('dois primeiros PAs2027 mantêm receitas positivas reais e DAS da primeira 
  assert.equal(calendar.regimes.find(row=>row.id==='pure').rows.find(row=>row.key==='das').annual,-1200);
 });
 
-test('proporcionalização não libera lacuna posterioràabertura nem usa RBT12 fixa para completar',()=>{
+test('histórico parcial após a abertura usa a soma disponível sem extrapolação ou RBT12 fixa',()=>{
  const rows=[{...make(1,100000,0,0,0),sourceMonth:'2026-01'}];
  const source={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',pa:'02/2026',activityStartDate:'2025-11-01',
   priorRevenues:[openingRevenue('2025-11',100000),openingRevenue('2026-01',100000)]};
@@ -60,10 +60,11 @@ test('proporcionalização não libera lacuna posterioràabertura nem usa RBT12 
  const range={startMonth:'2026-01',endMonth:'2026-01',months:1};
  const period=buildAnalysisPeriod(range,range);
  const result=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',schedule,period).result;
- assert.equal(result.regimes.find(row=>row.id==='pure').available,false);
- assert.equal(result.regimes.find(row=>row.id==='hybrid').available,false);
+ assert.equal(result.regimes.find(row=>row.id==='pure').available,true);
+ assert.equal(result.regimes.find(row=>row.id==='hybrid').available,true);
  assert.equal(result.regimes.find(row=>row.id==='presumed').available,true);
- assert.equal(result.simplesDiagnostic.rbt12,null);assert.equal(result.annualRevenue,1000);
+ assert.equal(result.simplesDiagnostic.rbt12,1000);assert.equal(result.annualRevenue,1000);
+ assert.match(result.warnings.find(w=>w.code==='rbt12-partial-coverage').detail,/12\/2025/);
 });
 test('movimentos tributários confirmados iguais a zero não capturam menos zero',()=>{
  const rows=[make(1,0,0,0,0)],result=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales').result;
@@ -277,7 +278,9 @@ test('RBT12 móvel muda a alíquota sem bloquear a antecipação no patamar de 3
  close(out.result.monthlyResults[0].result.memory.find(row=>row.id==='icmsAnticipation.source').value,732);
  assert(!out.result.memory.some(row=>row.id==='rbt12'));
  const partial=buildRbt12Schedule({...extraction,priorRevenues:extraction.priorRevenues.slice(1)},rows.map(row=>row.sourceMonth));
- assert.throws(()=>calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',partial),/2024-01/);
+ const partialResult=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',partial);
+ assert.deepEqual(partialResult.engineInput.months.map(row=>row.input.rbt12),[3300000,3600000]);
+ assert.deepEqual(partialResult.rbt12Schedule.rows[0].missingMonths,['2024-01']);
  assert.throws(()=>calculateMonthlySimulation(draft,[rows[0],{...rows[1],anticipation:null}],rows.map(row=>baselineMonth(row)),'sales',schedule),/todas as competências/);
 });
 

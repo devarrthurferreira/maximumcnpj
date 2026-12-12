@@ -412,6 +412,8 @@ class Report:
                         if m.result.get('bestRegimeId') and m.options.get('regimeIds') is not None else
                         'Esta versão não registra um regime vencedor. ') +
                        'Consulte a disponibilidade e as condições dos cenários nas próximas páginas.')
+        if m.rbt12_review:
+            insight += ' ' + m.simples_notice + ' Confira a seção de premissas.'
         self.add(self.note(insight), Spacer(1, 8))
         self.add(self.p('Emitido em ' + display_date(m.emitted_at) + ' (horário de Brasília). '
                         'Versão salva em ' + display_date(m.snapshot.get('createdAt')) + '.', 'small'))
@@ -818,12 +820,16 @@ class Report:
         self.title('Premissas, cobertura e conferências', 'Condições e referências capturadas na versão que deu origem a este relatório.')
         self.add(self.note(m.coverage_note), Spacer(1, 9))
         has_simples = any(regime['id'] in ('pure', 'hybrid') for regime in m.regimes)
-        if has_simples and m.snapshot.get('rbt12Source'):
+        schedule = m.rbt12_schedule
+        source = schedule.get('source') if m.rbt12_review else m.snapshot.get('rbt12Source')
+        if has_simples and source:
             labels = {'MANUAL': 'Informada manualmente e confirmada no cenário', 'NOT_REQUIRED': 'Não exigida pelos regimes selecionados',
                       'NOT_PROVIDED': 'Não informada nesta versão; os cenários do Simples não foram calculados',
+                      'REPORT_SALES': 'Relatórios de vendas',
                       'SIMPLES_SECTION_22': 'Extrato do Simples, seção 2.2', 'SIMPLES_PDF': 'PDF do Simples, leitura histórica'}
-            self.add(self.p('Referência de RBT12: ' + labels.get(m.snapshot['rbt12Source'], str(m.snapshot['rbt12Source'])) + '.', 'body'))
-        schedule = m.snapshot.get('rbt12Schedule') or m.result.get('rbt12Schedule') or m.calendar.get('rbt12Schedule')
+            self.add(self.p('Referência de RBT12: ' + labels.get(source, str(source)) + '.', 'body'))
+        if m.rbt12_review:
+            self.add(self.note(m.simples_notice + ' ' + m.simples_basis_note, warning=True))
         if has_simples and isinstance(schedule, dict) and isinstance(schedule.get('rows'), list):
             openings = sorted({row.get('activityStartDate') for row in schedule['rows'] if row.get('activityStartDate')})
             if openings:
@@ -832,6 +838,11 @@ class Report:
                                 'A proporcionalização altera a referência da alíquota; a receita efetiva do período permanece a informada.', 'body'))
             reference_rows = []
             for row in schedule['rows']:
+                if row.get('sourceMonth') in m.rbt12_review:
+                    basis, value, missing = m.rbt12_review[row['sourceMonth']]
+                    reference_rows.append([month_label(row['sourceMonth'], True), self.number(value),
+                                           f'{basis}. Faltam {missing}.'])
+                    continue
                 confirmed = row.get('status') == 'CONFIRMED'
                 method, months = row.get('method'), row.get('months')
                 condition = 'Confirmada' if confirmed else 'Há meses ausentes'

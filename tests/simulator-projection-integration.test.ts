@@ -39,7 +39,7 @@ test('MongoDB: quatro competências -> valores mensais -> soma do período, hist
   assert.equal(saved.projection.version,'REPORT_MONTHS_V1');assert.equal(saved.projection.reportMonths,4);assert.equal(saved.projection.timeline.length,4);
   assert.equal(saved.projection.totals.sales.totalCents,40000000);assert.equal(saved.projection.timeline[0].salesCents,10000000);
   assert.equal(saved.projection.totals.sales.annualCents,40000000);assert.equal(saved.projection.scenario.annual.revenueCents,40800000);
-  assert.equal(saved.result.annualRevenue,408000);assert(saved.engineInput.months.every((row:any)=>row.input.rbt12===888888.88));assert.equal(saved.engineInput.rbt12Method,'RBT12_MONTHLY_SECTION_22_V2');assert.equal(saved.manuallyAdjusted,true);
+  assert.equal(saved.result.annualRevenue,408000);assert(saved.engineInput.months.every((row:any)=>row.input.rbt12===888888.88));assert.equal(saved.engineInput.rbt12Method,'RBT12_MONTHLY_SECTION_22_V3');assert.equal(saved.manuallyAdjusted,true);
   assert.deepEqual(await getSimulation(saved._id),saved);assert.deepEqual(await createSimulation(actor,request),saved);
   await assert.rejects(createSimulation(actor,{...request,simulationId:randomUUID(),reportMonths:5}),(e:any)=>e.code==='SIMULATION_PERIOD');
   await assert.rejects(createSimulation(actor,{...request,simulationId:randomUUID(),projection:{projectionMonths:16}}),(e:any)=>e.code==='VALIDATION');

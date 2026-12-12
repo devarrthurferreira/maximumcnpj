@@ -1,5 +1,6 @@
 import {dreRows, hasJanSepIncomeTax, MONTH_NAMES} from './simulator-calendar.js';
 import {buildRevenueReconciliation} from './revenue-reconciliation.js';
+import {dreRbt12Coverage} from './simulator-dre-rbt12.js';
 import {financialWarningDetail} from './financial-alerts-view.js';
 import {resolveRegimeSelection,requiresSimplesReference,regimeMemoryApplies,regimeWarningApplies} from './regime-selection.js';
 import {reconcileIrpj,IRPJ_RECONCILIATION_VERSION,QUARTERLY_IRPJ_RECONCILIATION_VERSION,usesQuarterlyIncomeTax} from './irpj-reconciliation.js';
@@ -63,7 +64,7 @@ export function dreReportCoverage(presentation) {
     const fullCoverage=complete&&count===9,omitted=expected.filter(month=>!included.includes(month));
     return {actual:true,sourceMonths:included,count,completeYear:false,completePeriod:complete,fullCoverage,omittedMonths:omitted,
       label:`Janeiro a setembro · ${count} de 9 competências`,
-      detail:complete?`O consolidado soma ${count} ${count===1?'competência disponível':'competências disponíveis'} desta versão: ${included.join(', ')}. ${omitted.length?'Não incluídas nesta versão: '+omitted.join(', ')+'. Gere novamente com os relatórios atuais para recuperar as competências disponíveis. ':''}Meses sem movimento dentro da cobertura são mantidos; ausência de dados não confirma ausência de movimento. Outubro a dezembro ficam fora da análise. A RBT12 do Simples mantém sua referência própria de 12 meses.`:'Nenhuma competência com dados suficientes entre janeiro e setembro. Não há consolidado disponível.'};
+      detail:complete?`O consolidado soma ${count} ${count===1?'competência disponível':'competências disponíveis'} desta versão: ${included.join(', ')}. ${omitted.length?'Não incluídas nesta versão: '+omitted.join(', ')+'. Gere novamente com os relatórios atuais para recuperar as competências disponíveis. ':''}Meses sem movimento dentro da cobertura são mantidos; ausência de dados não confirma ausência de movimento. Outubro a dezembro ficam fora da análise.${dreRbt12Coverage(presentation)}`:'Nenhuma competência com dados suficientes entre janeiro e setembro. Não há consolidado disponível.'};
   }
   const count=sourceMonths.length,years=new Set(sourceMonths.map(value=>value.slice(0,4))),completeYear=count===12&&years.size===1;
   const label=completeYear?'Ano de origem completo · 12 de 12 competências':count===12?'12 competências em mais de um ano de origem':`Período parcial · ${count} de 12 competências`;
@@ -153,7 +154,10 @@ export function unifiedDreRows(presentation) {
 export function buildDrePresentation({result,monthlyGroups,projection,source,reportMonths,engineInput,reprocessing,calendar,taxSources,rbt12Source}={}) {
   const capturedSelection=result?.regimeSelection!==undefined?result.regimeSelection:engineInput?.regimeSelection!==undefined?engineInput.regimeSelection:calendar?.regimeSelection;
   const regimeSelection=capturedSelection===undefined?undefined:resolveRegimeSelection(capturedSelection),hasSimples=requiresSimplesReference(regimeSelection);
-  const capturedRbt12Source=rbt12Source??result?.rbt12Source??calendar?.rbt12Source;
+  const schedule=calendar?.rbt12Schedule??result?.rbt12Schedule;
+  // The source of a captured sales estimate takes precedence over the missing manual/PDF input.
+  const capturedRbt12Source=schedule?.source==='REPORT_SALES'?'REPORT_SALES':
+    rbt12Source??result?.rbt12Source??calendar?.rbt12Source??schedule?.source;
   const originals = (Array.isArray(result?.regimes) ? result.regimes : []).filter(regime=>!regimeSelection||regimeSelection.selected.includes(regime.id));
   const actual=result?.method==='REPORT_MONTHS_V1';
   const provisionedIrpj=usesQuarterlyIncomeTax(result),cumulativeJanSep=hasJanSepIncomeTax(result);
@@ -743,7 +747,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     ...(statement?{statement,taxStatement}:{}),
     ...(analysisPeriod?{analysisPeriod,appliedCredits,commercialComposition,monthlyCommercialComposition}:{}),
     ...(regimeSelection?{regimeSelection}:{}),
-    ...(['NOT_PROVIDED','NOT_REQUIRED','MANUAL','SIMPLES_SECTION_22','SIMPLES_PDF'].includes(capturedRbt12Source)?{rbt12Source:capturedRbt12Source}:{}),
+    ...(['NOT_PROVIDED','NOT_REQUIRED','MANUAL','SIMPLES_SECTION_22','SIMPLES_PDF','REPORT_SALES'].includes(capturedRbt12Source)?{rbt12Source:capturedRbt12Source}:{}),
     ...(hasSimples&&result?.simplesDiagnostic?.version==='SIMPLES_DIAGNOSTIC_V1'?{simplesDiagnostic:structuredClone(result.simplesDiagnostic)}:{}),
     report:{modelVersion:typeof result?.version==='string'?result.version:null,
       sourceMonths:actual?(result.monthlyResults||[]).map(row=>row.sourceMonth):[],
@@ -751,7 +755,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
       sources:structuredClone(Array.isArray(taxSources)?taxSources:[]),
       reportPeriod:structuredClone(calendar?.reportPeriod??source?.period??null)},
     ...(capturedDifalVersion(result?.difalPolicy)?{difalPolicy:structuredClone(result.difalPolicy)}:{}),
-    ...(hasSimples&&calendar?.rbt12Schedule?{rbt12Schedule:structuredClone(calendar.rbt12Schedule)}:{}),
+    ...(hasSimples&&schedule?{rbt12Schedule:structuredClone(schedule)}:{}),
     calendarReference:hasSimples?calendar?.rbt12Reference??null:null,calendarRounding:calendar?.rounding??'Valores completos preservados; exibição com duas casas decimais.',
     percentBasis:'Receita utilizada na simulação, no mesmo período e regime'};
 }

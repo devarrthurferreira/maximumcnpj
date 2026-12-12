@@ -41,9 +41,9 @@ test('MongoDB desempenho das análises: navegação sem reconciliar arquivos e g
     analysis=(await route('PATCH',`/analyses/${analysis.id}/accounting?summary=1`,{expectedSectorRevision:analysis.accounting.revision,
       expectedConfigRevision:analysis.config.revision,complete:true,data:{months:expenses}})).analysis;
   };
-  const saveFiscal=async()=>{
+  const saveFiscal=async(data=analysis.fiscal.data)=>{
     analysis=(await route('PATCH',`/analyses/${analysis.id}/fiscal?summary=1`,{expectedSectorRevision:analysis.fiscal.revision,
-      expectedConfigRevision:analysis.config.revision,complete:true,data:analysis.fiscal.data})).analysis;
+      expectedConfigRevision:analysis.config.revision,complete:true,data})).analysis;
   };
 
   try{
@@ -117,7 +117,11 @@ test('MongoDB desempenho das análises: navegação sem reconciliar arquivos e g
     await t.test('includeSource devolve a reconciliação da própria análise uma única vez',async()=>{
       const baseline=await observe(()=>generationSimulator(generationId,clientId,{periodPolicy:JAN_SEP_POLICY}));
       const combined=await observe(()=>route('GET',`/analyses/${analysis.id}?includeSource=1`));
-      assert.deepEqual(combined.value.source,baseline.value);assert.equal(combined.value.sourceError,null);
+      const warnings=combined.value.source.warnings;
+      assert.equal(warnings.length,baseline.value.warnings.length+1);
+      assert.match(warnings.at(-1),/Simples Nacional com histórico parcial/);
+      assert.deepEqual({...combined.value.source,warnings:warnings.slice(0,-1)},baseline.value);
+      assert.equal(combined.value.sourceError,null);
       assert.equal(combined.value.analysis.readiness.ready,true);
       assert.equal(combined.value.analysis.readiness.verification,undefined);
       assert.ok(financial(baseline.calls).length>0);
@@ -143,7 +147,9 @@ test('MongoDB desempenho das análises: navegação sem reconciliar arquivos e g
       assert.ok(pending.analysis.readiness.issues.some((issue:any)=>issue.code==='RBT12_REQUIRED'));
       analysis=(await route('PATCH',`/analyses/${analysis.id}/config?summary=1`,{expectedConfigRevision:analysis.config.revision,
         year:2027,regimeSelection:selection})).analysis;
-      await saveFiscal();await saveAccounting();
+      assert.equal(analysis.fiscal.data.rbt12Source,'SIMPLES_SECTION_22','Trocar os regimes não apaga a origem escolhida.');
+      await assert.rejects(saveFiscal(),code('RBT12_REQUIRED'));
+      await saveFiscal({...analysis.fiscal.data,rbt12Source:'NOT_PROVIDED'});await saveAccounting();
     });
 
     await t.test('summary não dispensa reconciliação ao concluir Fiscal ou publicar; snapshot permanece íntegro',async()=>{

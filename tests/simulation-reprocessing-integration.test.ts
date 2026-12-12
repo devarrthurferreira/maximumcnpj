@@ -311,9 +311,9 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.deepEqual(done.counts,{queued:0,processing:0,ok:1,pending:0,failed:0});
    assert.equal(done.items[0].code,'UPDATED');
    const child=await getSimulation(reprocessedSimulationId(scope().workspaceId,original._id));
-   assert.equal(child.rbt12Source,'NOT_PROVIDED');assert.equal(child.draft.rbt12,null);assert.equal(child.engineInput.rbt12,null);
-   assert.equal(child.rbt12Extraction,null);assert.equal(child.rbt12Manual,undefined);assert.equal(child.rbt12Schedule,undefined);
-   assert.deepEqual(child.result.regimes.map((regime:any)=>[regime.id,regime.available]),[['pure',false],['hybrid',false],['presumed',true],['actual',true]]);
+   assert.equal(child.rbt12Source,'NOT_PROVIDED');assert.equal(child.draft.rbt12,null);assert.equal(child.engineInput.rbt12Method,'RBT12_REPORT_SALES_V1');
+   assert.equal(child.rbt12Extraction,null);assert.equal(child.rbt12Manual,undefined);assert.equal(child.rbt12Schedule.source,'REPORT_SALES');
+   assert.deepEqual(child.result.regimes.map((regime:any)=>[regime.id,regime.available]),[['pure',true],['hybrid',true],['presumed',true],['actual',true]]);
    assert.deepEqual(await(await collection('simulations')).findOne(scope({_id:original._id})),original);
    assert.deepEqual((await reprocessSimulations(operator,{})).counts,done.counts);
   });

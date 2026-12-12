@@ -10,11 +10,11 @@ import {createGeneration,getGeneration,withGeneration} from './generation-store.
 import {generationSimulator,selectAnalysisSourceMonths} from './simulator-store.ts';
 import {createAnalysisSimulation,createSimulation,getSimulation,validateSimulationRequest,assertSimulationNotDeleted,removeAnalysisSimulationSnapshot} from './simulation-history.ts';
 import {readRbt12Reference,rbt12InputSource} from './simulation-extrato.ts';
-import {buildRbt12Schedule} from '../public/simulator-rbt12.js';
+import {buildSimulationRbt12Schedule,describeRbt12Estimate} from '../public/simulator-rbt12.js';
 import {baselineMonth} from '../public/simulator-monthly.js';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,buildAnalysisPeriod,selectAnalysisPeriod,isAnalysisMonth} from '../public/analysis-period.js';
 import type {AnalysisPeriod} from '../public/analysis-period.js';
-import {resolveRegimeSelection,requiresSimplesReference} from '../public/regime-selection.js';
+import {resolveRegimeSelection,requiresSimplesReference,comparisonRegimeSelection} from '../public/regime-selection.js';
 import {upgradeDifalPolicy} from '../public/simulator-engine.js';
 import {rentalIssRefreshPending,rentalIssVersionForSource} from './rental-iss-refresh.ts';
 import type {DifalPolicy} from '../public/simulator-engine.js';
@@ -84,22 +84,18 @@ async function fiscalSource(item:Analysis,data=item.fiscal.data,onSource?:(sourc
   need(source.analysisPeriod?.complete && months.length>=1,
     'Os relatórios precisam ter pelo menos uma competência disponível entre janeiro e setembro.',422,'ANALYSIS_PERIOD_INCOMPLETE');
   let reference:unknown=null;
-  if(requiresSimplesReference(item.config.regimeSelection)){
-    const kind=rbt12InputSource(data.rbt12Source,data.rbt12Source==='MANUAL'?data.rbt12ManualConfirmed:undefined,data.rbt12ExtractionId,data.rbt12??undefined,item.config.regimeSelection);
-    if(kind==='MANUAL') reference={source:'MANUAL',rbt12Cents:Math.round(data.rbt12!*100)};
-    else if(kind==='SIMPLES_SECTION_22'){
-      reference=await readRbt12Reference(data.rbt12ExtractionId,item.clientId,data.rbt12??undefined);
-      // Each available source competence uses its legal revenue window. A confirmed
-      // opening date permits the CGSN startup annualization without pre-opening rows.
-      const schedule=buildRbt12Schedule(reference as any,months);
-      const pending=schedule.rows.filter(row=>row.status!=='CONFIRMED');
-      const missingHistory=[...new Set(pending.flatMap(row=>row.missingMonths))].sort();
-      if(pending.length){
-        source.warnings.push(`Competências sem RBT12 mensal confirmada: ${pending.map(row=>row.sourceMonth).join(', ')}. Os valores fiscais permanecem no consolidado; apenas o cálculo do Simples fica pendente nesses meses. Receitas históricas ausentes na seção 2.2: ${missingHistory.join(', ')}.`);
-        onSource?.(source);
-      }
+  const kind=rbt12InputSource(data.rbt12Source,data.rbt12Source==='MANUAL'?data.rbt12ManualConfirmed:undefined,
+    data.rbt12ExtractionId,data.rbt12??undefined,data.rbt12Source==='NOT_REQUIRED'?item.config.regimeSelection:comparisonRegimeSelection(item.config.regimeSelection));
+  if(kind==='MANUAL')reference={source:'MANUAL',rbt12Cents:Math.round(data.rbt12!*100)};
+  else {
+    if(kind==='SIMPLES_SECTION_22')reference=await readRbt12Reference(data.rbt12ExtractionId,item.clientId,data.rbt12??undefined);
+    const schedule=buildSimulationRbt12Schedule(reference,source.monthlyReports!,source.analysisPeriod);
+    if(!schedule.complete){
+      const partial=schedule.rows.filter(row=>row.status!=='CONFIRMED');
+      source.warnings.push('Simples Nacional com histórico parcial. '+partial.map(row=>row.sourceMonth+' · '+describeRbt12Estimate(row)).join(' '));
+      onSource?.(source);
     }
-  } else rbt12InputSource(data.rbt12Source,undefined,data.rbt12ExtractionId,data.rbt12??undefined,item.config.regimeSelection);
+  }
   if(data.rbt12DocumentId){
     const document=await(await collection('simplesDocuments')).findOne(scope({_id:data.rbt12DocumentId,clientId:item.clientId}));
     need(document,'O arquivo do extrato não pertence a esta empresa.',409,'RBT12_COMPANY');
@@ -404,8 +400,9 @@ export async function updateAnalysisConfig(actor:LookupActor,id:string,input:unk
   const expected=analysisRevision(input.expectedConfigRevision),year=analysisYear(input.year),selection=analysisSelection(input.regimeSelection),prior=await record(id);
   if(prior.config.revision!==expected)throw conflict();
   const data=structuredClone(prior.fiscal.data),needs=requiresSimplesReference(selection);
-  if(!needs)Object.assign(data,{rbt12Source:'NOT_REQUIRED',rbt12:null,rbt12ExtractionId:null,rbt12DocumentId:null,rbt12ManualConfirmed:false});
-  else if(data.rbt12Source==='NOT_REQUIRED')data.rbt12Source='NOT_PROVIDED';
+  // An explicit reference is still used by the automatic Simples comparison.
+  if(data.rbt12Source==='NOT_REQUIRED'&&needs)data.rbt12Source='NOT_PROVIDED';
+  if(data.rbt12Source==='NOT_PROVIDED'&&!needs)data.rbt12Source='NOT_REQUIRED';
   await preserveRevision(prior);
   const now=new Date();
   const updated=await(await analyses()).findOneAndUpdate(scope({_id:id,...active(),'config.revision':expected,'fiscal.revision':prior.fiscal.revision,...leaseFree()}),
@@ -489,14 +486,14 @@ function calculationInput(item:Analysis,source:Source,simulationId:string,missin
     Object.assign(entry.values,{salaries:expense.salariesCents!/100,rent:expense.rentCents!/100,cardExpenses:expense.cardExpensesCents!/100,
       benefits:expense.benefitsCents!/100,adminExpenses:expense.adminExpensesCents!/100,financialExpenses:(expense.financialExpensesCents??0)/100,financialIncome:(expense.financialIncomeCents??0)/100});return entry;
   });
-  const first=monthlyInputs[0],draft={year:item.config.year,salesAnnex:f.salesAnnex,serviceAnnex:f.serviceAnnex,regimeSelection:item.config.regimeSelection,
-    ...(requiresSimplesReference(item.config.regimeSelection)?{rbt12:f.rbt12}:{}),difalPolicy:f.difalPolicy,icmsOutside:f.icmsOutside,
+  const first=monthlyInputs[0],draft={year:item.config.year,salesAnnex:f.salesAnnex,serviceAnnex:f.serviceAnnex,regimeSelection:comparisonRegimeSelection(item.config.regimeSelection),
+    rbt12:f.rbt12,difalPolicy:effectiveAnalysisDifalPolicy(f.difalPolicy,item.config.regimeSelection),icmsOutside:f.icmsOutside,
     ...(f.cbsIbsPercent===undefined?{}:{cbsIbsPercent:f.cbsIbsPercent}),
     values:{...first.values,salesRevenue:ANALYSIS_GROUPS.slice(0,3).reduce((sum,key)=>sum+Math.round(first.groups[key]*100),0)/100,
       simplePurchases:first.groups.purchasesOptantCents,regularPurchases:first.groups.purchasesNonOptantCents}};
   return {simulationId,generationId:source.generationId,clientId:item.clientId,periodPolicy:JAN_SEP_POLICY,reportMonths:monthlyInputs.length,periodConfirmed:true,monthlyInputs,
     monthlyGroups:first.groups,draft,parentSimulationId:item.currentSimulation?.id||null,
-    ...(f.rbt12Source==='MANUAL'?{rbt12Source:'MANUAL',rbt12ManualConfirmed:true}:f.rbt12Source==='NOT_REQUIRED'||f.rbt12Source==='NOT_PROVIDED'?{rbt12Source:f.rbt12Source}:{rbt12ExtractionId:f.rbt12ExtractionId})};
+    ...(f.rbt12Source==='MANUAL'?{rbt12Source:'MANUAL',rbt12ManualConfirmed:true}:f.rbt12Source==='NOT_REQUIRED'||f.rbt12Source==='NOT_PROVIDED'?{rbt12Source:'NOT_PROVIDED'}:{rbt12ExtractionId:f.rbt12ExtractionId})};
 }
 /** Calculation scaffolding only: no fiscal import, invoice, lookup or source ID is invented. */
 function accountingOnlySource(item:Analysis,analysisPeriod:AnalysisPeriod):Source{

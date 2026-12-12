@@ -2,15 +2,45 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ACCOUNTING_FIELDS,accountingSummary,analysisGuidance,accountingSourceMonths,analysisPeriodFor,scopedAccountingMonths} from '../public/analyses-guidance.js';
 globalThis.document={querySelector:()=>({})};
-const {renderAnalysisList,renderAnalysisGeneration,renderAnalysisVersions,renderFiscalReference}=await import('../public/analyses-view.js');
+const {renderAnalysisDetail,renderAnalysisList,renderAnalysisGeneration,renderAnalysisVersions,renderFiscalReference}=await import('../public/analyses-view.js');
 delete globalThis.document;
 import {JAN_SEP_POLICY,analysisMonthsForYear,buildAnalysisPeriod} from '../public/analysis-period.js';
+import {buildRbt12Schedule} from '../public/simulator-rbt12.js';
 
 const month=(sourceMonth,values)=>({sourceMonth,...Object.fromEntries(ACCOUNTING_FIELDS.map(([key],index)=>[key,index<5?values[index]:(values.some(Number.isSafeInteger)?0:null)]))});
 const readyAnalysis=()=>({
   id:'analysis',fiscal:{status:'COMPLETE',data:{generationId:'generation'}},
   accounting:{status:'COMPLETE',data:{months:[month('2026-08',[0,0,0,0,0])]}},
   readiness:{ready:true,issues:[],months:['2026-08']},currentSimulation:null
+});
+
+test('a preferência pelo Real mantém a RBT12 opcional e avisa sobre as duas colunas automáticas do Simples',()=>{
+ const analysis=readyAnalysis();
+ analysis.config={year:2027,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['actual']}};
+ const fiscalDraft={...analysis.fiscal.data,rbt12Source:'NOT_REQUIRED',rbt12:null,rbt12ExtractionId:null,rbt12DocumentId:null};
+ const options={analysis,fiscalDraft,canWrite:true,modalKind:'fiscal'};
+ const html=renderAnalysisDetail(options);
+ assert.match(html,/Simples Puro e o Simples Híbrido mesmo quando desmarcados/);
+ assert.match(html,/name="regime" value="actual" checked/);
+ assert.doesNotMatch(html,/name="regime" value="(?:pure|hybrid)" checked/);
+ for(const id of ['analysis-extrato-manual','analysis-extrato-pdf','analysis-inline-rbt12-pdf'])assert.ok(html.includes(`id="${id}"`));
+ assert.match(html,/soma as receitas disponíveis nos relatórios de vendas/);
+ assert.doesNotMatch(html,/ficam sem cálculo|compara somente os regimes selecionados/);
+ const manual=renderAnalysisDetail({...options,fiscalDraft:{...fiscalDraft,rbt12Source:'MANUAL',rbt12:2000,rbt12ManualConfirmed:true}});
+ assert.match(manual,/id="analysis-rbt12"[^>]*value="2000.00"/);
+ assert.match(manual,/id="analysis-rbt12-confirm" checked/);
+ assert.deepEqual(analysis.config.regimeSelection.selected,['actual']);
+});
+
+test('o extrato parcial mostra a soma disponível e as competências faltantes para a simulação',()=>{
+ const reference={parserVersion:'SIMPLES_SECTION_22_V2',sourceSection:'2.2',extractionId:'synthetic-partial',pa:'02/2026',rbt12Cents:100000,
+  priorRevenues:[{month:'2026-01',period:'01/2026',internalCents:100000,externalCents:0,totalCents:100000}]};
+ const draft={rbt12Source:'SIMPLES_SECTION_22',rbt12ExtractionId:reference.extractionId};
+ const html=renderFiscalReference({draft,reference,schedule:buildRbt12Schedule(reference,['2026-02'])});
+ assert.match(html,/simulação gerencial soma apenas as receitas disponíveis/);
+ assert.match(html,/Soma parcial de 1 de 12 meses/);
+ assert.match(html,/Faltam:/);
+ assert.match(html,/R\$\s*1.000,00/);
 });
 
 test('resumo fiscal distingue primeira faixa legal da referência monetária do primeiro mês',()=>{

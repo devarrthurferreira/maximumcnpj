@@ -3,6 +3,7 @@ import {readDreValue,buildDreSummary,buildDreExecutiveSummary,buildDreEvolution}
 import {requiresSimplesReference} from './regime-selection.js';
 import {renderCommercialComposition} from './simulator-commercial-view.js';
 import {DRE_REGIME_OPTIONS,resolveDreVisibleRegimeIds,filterDreVisibleRegimes} from './simulator-dre-visibility.js';
+import {dreManagerialRbt12,rbt12Method} from './simulator-dre-rbt12.js';
 import {irpjIncludedInDas,irpjRowLabel} from './simulator-irpj-display.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const moneyFormatter=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
@@ -159,6 +160,21 @@ function actualExpensesWarning(presentation,columns,print=false){
 function incomeTaxNote(presentation,columns){
   return columns.some(column=>['actual','presumed'].includes(column.id))?esc(presentation.taxStatement?.incomeTaxNote):'';
 }
+function managerialReference(presentation,sourceMonth=null,print=false){
+  const reference=dreManagerialRbt12(presentation,sourceMonth);
+  if(!reference)return '';
+  const period=value=>esc(String(value).split('-').reverse().join('/'));
+  const amount=row=>row.firstBand?'1ª faixa do anexo':Number.isSafeInteger(row.rbt12Cents)?money(row.rbt12Cents/100):'Pendente';
+  if(print){
+    const detail=reference.rows.filter(row=>row.status!=='CONFIRMED').map(row=>
+      `${period(row.sourceMonth)} · ${amount(row)}${row.status==='PARTIAL'?` (${esc(row.window.length)}/${esc(row.months)} meses)`:row.status==='CURRENT_MONTH'?' (próprio mês)':''}`);
+    return `<span data-rbt12-managerial><strong>${esc(reference.notice)}</strong> ${detail.join(' · ')}</span>`;
+  }
+  const rows=reference.rows.map(row=>`<tr><th scope="row">${period(row.sourceMonth)}</th><td>${amount(row)}</td><td>${esc(rbt12Method(row))}</td><td>${row.missingMonths?.length?row.missingMonths.map(period).join(', '):'—'}</td></tr>`);
+  return `<p class="sim-difal-warning" data-rbt12-managerial role="status">${esc(reference.notice)}</p>
+    <details class="dre-rbt12-details"><summary>Conferir a RBT12 de cada competência · ${esc(reference.origin)}</summary>
+    <div class="projection-table-wrap" role="region" aria-label="Referência gerencial do Simples Nacional" tabindex="0"><table><thead><tr><th scope="col">Mês</th><th scope="col">Base do Simples</th><th scope="col">Critério</th><th scope="col">Receitas ausentes</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></details>`;
+}
 /** A separate sibling statement; amounts and signs come directly from captured presentation rows. */
 function taxStatement({presentation,columns,showPercent=false,sourceMonth=null,screen=false,year=null,controls=''}){
   const statement=presentation.taxStatement;
@@ -169,7 +185,7 @@ function taxStatement({presentation,columns,showPercent=false,sourceMonth=null,s
   const legend=sharedCredits(presentation)?
     '<strong>D = débito · C = crédito das compras.</strong> Em CBS/IBS, D − C negativo indica saldo credor. O total gerencial considera os sinais de cada linha.':
     '<strong>D = débito · C = crédito utilizado.</strong> Valores positivos indicam impostos devidos e negativos indicam estornos.';
-  return `<section${screen?' id="tax-demonstrativo"':''} class="${screen?'card ':''}sim-dre dre-complete dre-tax-statement${screen?' dre-visual dre-fixed-complete':''}" data-tax-statement="${esc(statement.version)}" data-tax-period="${monthly?'monthly':'annual'}"${screen?` data-dre-visible-count="${count}" style="--dre-visible-count:${Math.max(1,count)};--dre-table-min-width:${260+count*165}px"`:''} aria-label="Impostos do período"><header class="dre-tax-heading"><div><span class="eyebrow">APURAÇÃO DOS TRIBUTOS</span><h2>${esc(statement.label||'Impostos')}</h2><p>${esc(period)}${year?' · cenário '+esc(year):''} · mesmos regimes da DRE</p></div></header>${controls}${statementRate(presentation,sourceMonth)}${partialWarning?`<p class="sim-difal-warning" data-partial-dre-warning role="status"><strong>${esc(partialWarning.title)}:</strong> ${esc(partialWarning.detail)}</p>`:''}${actualExpensesWarning(presentation,columns)}<p class="dre-tax-legend">${legend} Percentuais sobre a receita total utilizada no mesmo regime e período. — indica indisponível. ${incomeTaxNote(presentation,columns)}</p>${table({presentation,columns,showPercent,rows:statement.rows,rowContext:'taxes',indicatorLabel:'Impostos',label:'Impostos por regime e período',className:'dre-tax-table'})}${`<details class="dre-tax-details"><summary>Conferir cálculo dos impostos e créditos</summary>${consumptionBaseDetails(presentation,columns,showPercent)}${irpjReconciliation({presentation,columns,showPercent})}${icmsReconciliation({presentation,columns,showPercent})}${appliedCredits(presentation,columns)}${screen?simplesDiagnostic(presentation,sourceMonth):''}</details>`}</section>`;
+  return `<section${screen?' id="tax-demonstrativo"':''} class="${screen?'card ':''}sim-dre dre-complete dre-tax-statement${screen?' dre-visual dre-fixed-complete':''}" data-tax-statement="${esc(statement.version)}" data-tax-period="${monthly?'monthly':'annual'}"${screen?` data-dre-visible-count="${count}" style="--dre-visible-count:${Math.max(1,count)};--dre-table-min-width:${260+count*165}px"`:''} aria-label="Impostos do período"><header class="dre-tax-heading"><div><span class="eyebrow">APURAÇÃO DOS TRIBUTOS</span><h2>${esc(statement.label||'Impostos')}</h2><p>${esc(period)}${year?' · cenário '+esc(year):''} · mesmos regimes da DRE</p></div></header>${controls}${statementRate(presentation,sourceMonth)}${partialWarning?`<p class="sim-difal-warning" data-partial-dre-warning role="status"><strong>${esc(partialWarning.title)}:</strong> ${esc(partialWarning.detail)}</p>`:''}${actualExpensesWarning(presentation,columns)}${fixedPeriod(presentation)?managerialReference(presentation,sourceMonth):''}<p class="dre-tax-legend">${legend} Percentuais sobre a receita total utilizada no mesmo regime e período. — indica indisponível. ${incomeTaxNote(presentation,columns)}</p>${table({presentation,columns,showPercent,rows:statement.rows,rowContext:'taxes',indicatorLabel:'Impostos',label:'Impostos por regime e período',className:'dre-tax-table'})}${`<details class="dre-tax-details"><summary>Conferir cálculo dos impostos e créditos</summary>${consumptionBaseDetails(presentation,columns,showPercent)}${irpjReconciliation({presentation,columns,showPercent})}${icmsReconciliation({presentation,columns,showPercent})}${appliedCredits(presentation,columns)}${screen?simplesDiagnostic(presentation,sourceMonth):''}</details>`}</section>`;
 }
 const percentControl=showPercent=>`<label class="dre-percent-control"><input id="dre-show-percent" type="checkbox" ${showPercent?'checked':''}>Mostrar % da receita</label>`;
 function reportOptions(reportPeriod='complete',fixed=false){
@@ -183,7 +199,7 @@ function methodology({calendar,year,presentation}){
   const period=calendar?.reportPeriod;
   const rolling=calendar?.method==='REPORT_MONTHS_ROLLING_RBT12'&&calendar?.rbt12Schedule;
   const missing=(presentation?.rbt12Source??calendar?.rbt12Source)==='NOT_PROVIDED';
-  return `<p class="dre-method-note">${fixedPeriod(presentation,calendar)?'Janela de janeiro a setembro: consolidado somente das '+(presentation?.months?.length??calendar?.months?.length??0)+' competências com dados, sem completar ou projetar meses ausentes. Os valores de origem são aplicados ao mesmo mês do cenário '+esc(year)+'.':actualCalendar(calendar)?'Valores de cada competência dos relatórios, associados ao mesmo mês do cenário '+esc(year)+'. Meses fora do período importado ficam sem dados. Total anual = soma das competências.':'Projeção de janeiro a dezembro de '+esc(year)+', sem lançamentos históricos.'} ${period?'Base dos relatórios: '+esc(period.startMonth)+' a '+esc(period.endMonth)+'. ':''}${!simplesApplies(presentation,calendar)?'':missing?'A RBT12 não foi informada. Os cenários do Simples permanecem sem cálculo.':rolling?'A referência de cada competência segue sua janela legal de receitas. O início de atividade confirmado aplica proporcionalização ou primeira faixa, conforme a regra da competência.':'A RBT12 permanece fixa no cenário.'} ${esc(calendar?.rounding||'Valores completos preservados; a soma dos meses exibidos pode diferir por centavos do total consolidado.')}</p>`;
+  return `<p class="dre-method-note">${fixedPeriod(presentation,calendar)?'Janela de janeiro a setembro: consolidado somente das '+(presentation?.months?.length??calendar?.months?.length??0)+' competências com dados, sem completar ou projetar meses ausentes. Os valores de origem são aplicados ao mesmo mês do cenário '+esc(year)+'.':actualCalendar(calendar)?'Valores de cada competência dos relatórios, associados ao mesmo mês do cenário '+esc(year)+'. Meses fora do período importado ficam sem dados. Total anual = soma das competências.':'Projeção de janeiro a dezembro de '+esc(year)+', sem lançamentos históricos.'} ${period?'Base dos relatórios: '+esc(period.startMonth)+' a '+esc(period.endMonth)+'. ':''}${!simplesApplies(presentation,calendar)?'':dreManagerialRbt12(presentation)?'O Simples usa as referências gerenciais indicadas por competência.':missing?'A RBT12 não foi informada. Os cenários do Simples permanecem sem cálculo.':rolling?'A referência de cada competência segue sua janela legal de receitas. O início de atividade confirmado aplica proporcionalização ou primeira faixa, conforme a regra da competência.':'A RBT12 permanece fixa no cenário.'} ${esc(calendar?.rounding||'Valores completos preservados; a soma dos meses exibidos pode diferir por centavos do total consolidado.')}</p>`;
 }
 function legend(){return '<p class="dre-legend">As linhas de composição detalham os valores já incluídos na DRE. Subtotais, créditos informativos e indicadores não devem ser somados novamente ao resultado. — indica informação indisponível ou não aplicável.</p>';}
 function footnotes(presentation){
@@ -196,6 +212,7 @@ function difalNotes(presentation,sourceMonth=null){
 }
 function referenceLine(calendar,sourceMonth=null,presentation=null){
   if(!simplesApplies(presentation,calendar))return '';
+  if(dreManagerialRbt12(presentation,sourceMonth))return managerialReference(presentation,sourceMonth,true);
   if((presentation?.rbt12Source??calendar?.rbt12Source)==='NOT_PROVIDED')return '<p data-rbt12-source="NOT_PROVIDED">RBT12 não informada · os cenários do Simples não foram calculados.</p>';
   const schedule=calendar?.method==='REPORT_MONTHS_ROLLING_RBT12'?calendar.rbt12Schedule:null;
   if(schedule){
@@ -351,7 +368,7 @@ function finalPrintDocument(presentation,company,year){
     <section class="dre-final-page">
       ${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}
       ${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}
-      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${incomeTaxNote(presentation,columns)} ${actualExpensesWarning(presentation,columns,true)} ${columns.some(column=>column.id==='hybrid')?esc(presentation.taxStatement.hybridBasisNote):''} ${esc(dreReportCoverage(presentation).label)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
+      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${incomeTaxNote(presentation,columns)} ${actualExpensesWarning(presentation,columns,true)} ${columns.some(column=>column.id==='hybrid')?esc(presentation.taxStatement.hybridBasisNote):''} ${esc(dreReportCoverage(presentation).label)} ${managerialReference(presentation,null,true)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
       <aside class="dre-revenue-formation">
         <h3>Observações sobre a formação da receita</h3>
         <p>Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens e o resultado da DRE.</p>

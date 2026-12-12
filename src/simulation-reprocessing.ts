@@ -10,7 +10,7 @@ import {getSimulation, createReprocessedSimulation} from './simulation-history.t
 import {rebuildSimulationSource} from './simulation-reprocessing-source.ts';
 import {assertGenerationNotDeleted} from './generation-deletion.ts';
 import {validateSection22} from './simulation-extrato.ts';
-import {buildRbt12Schedule} from '../public/simulator-rbt12.js';
+import {buildSimulationRbt12Schedule,REPORT_RBT12_VERSION} from '../public/simulator-rbt12.js';
 import {annualizeReports, REPORT_GROUPS} from '../public/simulator-projection.js';
 import type {ReportGroup} from '../public/simulator-projection.js';
 
@@ -18,7 +18,7 @@ import {baselineMonth, calculateMonthlySimulation, MONTHLY_MODEL_VERSION as MODE
 import {buildMonthlyDre} from '../public/simulator-calendar.js';
 import {resolveDifalApplication, upgradeDifalPolicy} from '../public/simulator-engine.js';
 import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
-import {requiresSimplesReference} from '../public/regime-selection.js';
+import {requiresSimplesReference,comparisonRegimeSelection} from '../public/regime-selection.js';
 import {promoteReprocessedAnalysis,prepareAnalysisDre,generateAnalysis,ANALYSIS_CONFLICT_MESSAGE} from './analysis-store.ts';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 import {incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
@@ -139,7 +139,7 @@ export function planReprocessing(original: any, source: any, workspaceId: string
       'RBT12_SOURCE','A versão sem Simples contém uma referência fiscal incompatível. Revise os regimes selecionados.');
     rbt12Source='NOT_REQUIRED';
   } else if(original.rbt12Source==='NOT_PROVIDED'){
-    pending(draft.rbt12===null && !original.rbt12Extraction && !original.rbt12Manual && !original.rbt12Schedule,
+    pending(draft.rbt12===null && !original.rbt12Extraction && !original.rbt12Manual && (!original.rbt12Schedule||original.rbt12Schedule.version===REPORT_RBT12_VERSION),
       'RBT12_SOURCE','A versão sem RBT12 informada contém valor ou referência incompatível. Revise a origem da informação.');
     rbt12Source='NOT_PROVIDED';
   } else if (original.rbt12Source === 'MANUAL') {
@@ -184,8 +184,9 @@ export function planReprocessing(original: any, source: any, workspaceId: string
   // Explicit values (including non-zero month overrides) stay in the new version.
   for(const key of ['financialExpenses','financialIncome'] as const)
     if(!Object.hasOwn(original.draft.values,key)&&draft.values[key]===0)delete draft.values[key];
-  const rbt12Schedule=rbt12Extraction?buildRbt12Schedule(rbt12Extraction,source.monthlyReports.map((row:any)=>row.sourceMonth)):null;
-  pending(!rbt12Schedule||rbt12Schedule.complete||!!source.analysisPeriod,'RBT12_MONTHS_MISSING',`O extrato congelado não cobre todas as competências. Reimporte o extrato com as receitas mensais do quadro 2.2. ${rbt12Schedule?.rows.filter(row=>row.status!=='CONFIRMED').map(row=>`${row.sourceMonth}: faltam ${row.missingMonths.join(', ')}`).join('; ')||''}`);
+  if(draft.regimeSelection)draft.regimeSelection=comparisonRegimeSelection(draft.regimeSelection);
+  if(rbt12Source==='NOT_REQUIRED'){rbt12Source='NOT_PROVIDED';draft.rbt12=null;}
+  const rbt12Schedule=rbt12Manual?null:buildSimulationRbt12Schedule(rbt12Extraction,source.monthlyReports,source.analysisPeriod);
   const computed=(()=>{try{return calculateMonthlySimulation(draft,source.monthlyReports,monthlyInputs,source.sales.jobId,rbt12Schedule,source.analysisPeriod);}catch(error){throw new AppError(409,'REPROCESS_ADJUSTMENT',error instanceof Error?error.message:'Valores mensais inválidos.');}})();
   for (const [index, report] of source.monthlyReports.entries()) {
     const input = computed.engineInput.months[index].input;
@@ -210,7 +211,7 @@ export function planReprocessing(original: any, source: any, workspaceId: string
     clientId: original.clientId, parentSimulationId: original._id, title: String(original.title || source.company.name).slice(0,140) + ' · Atualizada',
     reportMonths: original.reportMonths, periodConfirmed: true, monthlyGroups, draft, monthlyInputs,
     ...(source.analysisPeriod?{periodPolicy:JAN_SEP_POLICY}:{}),
-    ...(rbt12Source === 'MANUAL' ? {rbt12Source, rbt12ManualConfirmed: true} : rbt12Source==='NOT_REQUIRED'||rbt12Source==='NOT_PROVIDED'?{rbt12Source}:{rbt12ExtractionId: rbt12Extraction!.id})};
+    ...(rbt12Source === 'MANUAL' ? {rbt12Source, rbt12ManualConfirmed: true} : rbt12Source==='NOT_PROVIDED'?{rbt12Source}:{rbt12ExtractionId: rbt12Extraction!.id})};
   return {alreadyCurrent, input, context: {version: REPROCESS_VERSION, originalId: original._id, source, rbt12Extraction, rbt12Manual, serviceRevenueMigration}};
 }
 

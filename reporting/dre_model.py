@@ -871,6 +871,26 @@ def month_label(value, short=False):
     return f'{label[:3] if short else label}/{value[:4]}'
 
 
+def _rbt12_review(schedule):
+    """Describe saved exceptions only. A prior schedule never becomes an estimate."""
+    review = {}
+    for row in schedule.get('rows', []):
+        status = row.get('status')
+        if status not in ('PARTIAL', 'CURRENT_MONTH', 'MISSING_MONTHS'):
+            continue
+        amount = row.get('rbt12Cents')
+        if status == 'MISSING_MONTHS' or type(amount) is not int:
+            basis, value = 'Sem referência', None
+        elif status == 'CURRENT_MONTH':
+            basis, value = 'Receita do próprio PA', amount / 100
+        else:
+            basis = f"Soma parcial de {len(row['window'])} de {row['months']} meses"
+            value = amount / 100
+        missing = ', '.join(f'{month[5:]}/{month[:4]}' for month in row['missingMonths'])
+        review[row['sourceMonth']] = (basis, value, missing)
+    return review
+
+
 class DreModel:
     def __init__(self, meta):
         self.snapshot = meta['snapshot']
@@ -893,6 +913,12 @@ class DreModel:
         self.quarterly_income_tax = uses_quarterly_income_tax(self.result)
         self.monthly = self.result.get('monthlyResults', []) if self.actual else []
         self.calendar = self.snapshot.get('monthlyDre') or {}
+        self.rbt12_schedule = (self.snapshot.get('rbt12Schedule') or self.result.get('rbt12Schedule')
+                               or self.calendar.get('rbt12Schedule') or {})
+        self.managerial_rbt12 = (isinstance(self.rbt12_schedule, dict) and
+                                 self.rbt12_schedule.get('version') in ('RBT12_MONTHLY_SECTION_22_V3', 'RBT12_REPORT_SALES_V1'))
+        self.rbt12_review = (_rbt12_review(self.rbt12_schedule) if self.managerial_rbt12
+                             and any(r['id'] in ('pure', 'hybrid') for r in self.regimes) else {})
         self.months = [row['sourceMonth'] for row in self.monthly] if self.actual else [
             row.get('period') or f"{self.snapshot.get('year')}-{row['number']:02d}" for row in self.calendar.get('months', [])]
         self.analysis_period = self.result.get('analysisPeriod') or self.snapshot.get('analysisPeriod') or {}
@@ -906,6 +932,28 @@ class DreModel:
         self.year = self.snapshot.get('year', self.snapshot.get('draft', {}).get('year'))
         self.period = self.options.get('period', 'complete')
         self.show_percent = self.options.get('showPercent', True)
+
+    @property
+    def simples_notice(self):
+        if not self.rbt12_review:
+            return ''
+        if any(value is not None for _, value, _ in self.rbt12_review.values()):
+            return 'Simples Nacional estimado em competências com histórico incompleto.'
+        return 'Simples Nacional sem referência em competências com histórico incompleto.'
+
+    @property
+    def simples_basis_note(self):
+        statuses = {row.get('status') for row in self.rbt12_schedule['rows']}
+        notes = []
+        if 'PARTIAL' in statuses:
+            source = ('dos relatórios de vendas' if self.rbt12_schedule.get('source') == 'REPORT_SALES'
+                      else 'do extrato do Simples Nacional')
+            notes.append(f'A soma parcial inclui apenas as receitas disponíveis {source} na janela de cada PA, sem anualizar.')
+        if 'CURRENT_MONTH' in statuses:
+            notes.append('Sem histórico anterior, a simulação usa a receita do próprio mês no relatório de vendas, sem anualizar.')
+        if 'MISSING_MONTHS' in statuses:
+            notes.append('A referência fica pendente quando não há receita válida na janela nem no próprio mês.')
+        return ' '.join(notes)
 
     @property
     def coverage(self):
@@ -1271,7 +1319,7 @@ class DreModel:
         selected = {row['id'] for row in self.regimes}
         pending = {row['id']: row for row in self.regimes if not row['available']}
         simples = bool(selected & {'pure', 'hybrid'})
-        missing_rbt12 = (self.snapshot.get('rbt12Source') or self.result.get('rbt12Source')) == 'NOT_PROVIDED'
+        missing_rbt12 = not self.managerial_rbt12 and (self.snapshot.get('rbt12Source') or self.result.get('rbt12Source')) == 'NOT_PROVIDED'
         entries = self.result.get('memory', [])
         separate_hybrid_das = any(entry.get('id') == 'hybrid.dasBase' for entry in entries)
         regular_ids = {'presumed', 'actual'}
@@ -1287,6 +1335,8 @@ class DreModel:
             if identifier.startswith('regular.') and not selected & {'presumed', 'actual'}:
                 continue
             if regime and regime not in selected:
+                continue
+            if self.managerial_rbt12 and not simples and identifier == 'rbt12.schedule':
                 continue
             if not simples and (identifier.startswith(('simples.', 'difal.', 'icmsAnticipation.')) or identifier in ('rbt12', 'sublimit', 'simplesLimit', 'outside', 'payroll.simple')):
                 continue
@@ -1328,6 +1378,9 @@ class DreModel:
         for warning in [*self.result.get('warnings', []), *self.snapshot.get('source', {}).get('warnings', [])]:
             code = warning.get('code') if isinstance(warning, dict) else None
             if code == 'sales-species-missing':
+                continue
+            # The monthly table already gives the basis and missing months for each PA.
+            if self.managerial_rbt12 and code == 'rbt12-partial-coverage':
                 continue
             if isinstance(warning, str) and warning.startswith('Conferência financeira · '):
                 warning = re.sub(r'\d+ venda\(s\) sem espécie registrada na coluna D\. NFC-e não pode ser identificada nessas linhas; reimporte as saídas para conferir o ICMS\. ', '', warning)

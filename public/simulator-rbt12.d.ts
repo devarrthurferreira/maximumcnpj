@@ -1,12 +1,13 @@
-export const RBT12_SCHEDULE_VERSION:'RBT12_MONTHLY_SECTION_22_V2';
-export const RBT12_SCHEDULE_VERSIONS:readonly ['RBT12_MONTHLY_SECTION_22_V1','RBT12_MONTHLY_SECTION_22_V2'];
+export const RBT12_SCHEDULE_VERSION:'RBT12_MONTHLY_SECTION_22_V3';
+export const REPORT_RBT12_VERSION:'RBT12_REPORT_SALES_V1';
+export const RBT12_SCHEDULE_VERSIONS:readonly ['RBT12_MONTHLY_SECTION_22_V1','RBT12_MONTHLY_SECTION_22_V2',typeof RBT12_SCHEDULE_VERSION,typeof REPORT_RBT12_VERSION];
 export type Rbt12Method='ROLLING_12'|'STARTUP_FIRST_MONTH'|'STARTUP_AVERAGE'|'STARTUP_FIRST_BAND';
 export type Rbt12Options={activityStartDate?:string|null};
 export type CurrentRevenue={period:string;month:string;internalCents:number;externalCents:number;totalCents:number};
 export type Section22Revenue=CurrentRevenue & {usedInRbt12:boolean};
-export type Rbt12ScheduleRow={sourceMonth:string;status:'CONFIRMED'|'MISSING_MONTHS';rbt12Cents:number|null;startMonth:string|null;endMonth:string|null;missingMonths:string[];window:Section22Revenue[];
-  method?:Rbt12Method;months?:number;rawRevenueCents?:number|null;factor?:number;firstBand?:boolean;activityStartDate?:string;referenceLagMonths?:1|2;revenueSourceSection?:'2.1'|'2.2'};
-export type Rbt12Schedule={version:typeof RBT12_SCHEDULE_VERSIONS[number];source:'SIMPLES_SECTION_22';sourceSection:'2.2';pa:string;complete:boolean;activityStartDate?:string;rows:Rbt12ScheduleRow[]};
+export type Rbt12ScheduleRow={sourceMonth:string;status:'CONFIRMED'|'MISSING_MONTHS'|'PARTIAL'|'CURRENT_MONTH';rbt12Cents:number|null;startMonth:string|null;endMonth:string|null;missingMonths:string[];window:(Section22Revenue|Pick<Section22Revenue,'month'|'period'|'totalCents'|'usedInRbt12'>)[];
+  method?:Rbt12Method;months?:number;rawRevenueCents?:number|null;factor?:number;firstBand?:boolean;activityStartDate?:string;referenceLagMonths?:1|2;revenueSourceSection?:'2.1'|'2.2'|null};
+export type Rbt12Schedule={version:typeof RBT12_SCHEDULE_VERSIONS[number];source:'SIMPLES_SECTION_22'|'REPORT_SALES';sourceSection:'2.2'|null;pa?:string;complete:boolean;activityStartDate?:string;rows:Rbt12ScheduleRow[]};
 export type Section22Reconciliation={priorRevenues:Section22Revenue[];rbt12Window:Section22Revenue[];rbt12Cents:number;activityStartDate?:string;currentRevenue?:CurrentRevenue;
   rbt12Basis:{section:string;months:number;startMonth:string|null;endMonth:string|null;internalCents:number;externalCents:number;totalCents:number;
     rawTotalCents?:number;annualizationFactor?:number;method?:Rbt12Method;activityStartDate?:string;referenceLagMonths?:1|2}};
@@ -14,3 +15,7 @@ export function section22RevenueHistory(extraction:any,options?:Rbt12Options):Se
 export function reconcileSection22Extraction(extraction:any):Section22Reconciliation;
 export function buildRbt12Schedule(extraction:any,sourceMonths:string[],options?:Rbt12Options):Rbt12Schedule;
 export function buildJanSepRbt12Schedule(extraction:any,sourceYear:number,options?:Rbt12Options):Rbt12Schedule;
+
+export function buildSimulationRbt12Schedule(extraction:any,reports:import('./simulator-monthly.js').MonthlyReport[],analysisPeriod?:import('./analysis-period.js').AnalysisPeriod|null):Rbt12Schedule;
+export function validScheduleRow(schedule:Rbt12Schedule,row:Rbt12ScheduleRow):boolean;
+export function describeRbt12Estimate(row:Rbt12ScheduleRow):string;

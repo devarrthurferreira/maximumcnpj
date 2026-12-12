@@ -8,14 +8,14 @@ import { VERSION } from './domain.ts';
 import {baselineMonth, calculateMonthlySimulation} from '../public/simulator-monthly.js';
 import {JAN_SEP_POLICY,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 import {readRbt12Reference, rbt12InputSource} from './simulation-extrato.ts';
-import {buildRbt12Schedule} from '../public/simulator-rbt12.js';
+import {buildSimulationRbt12Schedule} from '../public/simulator-rbt12.js';
 import {buildMonthlyDre} from '../public/simulator-calendar.js';
 import { generationSimulator,selectAnalysisSourceMonths } from './simulator-store.ts';
 import { assertGenerationNotDeleted, assertLookupNotDeleted } from './generation-deletion.ts';
 import { CALCULATOR_SOURCE_COMMIT, TAX_SOURCES,
   SIMULATION_VALUE_FIELDS, FINANCIAL_VALUE_FIELDS, parseDifalPolicy, upgradeDifalPolicy,parseCbsIbsPercent } from '../public/simulator-engine.js';
 import type { SimulationDraft } from '../public/simulator-engine.js';
-import {parseRegimeSelection,requiresSimplesReference} from '../public/regime-selection.js';
+import {parseRegimeSelection,requiresSimplesReference,comparisonRegimeSelection} from '../public/regime-selection.js';
 import {partialAnalysisData} from './analysis-partial.ts';
 import type {MissingSector} from './analysis-partial.ts';
 import {withLegacyAnalysisDeletion} from './analysis-store.ts';
@@ -104,7 +104,8 @@ export function validateSimulationRequest(input: unknown,internal?:{accountingOn
     ...(regimeSelection ? {regimeSelection} : {}),
     values: Object.fromEntries([...SIMULATION_VALUE_FIELDS,...FINANCIAL_VALUE_FIELDS.filter(key=>Object.hasOwn(input.draft.values,key))].map(key => [key, key==='salesRevenue'?signedSalesMoney(input.draft.values[key]):money(input.draft.values[key])])) as SimulationDraft['values']};
   need(!rbt12ExtractionId || draft.rbt12 != null, 'A extração de RBT12 precisa acompanhar o valor usado na simulação.');
-  const rbt12Source = rbt12InputSource(input.rbt12Source, input.rbt12ManualConfirmed, rbt12ExtractionId, draft.rbt12,draft.regimeSelection);
+  const rbt12Source = rbt12InputSource(input.rbt12Source, input.rbt12ManualConfirmed, rbt12ExtractionId, draft.rbt12,
+    input.rbt12Source==='NOT_REQUIRED'||(!input.rbt12Source&&!rbt12ExtractionId)?draft.regimeSelection:comparisonRegimeSelection(draft.regimeSelection));
   need(Math.round(draft.values.salesRevenue * 100) === GROUPS.slice(0, 3).reduce((sum, key) => sum + Math.round(monthlyGroups[key] * 100), 0) &&
     draft.values.simplePurchases === monthlyGroups.purchasesOptantCents && draft.values.regularPurchases === monthlyGroups.purchasesNonOptantCents,
     'Os totais de vendas e compras devem corresponder aos cinco grupos preenchidos.', 400, 'SIMULATION_TOTAL');
@@ -269,12 +270,14 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   // policy. New snapshots always describe the directions actually calculated;
   // omitted preferences inherit this company's selection, never another company.
   const draft: SimulationDraft = {...submittedDraft,
+    ...(submittedDraft.regimeSelection?{regimeSelection:comparisonRegimeSelection(submittedDraft.regimeSelection)}:{}),
     difalPolicy: upgradeDifalPolicy(submittedDraft.difalPolicy ?? source.difalPolicy)};
   if (source.periodBasis === 'COLUMN_H') {
     need(source.reportMonths === reportMonths && source.period && reportMonths === source.period.months,
       'O período da simulação deve corresponder ao intervalo identificado na coluna H dos relatórios.', 409, 'SIMULATION_PERIOD');
   }
-  const rbt12Source = 'rbt12Source' in validated?validated.rbt12Source:'SIMPLES_SECTION_22';
+  const rbt12Source = !('rbt12Source' in validated)?'SIMPLES_SECTION_22':validated.rbt12Source==='NOT_REQUIRED'?'NOT_PROVIDED':validated.rbt12Source;
+  if(rbt12Source==='NOT_PROVIDED')draft.rbt12=null;
   const rbt12Extraction = rbt12Source === 'SIMPLES_SECTION_22' ? reprocessing?.rbt12Extraction || await readRbt12Reference(rbt12ExtractionId, clientId, draft.rbt12) : null;
   const createdAt = new Date();
   const rbt12Manual = rbt12Source === 'MANUAL' ? reprocessing?.rbt12Manual || {source: 'MANUAL' as const, confirmed: true,
@@ -283,8 +286,8 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   need(source.monthlyReports, 'Este relatório não conserva as competências da coluna H. Reimporte compras e vendas para usar valores mensais; o histórico anterior permanece disponível.',409,'SIMULATION_MONTHS');
   need(reportMonths===source.monthlyReports.length,'O período precisa corresponder às competências dos relatórios.',409,'SIMULATION_PERIOD');
   need(Array.isArray(validated.monthlyInputs), 'Atualize a página para enviar os valores de cada competência.',409,'SIMULATION_MONTHS');
-  const rbt12Schedule=rbt12Extraction?buildRbt12Schedule(rbt12Extraction,source.monthlyReports.map(row=>row.sourceMonth)):null;
-  need(!rbt12Schedule||rbt12Schedule.complete||!!source.analysisPeriod,`O quadro 2.2 não cobre todas as competências. ${rbt12Schedule?.rows.filter(row=>row.status!=='CONFIRMED').map(row=>`${row.sourceMonth}: faltam ${row.missingMonths.join(', ')}`).join('; ')||''}. Importe um extrato com o histórico necessário.`,409,'RBT12_MONTHS_MISSING');
+  const rbt12Schedule=rbt12Manual||analysis?.accountingOnly?null:
+    buildSimulationRbt12Schedule(rbt12Extraction,source.monthlyReports,source.analysisPeriod);
   const computed=(()=>{try{return calculateMonthlySimulation(draft,source.monthlyReports!,validated.monthlyInputs,source.sales.jobId,rbt12Schedule,source.analysisPeriod);}catch(error){throw new AppError(400,'VALIDATION',error instanceof Error?error.message:'Valores mensais inválidos.');}})();
   const {difalProjection,anticipationProjection,engineInput,result,projection,monthlyInputs}=computed;
   const partialData=partialAnalysisData(analysis?.missingSectors||parent?.partialData?.missingSectors||[],{fiscalDataUsed:analysis?analysis.fiscalDataUsed:parent?.partialData?.fiscalDataUsed===true});

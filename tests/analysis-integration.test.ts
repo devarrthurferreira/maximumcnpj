@@ -125,13 +125,33 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       await assert.rejects(saveFiscal({...analysis.fiscal.data,rbt12:0},false),code('RBT12_SOURCE'));
     });
 
-    await t.test('gera apenas regimes escolhidos, congela custos mensais e repete publicação sem duplicar',async()=>{
+    await t.test('LP e LR selecionados também exibem os dois Simples com estimativa das saídas, sem mudar a configuração ou duplicar a publicação',async()=>{
       const requestId=randomUUID(),revision=analysis.revision;
       const generated:any=await route('POST',`/analyses/${analysis.id}/generate`,{requestId,expectedRevision:revision});
       analysis=generated.analysis;first=generated.simulation;latest=first;
-      assert.equal(first.analysisId,analysis.id);assert.equal(first.analysisRevision,revision);assert.equal(first.rbt12Source,'NOT_REQUIRED');
-      assert.equal(first.rbt12Extraction,null);assert.equal(first.engineInput.rbt12,null);assert.equal(first.draft.rbt12,undefined);
-      assert.deepEqual(first.result.regimes.map((row:any)=>row.id),['presumed','actual']);assert.equal(first.result.annualRevenue,3000);
+      assert.equal(first.analysisId,analysis.id);assert.equal(first.analysisRevision,revision);
+      assert.deepEqual(analysis.config.regimeSelection,selection);
+      assert.deepEqual((await getAnalysis(analysis.id)).analysis.config.regimeSelection,selection);
+      const effective=['pure','hybrid','presumed','actual'];
+      assert.deepEqual(first.draft.regimeSelection.selected,effective);
+      assert.deepEqual(first.result.regimes.map((row:any)=>row.id),effective);
+      assert.deepEqual(first.monthlyDre.regimes.map((row:any)=>row.id),effective);
+      assert.equal(first.rbt12Source,'NOT_PROVIDED');assert.equal(first.rbt12Extraction,null);
+      assert.equal(first.draft.rbt12,null);assert.equal(first.result.rbt12Source,'REPORT_SALES');
+      assert.equal(first.rbt12Schedule.source,'REPORT_SALES');assert.equal(first.rbt12Schedule.complete,false);
+      assert.equal(first.engineInput.rbt12Method,first.rbt12Schedule.version);
+      const [january,february,march]=first.rbt12Schedule.rows;
+      assert.equal(january.status,'CURRENT_MONTH');assert.equal(january.rbt12Cents,100000);
+      assert.equal(january.missingMonths.length,12);assert.equal(january.window.length,0);
+      assert.equal(february.status,'PARTIAL');assert.equal(february.rbt12Cents,100000);
+      assert.deepEqual(february.window.map((row:any)=>row.month),['2026-01']);
+      assert.equal(march.status,'PARTIAL');assert.equal(march.rbt12Cents,300000);
+      assert.deepEqual(first.engineInput.months.map((row:any)=>row.input.rbt12),[1000,1000,3000,3000,3000,3000,3000,3000,3000]);
+      assert.equal(first.result.simplesDiagnostic.available,true);assert.equal(first.result.annualRevenue,3000);
+      assert.ok(first.result.warnings.some((row:any)=>row.code==='rbt12-partial-coverage'));
+      const [pure,hybrid]=first.result.regimes;
+      assert.equal(pure.available,true);assert.equal(pure.dre.das,-120);
+      assert.equal(hybrid.available,true);assert.ok(hybrid.dre.das<0);
       assert.deepEqual(first.monthlyInputs.map((row:any)=>row.values.salaries),[10,20,0,0,0,0,0,0,0]);
       assert.deepEqual(first.monthlyInputs.map((row:any)=>row.values.cardExpenses),[0,.01,0,0,0,0,0,0,0]);
       assert.equal(first.analysisPeriod.version,JAN_SEP_POLICY);assert.equal(first.modelVersion,JAN_SEP_MODEL_VERSION);
@@ -141,7 +161,7 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       assert.equal(await(await collection('simulations')).countDocuments(scope({clientId})),1);
       await assert.rejects(deleteSimulation(actor,first._id),code('ANALYSIS_VERSION_PROTECTED'));
       const oldInput={simulationId:randomUUID(),generationId:first.generationId,clientId,reportMonths:first.reportMonths,periodConfirmed:true,
-        monthlyGroups:first.monthlyGroups,monthlyInputs:first.monthlyInputs,draft:first.draft,rbt12Source:'NOT_REQUIRED'};
+        monthlyGroups:first.monthlyGroups,monthlyInputs:first.monthlyInputs,draft:first.draft,rbt12Source:first.rbt12Source};
       await assert.rejects(createLegacySimulation(actor,oldInput),code('ANALYSIS_WORKFLOW_REQUIRED'));
       const summary=(await simulationHistory(1,{clientId})).items[0];
       assert.equal(summary.analysisId,analysis.id);assert.equal(summary.analysisProtected,true);assert.equal(summary.currentAnalysisId,analysis.id);
@@ -192,10 +212,12 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       await saveFiscal();assert.equal(analysis.readiness.ready,true);
       const withoutReference=await generateAnalysis(actor,analysis.id,{requestId:randomUUID(),expectedRevision:analysis.revision});analysis=withoutReference.analysis;
       const frozen=structuredClone(withoutReference.simulation);
-      assert.equal(frozen.rbt12Source,'NOT_PROVIDED');assert.equal(frozen.draft.rbt12,null);assert.equal(frozen.engineInput.rbt12,null);
-      assert.equal(frozen.rbt12Extraction,null);assert.equal(frozen.rbt12Manual,undefined);assert.equal(frozen.rbt12Schedule,undefined);
-      assert.deepEqual(frozen.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',false],['presumed',true]]);
-      assert.equal(frozen.result.simplesDiagnostic.statusCode,'MISSING_RBT12');assert.equal(frozen.result.bestRegimeId,'presumed');
+      assert.equal(frozen.rbt12Source,'NOT_PROVIDED');assert.equal(frozen.draft.rbt12,null);
+      assert.equal(frozen.rbt12Extraction,null);assert.equal(frozen.rbt12Manual,undefined);
+      assert.equal(frozen.rbt12Schedule.source,'REPORT_SALES');assert.equal(frozen.result.rbt12Source,'REPORT_SALES');
+      assert.deepEqual(frozen.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',true],['hybrid',true],['presumed',true]]);
+      assert.equal(frozen.result.simplesDiagnostic.available,true);
+      assert.deepEqual(analysis.config.regimeSelection.selected,['pure','presumed']);
       assert.deepEqual((await getAnalysis(analysis.id)).analysis.fiscal.data,analysis.fiscal.data);
       assert.deepEqual(frozen.monthlyInputs.map((row:any)=>row.sourceMonth),analysis.readiness.months);
       await assert.rejects(saveFiscal({...analysis.fiscal.data,rbt12Source:'SIMPLES_SECTION_22'}),code('RBT12_REQUIRED'),
@@ -204,7 +226,12 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       await saveFiscal({...analysis.fiscal.data,rbt12Source:'MANUAL',rbt12:100000,rbt12ManualConfirmed:true});
       assert.equal(analysis.readiness.ready,true);
       const next=await generateAnalysis(actor,analysis.id,{requestId:randomUUID(),expectedRevision:analysis.revision});analysis=next.analysis;
-      assert.deepEqual(next.simulation.result.regimes.map((row:any)=>row.id),['pure','presumed']);assert.equal(next.simulation.rbt12Manual.confirmed,true);
+      assert.deepEqual(next.simulation.result.regimes.map((row:any)=>row.id),['pure','hybrid','presumed']);
+      assert.equal(next.simulation.rbt12Manual.confirmed,true);assert.equal(next.simulation.rbt12Source,'MANUAL');
+      assert.equal(next.simulation.rbt12Schedule,undefined);
+      assert.ok(next.simulation.engineInput.months.every((row:any)=>row.input.rbt12===100000));
+      assert.deepEqual(next.simulation.result.regimes.find((row:any)=>row.id==='presumed').dre,
+        frozen.result.regimes.find((row:any)=>row.id==='presumed').dre);
       assert(next.simulation.result.regimes.every((row:any)=>row.available));assert.equal(next.simulation.parentSimulationId,frozen._id);
       await assert.rejects(getSimulation(frozen._id),code('NOT_FOUND'));assert.equal((await analysisVersions(analysis.id,1)).pagination.total,1);
     });
@@ -319,7 +346,7 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
 
     await t.test('excluir análise apaga versões geridas e candidatos, conserva fontes e legado independente e permite começar vazio',async()=>{
       const unrelated=await createSimulation(actor,{simulationId:randomUUID(),generationId:first.generationId,clientId,reportMonths:first.reportMonths,
-        periodConfirmed:true,monthlyGroups:first.monthlyGroups,monthlyInputs:first.monthlyInputs,draft:first.draft,rbt12Source:'NOT_REQUIRED',title:'Histórico independente preservado'});
+        periodConfirmed:true,monthlyGroups:first.monthlyGroups,monthlyInputs:first.monthlyInputs,draft:first.draft,rbt12Source:first.rbt12Source,title:'Histórico independente preservado'});
       const sourceCollections=['clients','generations','lookupJobs','lookupItems','purchaseLines','simplesDocuments','simplesExtractions'];
       const sourceBefore=await Promise.all(sourceCollections.map(async name=>(await collection(name)).find(scope()).sort({_id:1}).toArray()));
       const otherBefore=structuredClone(await getAnalysis(legacyAnalysis.id)),unrelatedBefore=structuredClone(await getSimulation(unrelated._id));

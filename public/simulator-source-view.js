@@ -1,5 +1,7 @@
 import {resolveDifalApplication,OUTGOING_DIFAL_MESSAGE} from './simulator-engine.js';
 import {difalDirectionSelection} from './difal-policy.js';
+import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
+import {managerialRbt12,rbt12Method} from './simulator-dre-rbt12.js';
 import {resolveRegimeSelection} from './regime-selection.js';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -122,13 +124,38 @@ export function renderOperationAudit(audit) {
 }
 
 export function renderRbt12Schedule(schedule) {
-  if(!['RBT12_MONTHLY_SECTION_22_V1','RBT12_MONTHLY_SECTION_22_V2'].includes(schedule?.version)||!Array.isArray(schedule.rows))return '';
-  const method=row=>row.method==='STARTUP_FIRST_MONTH'?'Início de atividade · receita do próprio mês × 12':row.method==='STARTUP_AVERAGE'?`Início de atividade · soma ÷ ${row.months} × 12`:row.method==='STARTUP_FIRST_BAND'?'Início de atividade · primeira faixa do anexo':'Soma das 12 receitas mensais da janela';
-  const amount=row=>row.status==='CONFIRMED'?(row.firstBand?'1ª faixa do anexo':money(row.rbt12Cents)):'Pendente';
+  if(!Array.isArray(schedule?.rows)||!RBT12_SCHEDULE_VERSIONS.includes(schedule.version))return '';
+  const management=managerialRbt12(schedule);
+  const sales=schedule.source==='REPORT_SALES';
+  const estimated=row=>management&&['PARTIAL','CURRENT_MONTH'].includes(row.status);
+  const amount=row=>row.status==='CONFIRMED'&&row.firstBand?'1ª faixa do anexo':
+    (row.status==='CONFIRMED'||estimated(row))&&Number.isSafeInteger(row.rbt12Cents)?money(row.rbt12Cents):'Pendente';
   const date=schedule.activityStartDate||schedule.rows.find(row=>row.activityStartDate)?.activityStartDate;
   const opening=date?`<p class="sim-help" data-rbt12-activity-start><strong>Abertura da empresa: ${esc(date.split('-').reverse().join('/'))}.</strong> Os meses anteriores à abertura não são exigidos. Meses de atividade com receita declarada zero integram a média.</p>`:'';
-  const compositions=schedule.rows.filter(row=>Array.isArray(row.window)&&row.window.length).map(row=>`<details class="sim-inline-help" data-rbt12-window="${esc(row.sourceMonth)}"><summary>Conferir ${esc(month(row.sourceMonth))} · ${row.window.length} receitas mensais</summary><p class="sim-help">Receitas de ${esc(month(row.startMonth))} a ${esc(month(row.endMonth))}. ${esc(method(row))}.${row.method==='STARTUP_FIRST_MONTH'?' A receita do próprio PA é usada no primeiro mês de atividade.':` O mês ${esc(month(row.sourceMonth))} não entra na própria RBT12.`}</p><div class="sim-extrato-table-wrap" role="region" aria-label="Composição da RBT12 de ${esc(month(row.sourceMonth))}" tabindex="0"><table><thead><tr><th scope="col">Mês da receita</th><th scope="col">Mercado interno</th><th scope="col">Mercado externo</th><th scope="col">Receita mensal total</th></tr></thead><tbody>${row.window.map(item=>`<tr><th scope="row">${esc(month(item.month))}</th><td>${money(item.internalCents)}</td><td>${money(item.externalCents)}</td><td>${money(item.totalCents)}</td></tr>`).join('')}</tbody><tfoot>${row.method?.startsWith('STARTUP_')?`<tr><th scope="row" colspan="3">Soma das receitas efetivas · ${row.months} mês(es)</th><td>${money(row.rawRevenueCents)}</td></tr>`:''}<tr><th scope="row" colspan="3">RBT12 usada em ${esc(month(row.sourceMonth))}${row.method?.startsWith('STARTUP_')?' · proporcionalizada':''}</th><td>${amount(row)}</td></tr></tfoot></table></div></details>`).join('');
-  return `<details class="sim-extrato-details sim-rbt12-schedule" open><summary><span>RBT12 usada em cada competência<small>${schedule.complete?'Janelas completas':'Histórico incompleto'}</small></span></summary><div class="sim-extrato-content"><p class="sim-help">A janela e a proporcionalização seguem o início de atividade e a regra vigente para a competência, conforme a Resolução CGSN 140/2018, art. 22. A receita de um mês e a RBT12 usada para a alíquota são valores diferentes. As competências são as dos relatórios de origem; o ano do cenário não desloca esse histórico.</p>${opening}<div class="projection-table-wrap" role="region" aria-label="RBT12 por competência dos relatórios" tabindex="0"><table><thead><tr><th scope="col">Mês</th><th scope="col">RBT12 para a alíquota</th><th scope="col">Janela de receitas</th><th scope="col">Cálculo</th></tr></thead><tbody>${schedule.rows.map(row=>`<tr><th scope="row">${esc(month(row.sourceMonth))}</th><td>${row.status==='CONFIRMED'?amount(row):`<strong>Pendente</strong><small>${row.missingMonths.length?'Faltam: '+row.missingMonths.map(value=>esc(month(value))).join(', '):'Confira a competência e a data de abertura.'}</small>`}</td><td>${row.firstBand?'Primeiros dois meses de atividade':`${esc(month(row.startMonth))} a ${esc(month(row.endMonth))}`}</td><td>${esc(method(row))}</td></tr>`).join('')}</tbody></table></div>${schedule.complete?'':'<p class="sim-difal-warning" role="status">Confira as receitas faltantes nos meses de atividade e a data de abertura. Uma receita ausente não é tratada como zero. O valor acumulado do quadro 2.1 não substitui o histórico; a receita do próprio PA só é usada quando a regra do primeiro mês exige.</p>'}${compositions}</div></details>`;
+  const summary=schedule.rows.map(row=>{
+    const missing=row.missingMonths||[];
+    const gap=missing.length?'Faltam: '+missing.map(value=>esc(month(value))).join(', '):row.status==='MISSING_MONTHS'?'Confira a competência e a data de abertura.':'';
+    const detail=estimated(row)?'<small>Referência gerencial</small>':'';
+    const range=row.firstBand?'Primeiros dois meses de atividade':row.startMonth&&row.endMonth?`${esc(month(row.startMonth))} a ${esc(month(row.endMonth))}`:'—';
+    return `<tr><th scope="row">${esc(month(row.sourceMonth))}</th><td><strong>${amount(row)}</strong>${detail}</td><td>${range}${gap?`<small>${gap}</small>`:''}</td><td>${esc(rbt12Method(row))}</td></tr>`;
+  }).join('');
+  const compositions=schedule.rows.filter(row=>Array.isArray(row.window)&&row.window.length).map(row=>{
+    const ownMonth=row.status==='CURRENT_MONTH'||row.method==='STARTUP_FIRST_MONTH';
+    const startup=row.status==='CONFIRMED'&&row.method?.startsWith('STARTUP_');
+    const range=ownMonth?`Receita de ${esc(month(row.sourceMonth))}.`:`Receitas de ${esc(month(row.startMonth))} a ${esc(month(row.endMonth))}.`;
+    const explanation=ownMonth?'':` O mês ${esc(month(row.sourceMonth))} não entra na própria RBT12.`;
+    const revenues=row.window.map(item=>`<tr><th scope="row">${esc(month(item.month))}</th>${sales?'':`<td>${money(item.internalCents)}</td><td>${money(item.externalCents)}</td>`}<td>${money(item.totalCents)}</td></tr>`).join('');
+    return `<details class="sim-inline-help" data-rbt12-window="${esc(row.sourceMonth)}"><summary>Conferir ${esc(month(row.sourceMonth))} · ${row.window.length} ${row.window.length===1?'receita mensal':'receitas mensais'}</summary>
+      <p class="sim-help">${range} ${esc(rbt12Method(row))}.${explanation}</p>
+      <div class="sim-extrato-table-wrap" role="region" aria-label="Composição da RBT12 de ${esc(month(row.sourceMonth))}" tabindex="0"><table><thead><tr><th scope="col">Mês da receita</th>${sales?'':'<th scope="col">Mercado interno</th><th scope="col">Mercado externo</th>'}<th scope="col">Receita mensal total</th></tr></thead><tbody>${revenues}</tbody><tfoot>
+      ${startup?`<tr><th scope="row" colspan="${sales?1:3}">Soma das receitas efetivas · ${esc(row.months)} mês(es)</th><td>${money(row.rawRevenueCents)}</td></tr>`:''}
+      <tr><th scope="row" colspan="${sales?1:3}">${estimated(row)?'Referência gerencial de':'RBT12 usada em'} ${esc(month(row.sourceMonth))}${startup?' · proporcionalizada':''}</th><td>${amount(row)}</td></tr></tfoot></table></div></details>`;
+  }).join('');
+  const explanation=management?`<p class="sim-difal-warning" role="status" data-rbt12-managerial>${esc(management.notice)} Uma receita ausente não é tratada como zero.</p>`:
+    '<p class="sim-help">A janela e a proporcionalização seguem o início de atividade e a regra vigente para a competência, conforme a Resolução CGSN 140/2018, art. 22. A receita de um mês e a RBT12 usada para a alíquota são valores diferentes. As competências são as dos relatórios de origem; o ano do cenário não desloca esse histórico.</p>';
+  return `<details class="sim-extrato-details sim-rbt12-schedule" open><summary><span>RBT12 usada em cada competência<small>${schedule.complete?'Janelas completas':'Histórico incompleto'}</small></span></summary><div class="sim-extrato-content">${explanation}${opening}
+    <div class="projection-table-wrap" role="region" aria-label="RBT12 por competência dos relatórios" tabindex="0"><table><thead><tr><th scope="col">Mês</th><th scope="col">RBT12 para a alíquota</th><th scope="col">Janela de receitas</th><th scope="col">Cálculo</th></tr></thead><tbody>${summary}</tbody></table></div>
+    ${schedule.complete||management?'':'<p class="sim-difal-warning" role="status">Confira as receitas faltantes nos meses de atividade e a data de abertura. Uma receita ausente não é tratada como zero. O valor acumulado do quadro 2.1 não substitui o histórico; a receita do próprio PA só é usada quando a regra do primeiro mês exige.</p>'}${compositions}</div></details>`;
 }
 
 export function renderAnticipationSource({reports,row,open=false,adjusted=false}) {

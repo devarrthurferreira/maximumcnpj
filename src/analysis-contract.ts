@@ -127,16 +127,14 @@ export function parseFiscalData(value:unknown,selection:RegimeSelection):FiscalD
   const includesEntry=selection.selected.some(id=>(id==='pure'||id==='hybrid')&&difalPolicy.enabled[id]&&difalPolicy.version==='DIFAL_SCENARIOS_V2'&&difalPolicy.operations[id].entry);
   if(value.difalChoice==='no')need(!includesEntry,'A escolha de excluir a entrada deve corresponder aos regimes selecionados.');
   if(value.difalChoice==='yes'&&needsReference)need(includesEntry,'Selecione ao menos um regime para incluir a entrada identificada.');
-  need(needsReference ? ['SIMPLES_SECTION_22','MANUAL','NOT_PROVIDED'].includes(value.rbt12Source) : value.rbt12Source==='NOT_REQUIRED',
-    needsReference?'Escolha não informar a RBT12, preencher manualmente ou usar o extrato.':'Sem Simples selecionado, a referência de RBT12 deve estar dispensada.',400,'RBT12_SOURCE');
+  need(['SIMPLES_SECTION_22','MANUAL','NOT_PROVIDED'].includes(value.rbt12Source)||(!needsReference&&value.rbt12Source==='NOT_REQUIRED'),
+    'Escolha não informar a RBT12, preencher manualmente ou usar o extrato.',400,'RBT12_SOURCE');
   const data: FiscalData={generationId:value.generationId===null?null:analysisId(value.generationId),salesAnnex:value.salesAnnex,serviceAnnex:value.serviceAnnex,
     icmsOutside:value.icmsOutside,difalPolicy,...(cbsIbsPercent===undefined?{}:{cbsIbsPercent}),...(Object.hasOwn(value,'difalChoice')?{difalChoice:value.difalChoice}:{}),rbt12Source:value.rbt12Source,
     rbt12ExtractionId:value.rbt12ExtractionId===null?null:analysisId(value.rbt12ExtractionId),
     rbt12DocumentId:value.rbt12DocumentId===null?null:analysisId(value.rbt12DocumentId),
     rbt12:value.rbt12===null?null:money(value.rbt12),rbt12ManualConfirmed:value.rbt12ManualConfirmed,monthlyOverrides:null};
-  need(needsReference || (data.rbt12===null && data.rbt12ExtractionId===null && data.rbt12DocumentId===null && !data.rbt12ManualConfirmed),
-    'Não envie uma RBT12 ou um extrato quando nenhum regime do Simples foi selecionado.',400,'RBT12_SOURCE');
-  need(data.rbt12Source!=='NOT_PROVIDED' || (data.rbt12===null && data.rbt12ExtractionId===null && data.rbt12DocumentId===null && !data.rbt12ManualConfirmed),
+  need(!['NOT_PROVIDED','NOT_REQUIRED'].includes(data.rbt12Source) || (data.rbt12===null && data.rbt12ExtractionId===null && data.rbt12DocumentId===null && !data.rbt12ManualConfirmed),
     'Sem RBT12 informada, deixe o valor vazio e desvincule o extrato e a confirmação manual.',400,'RBT12_SOURCE');
   if(value.monthlyOverrides!==null){
     need(Array.isArray(value.monthlyOverrides) && value.monthlyOverrides.length>=1 && value.monthlyOverrides.length<=12,'Os ajustes fiscais precisam corresponder às competências.');
