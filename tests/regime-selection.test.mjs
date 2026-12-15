@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {REGIME_IDS,REGIME_SELECTION_VERSION,REGIME_LABELS,defaultRegimeSelection,parseRegimeSelection,resolveRegimeSelection,requiresSimplesReference} from '../public/regime-selection.js';
+import {REGIME_IDS,REGIME_SELECTION_VERSION,REGIME_LABELS,defaultRegimeSelection,parseRegimeSelection,resolveRegimeSelection,requiresSimplesReference,comparisonRegimeSelection,issuanceRegimeSelection} from '../public/regime-selection.js';
 import {EXAMPLE_INPUT,calculateTax,calculateSimulation,createEmptyDraft,draftToInput,taxInputSchema} from '../public/simulator-engine.js';
 import {baselineMonth,calculateMonthlySimulation} from '../public/simulator-monthly.js';
 import {summarizeIcmsOperations} from '../public/simulator-icms.js';
@@ -37,10 +37,31 @@ test('seleção estrita: legado mantém quatro e explícita exige IDs únicos v�
   const defaults=defaultRegimeSelection();defaults.selected.pop();assert.equal(defaultRegimeSelection().selected.length,4);
   for(const value of [null,{},[],selection(),selection('unknown'),selection('pure','pure'),selection(undefined),{version:'old',selected:['pure']},{...selection('actual'),extra:true},{version:REGIME_SELECTION_VERSION,selected:Array(1)}]){
     assert.throws(()=>parseRegimeSelection(value),/regimeSelection/);
+    assert.throws(()=>issuanceRegimeSelection(value),/regimeSelection/);
   }
   assert.equal(requiresSimplesReference(),true);
   for(const selected of [['pure'],['hybrid'],['actual','hybrid']])assert.equal(requiresSimplesReference(selection(...selected)),true);
   for(const selected of [['presumed'],['actual'],['presumed','actual']])assert.equal(requiresSimplesReference(selection(...selected)),false);
+});
+
+test('nova emissão inclui os quatro regimes sem mudar as preferências nem o reprocessamento anterior',()=>{
+  assert.deepEqual(issuanceRegimeSelection(),defaultRegimeSelection());
+  const reports=[makeReport(1,125000),makeReport(2,325000)],inputs=reports.map(row=>baselineMonth(row));
+  const full=calculateMonthlySimulation(draft(),reports,inputs,'sales').result;
+  for(let mask=1;mask<16;mask++){
+    const selected=REGIME_IDS.filter((_,i)=>mask&(1<<i)),configured=draft(selected),before=structuredClone(configured);
+    const issued={...configured,regimeSelection:issuanceRegimeSelection(configured.regimeSelection)};
+    const result=calculateMonthlySimulation(issued,reports,inputs,'sales').result;
+    assert.deepEqual(result.regimes.map(financial),full.regimes.map(financial));
+    assert.deepEqual(result.regimes.map(row=>row.id),['pure','hybrid','presumed','actual']);
+    for(const row of result.monthlyResults)assert.deepEqual(row.result.regimes.map(r=>r.id),REGIME_IDS);
+    assert.deepEqual(buildMonthlyDre(result,issued.year).regimes.map(r=>r.id),REGIME_IDS);
+    assert.deepEqual(comparisonRegimeSelection(configured.regimeSelection).selected,
+      REGIME_IDS.filter(id=>id==='pure'||id==='hybrid'||selected.includes(id)));
+    issued.regimeSelection.selected.pop();
+    assert.deepEqual(configured,before);
+    assert.deepEqual(resolveRegimeSelection(configured.regimeSelection).selected,selected);
+  }
 });
 
 test('as 15 combinações preservam integralmente os valores calculados e restringem o ranking',()=>{

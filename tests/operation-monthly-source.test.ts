@@ -227,3 +227,71 @@ test('relatório legado 9000 sem código completo sinaliza reimportação antes 
   assert.equal(month.unverifiedRentalNatureLines,1);
   assert.equal(rentalIssVersionForSource({monthlyReports:[month]}),RENTAL_ISS_POLICY_VERSION);
 });
+
+import {fiscalEvidence,ISSUANCE_POLICY} from '../src/issuance-purchases.ts';
+import {issuanceRegimeSelection} from '../public/regime-selection.js';
+
+const fiscalPurchase=(nature:string,cents:number,uf='')=>row(nature,cents,{
+  document:'11222333000181',cnpj:'11222333000181',valid:true,documentKind:'CNPJ',recipientUf:uf});
+function comparisonFixture(lines:any[],purchaseUf='MG',status='NAO_OPTANTE'){
+  const purchases=report(lines,new Map([['11222333000181',status]]));
+  const frozen=structuredClone(purchases);
+  const sales=report([row('5102',110500,{recipientUf:'MG',documentSpecies:'NFE'})]);
+  const original=selectOperationMonths(purchases,sales,'MG',purchaseUf)![0];
+  const month=selectOperationMonths(purchases,sales,'MG',purchaseUf,{reviewPurchases:true})![0];
+  assert.deepEqual(fiscalEvidence(month),original,'A nova regra deve preservar a evidência da confirmação fiscal');
+  assert.deepEqual(purchases,frozen,'A origem é somente leitura');
+  assert.deepEqual(month.fields,original.fields);
+  const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:120000,regimeSelection:issuanceRegimeSelection({version:'REGIME_SELECTION_V1',selected:['pure']}),
+    values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0,financialIncome:0,financialExpenses:0}};
+  const {result}=calculateMonthlySimulation(draft,[month],[baselineMonth(month)],'synthetic-document');
+  assert.deepEqual(result.regimes.map((item:any)=>item.id),['pure','hybrid','presumed','actual']);
+  for(const regime of result.regimes){
+    assert.equal(regime.available,true,regime.status);
+    assert.equal(Math.round(-regime.dre.cmv*100),month.fields.purchasesOptantCents+month.fields.purchasesNonOptantCents);
+  }
+  for(const key of ['cbsUsed','ibsUsed'])assert.equal(new Set(result.regimes.slice(1).map((r:any)=>r.dre[key])).size,1);
+  return {month,original,warnings:result.warnings.map((w:any)=>w.code)};
+}
+
+test('emissão distingue CFOP 1 e 2 sem inventar UF e arredonda o ICMS e a antecipação por lançamento',()=>{
+  const {original,month,warnings}=comparisonFixture([fiscalPurchase('1102',10000),fiscalPurchase('2352',7),fiscalPurchase('2102',7),fiscalPurchase('2102',1000,'MG')]);
+  assert.equal(original.icmsOperations.purchases.pendingLines,3);
+  assert.equal(month.purchaseReview?.version,ISSUANCE_POLICY);
+  assert.equal(month.icmsOperations.purchases.pendingLines,0);
+  assert.equal(month.icmsOperations.purchases.internalBaseCents,11000);
+  assert.equal(month.icmsOperations.purchases.interstateBaseCents,14);
+  assert.equal(month.icmsOperations.purchases.taxCents,1982);
+  assert.equal(month.anticipation.amountCents,2);
+  assert.equal(month.anticipation.pendingLines,0);
+  assert(warnings.includes('icms-purchase-estimate'));
+  assert(!warnings.includes('icms-operations-pending'));
+});
+
+test('emissão separa importações com ou sem UF nacional sem duplicar o custo ou presumir ICMS',()=>{
+  const {month,warnings}=comparisonFixture([fiscalPurchase('3101',17000),fiscalPurchase('3128',11000,'RJ'),
+    row('3128',5000,{recipientUf:'MG'}),fiscalPurchase('1101',900,'MG'),fiscalPurchase('8000',2550)]);
+  assert.deepEqual(month.purchaseReview?.imports,{lines:3,baseCents:33000});
+  assert.equal(month.icmsOperations.purchases.totalBaseCents,900);
+  assert.equal(month.icmsOperations.purchases.taxCents,162);
+  assert.equal(month.icmsOperations.sourceRegularPurchasesCents,36450);
+  assert.equal(month.anticipation.amountCents,0);
+  assert(warnings.includes('icms-purchase-review'));
+  assert(!warnings.includes('icms-purchase-estimate'));
+});
+
+test('mantém os critérios de optante, CPF e serviços e destaca o que não puder estimar',()=>{
+  const optant=comparisonFixture([fiscalPurchase('2102',10000)],'MG','OPTANTE').month;
+  assert.equal(optant.anticipation.amountCents,732);
+  assert.equal(optant.icmsOperations.purchases.taxCents,0);
+  const other=comparisonFixture([row('2102',10000,{recipientUf:''}),fiscalPurchase('8000',9000)]);
+  assert.equal(other.month.anticipation.amountCents,0);
+  assert.equal(other.month.icmsOperations.purchases.taxCents,1200);
+  const unresolved=comparisonFixture([fiscalPurchase('2102',10000,'SP')],'');
+  assert(unresolved.warnings.includes('icms-purchase-unresolved'));
+  assert.equal(unresolved.month.icmsOperations.purchases.taxCents,0);
+  assert.equal(unresolved.month.anticipation.amountCents,0);
+  const valid=comparisonFixture([fiscalPurchase('2102',10000,'RJ')]);
+  assert.deepEqual(valid.month,valid.original);
+  assert(!valid.warnings.some((code:string)=>code.startsWith('icms-purchase-')));
+});

@@ -14,13 +14,13 @@ const readyAnalysis=()=>({
   readiness:{ready:true,issues:[],months:['2026-08']},currentSimulation:null
 });
 
-test('a preferência pelo Real mantém a RBT12 opcional e avisa sobre as duas colunas automáticas do Simples',()=>{
+test('a preferência pelo Real mantém a RBT12 opcional e avisa sobre a nova comparação dos quatro regimes',()=>{
  const analysis=readyAnalysis();
  analysis.config={year:2027,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['actual']}};
  const fiscalDraft={...analysis.fiscal.data,rbt12Source:'NOT_REQUIRED',rbt12:null,rbt12ExtractionId:null,rbt12DocumentId:null};
  const options={analysis,fiscalDraft,canWrite:true,modalKind:'fiscal'};
  const html=renderAnalysisDetail(options);
- assert.match(html,/Simples Puro e o Simples Híbrido mesmo quando desmarcados/);
+ assert.match(html,/A nova DRE inclui os quatro regimes, mesmo os desmarcados aqui/);
  assert.match(html,/name="regime" value="actual" checked/);
  assert.doesNotMatch(html,/name="regime" value="(?:pure|hybrid)" checked/);
  for(const id of ['analysis-extrato-manual','analysis-extrato-pdf','analysis-inline-rbt12-pdf'])assert.ok(html.includes(`id="${id}"`));
@@ -73,6 +73,15 @@ test('resultado atual não é contado como uma análise pronta para gerar novame
   analysis.currentSimulation.stale=true;
   const stale=analysisGuidance(analysis);
   assert.equal(stale.state,'ready');assert.equal(stale.canGenerate,true);assert.equal(stale.primaryAction.label,'Atualizar DRE');
+});
+
+test('a DRE vigente mantém leitura e atualização explícita separadas',()=>{
+  const analysis=readyAnalysis();analysis.currentSimulation={id:'saved-result',stale:false,legacy:false};
+  const html=renderAnalysisGeneration({analysis,canWrite:true});
+  const button=html.match(/<button[^>]*id="analysis-generate"[^>]*>[^<]*<\/button>/)?.[0];
+  assert.match(button,/Atualizar e salvar DRE/);assert.doesNotMatch(button,/disabled|hidden/);
+  assert.match(html,/Ver DRE atual/);
+  assert.doesNotMatch(renderAnalysisGeneration({analysis,canWrite:false}),/id="analysis-generate"/);
 });
 
 test('resumo salvo com resultado corrente mantém ação disponível para conferir os documentos antes de atualizar',()=>{

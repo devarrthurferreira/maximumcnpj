@@ -97,17 +97,28 @@ async function saveSector(page:Page,id:string,sector:'fiscal'|'accounting',compl
   else await expect(page.locator('#analysis-wizard')).toBeVisible();
   return result.analysis;
 }
-async function generate(page:Page,id:string){
-  await closeWizard(page);
-  await expect(page.locator('#analysis-generate')).toBeEnabled();
+async function generate(page:Page,id:string,from:'analysis'|'accounting'|'first'='analysis'){
+  if(from!=='accounting')await closeWizard(page);
+  const button=page.locator(from==='accounting'?'#analysis-accounting-form button[value="generate"]':'#analysis-generate');
+  await expect(button).toBeEnabled();
   const saving=page.waitForResponse(response=>new URL(response.url()).pathname===`/api/v4/analyses/${id}/generate`&&response.request().method()==='POST');
-  await page.locator('#analysis-generate').click();const response=await saving;
+  await button.click();const response=await saving;
+  if(from==='first')expect(response.request().postDataJSON()).not.toHaveProperty('refreshRegimes');
+  if(from==='accounting')expect(response.request().postDataJSON().refreshRegimes).toBe(true);
   expect(response.status()).toBe(200);
   // Navigation can discard the Chromium response body; verify the persisted GET
   // opened by the application, rather than racing against that navigation.
   await expect(page.locator('#simulation-snapshot')).toBeVisible();
   const simulationId=new URL(page.url()).searchParams.get('simulation');expect(simulationId).toBeTruthy();
   return get(page.request,`/api/v4/simulations/${simulationId}`);
+}
+async function printComparison(page:Page,path:string){
+  // The application calls print only once both letterhead images are decoded.
+  await page.evaluate(()=>{window.print=()=>{document.documentElement.dataset.printReady='yes';};});
+  await page.locator('#print-dre').click();
+  await expect(page.locator('html')).toHaveAttribute('data-print-ready','yes');
+  await expect(page.locator('#dre-print-document .dre-final-page')).toHaveCount(2);
+  await page.pdf({path,format:'A4',landscape:true,printBackground:true,preferCSSPageSize:true});
 }
 function report(name:string,kind:'purchases'|'sales'){
   const header=Array(28).fill('');
@@ -237,7 +248,7 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     await fiscalPage.screenshot({path:info.outputPath('analysis-fiscal-desktop.png'),fullPage:true});
     analysis=await saveSector(fiscalPage,id,'fiscal');expect(analysis.readiness.ready).toBe(true);
     expect(analysis.accounting.updatedBy.id).toBe(accounting.id);expect(analysis.fiscal.updatedBy.id).toBe(fiscal.id);
-    const first=await generate(fiscalPage,id);
+    const first=await generate(fiscalPage,id,'first');
     expect(first.analysisId).toBe(id);expect(first.rbt12Source).toBe('NOT_PROVIDED');expect(first.rbt12Extraction).toBeNull();
     expect(first.draft.rbt12).toBeNull();expect(first.rbt12Schedule.source).toBe('REPORT_SALES');
     expect(analysis.config.regimeSelection.selected).toEqual(['presumed','actual']);
@@ -275,9 +286,7 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     expect(monthlyHeader).toBeTruthy();
     expect(monthlyHeader!.slice(6,15)).toEqual(['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro']);
     expect(monthlyHeader!.slice(15)).toEqual(['Consolidado Jan–Set / indicador do período','Observações','Referências']);
-    await fiscalPage.evaluate(()=>{window.print=()=>{};});await fiscalPage.locator('#print-dre').click();
-    await expect(fiscalPage.locator('#dre-print-document .dre-final-page')).toHaveCount(2);
-    await fiscalPage.pdf({path:info.outputPath('analysis-four-regimes-complete.pdf'),format:'A4',landscape:true,printBackground:true,preferCSSPageSize:true});
+    await printComparison(fiscalPage,info.outputPath('analysis-four-regimes-complete.pdf'));
 
     // A new login resumes shared costs; publication keeps only the latest DRE.
     await page.goto(`/analyses.html?id=${id}&sector=accounting`);
@@ -294,19 +303,66 @@ test('Relatórios de doze meses geram Jan–Set, nove despesas e composição co
     expect((await page.request.get(`/api/v4/simulations/${first._id}`)).status()).toBe(404);
     expect(await db.collection('purchaseLines').find({workspaceId,jobId:{$in:jobIds}}).sort({jobId:1,index:1}).toArray()).toEqual(frozenRows);
     await page.locator('#edit-analysis').click();await openConfig(page);
+    await expect(page.locator('#analysis-settings')).toContainText('A nova DRE inclui os quatro regimes');
     await page.locator('#analysis-config-form input[name="regime"][value="presumed"]').uncheck();
     await saveConfig(page);
     await page.goto(`/analyses.html?id=${id}&sector=fiscal`);await saveSector(page,id,'fiscal');
     await page.goto(`/analyses.html?id=${id}&sector=accounting`);await saveSector(page,id,'accounting');
-    const single=await generate(page,id);expect(single.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','actual']);
-    await expect(page.locator('#dre-demonstrativo table thead th:not(:first-child)')).toHaveCount(3);await expect(page.locator('#dre-display-status')).toContainText('3 de 3 regimes gerados');
+    const single=await generate(page,id);expect(single.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','presumed','actual']);
+    await expect(page.locator('#dre-demonstrativo table thead th:not(:first-child)')).toHaveCount(4);
+    await expect(page.locator('#dre-display-status')).toContainText('4 de 4 regimes gerados');
+    await page.locator('[data-dre-visible-regime="presumed"]').click();
+    await expect(page.locator('#dre-display-status')).toContainText('3 de 4 regimes gerados');
+    expect((await get(page.request,`/api/v4/analyses/${id}`)).analysis.config.regimeSelection.selected).toEqual(['actual']);
+    expect((await get(page.request,`/api/v4/simulations/${single._id}`)).result.regimes).toEqual(single.result.regimes);
     await expect(page.locator('#dre-demonstrativo [data-dre-row="revenue"] td')).toHaveCount(3);
-    await page.evaluate(()=>{window.print=()=>{};});await page.locator('#print-dre').click();
-    await expect(page.locator('#dre-print-document .dre-final-page')).toHaveCount(2);
-    await page.pdf({path:info.outputPath('analysis-three-regimes-complete.pdf'),format:'A4',landscape:true,printBackground:true,preferCSSPageSize:true});
+    await printComparison(page,info.outputPath('analysis-three-regimes-complete.pdf'));
+
+    // Saving from the accounting form must refresh all regimes, including the hidden one.
+    await page.goto(`/analyses.html?id=${id}&sector=accounting`);
+    await openSector(page,'accounting','values');
+    const salaries=page.locator('[data-accounting-average="salariesCents"]');
+    await expect(salaries).toHaveValue('150.00');
+    await salaries.fill('175');
+    const updated=await generate(page,id,'accounting');
+    expect(updated._id).not.toBe(single._id);
+    expect(updated.parentSimulationId).toBe(single._id);
+    expect(updated.analysisRevision).toBeGreaterThan(single.analysisRevision);
+    expect(updated.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','presumed','actual']);
+    expect(updated.monthlyInputs.map((row:any)=>row.values.salaries)).toEqual(Array(9).fill(175));
+    for(const [index,regime] of updated.result.regimes.entries()){
+      expect(regime.available).toBe(true);
+      expect(single.result.regimes[index].dre.salaries).toBe(-1350);
+      expect(regime.dre.salaries).toBe(-1575);
+      expect(regime.dre.netProfit).toBeLessThan(single.result.regimes[index].dre.netProfit);
+      expect(updated.result.monthlyResults.map((month:any)=>month.result.regimes[index].dre.salaries)).toEqual(Array(9).fill(-175));
+    }
+    const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+    const verifyUpdated=async()=>{
+      await expect(page.locator('#dre-display-status')).toContainText('4 de 4 regimes gerados');
+      expect(new URL(page.url()).searchParams.get('simulation')).toBe(updated._id);
+      for(const key of ['salaries','netProfit']){
+        const cells=page.locator(`#dre-demonstrativo [data-dre-row="${key}"] td .dre-amount`);
+        await expect(cells).toHaveText(updated.result.regimes.map((row:any)=>money.format(row.dre[key])));
+      }
+    };
+    await verifyUpdated();
+    await page.reload();
+    await verifyUpdated();
+    expect((await get(page.request,`/api/v4/simulations/${updated._id}`)).result.regimes).toEqual(updated.result.regimes);
+    expect((await get(page.request,`/api/v4/analyses/${id}`)).analysis.config.regimeSelection.selected).toEqual(['actual']);
+
+    // A second explicit request must reach the server even without changes to the form.
+    await page.goto(`/analyses.html?id=${id}&sector=accounting`);
+    await openSector(page,'accounting','values');
+    await expect(salaries).toHaveValue('175.00');
+    const verified=await generate(page,id,'accounting');
+    expect(verified.result.regimes).toEqual(updated.result.regimes);
+    expect(verified.monthlyInputs).toEqual(updated.monthlyInputs);
+    await expect(page.locator('#dre-display-status')).toContainText('4 de 4 regimes gerados');
     await page.goto(`/analyses.html?id=${id}&view=versions`);
     await expect(page.locator('[data-analysis-version]')).toHaveCount(1);
-    await expect(page.locator(`[data-analysis-version="${single._id}"]`)).toContainText('Última DRE salva');
+    await expect(page.locator(`[data-analysis-version="${verified._id}"]`)).toContainText('Última DRE salva');
     const versions=await get(page.request,`/api/v4/analyses/${id}/versions`);expect(versions.items.filter((row:any)=>row.current)).toHaveLength(1);
     expect(await db.collection('analyses').countDocuments({workspaceId,clientId:client.id})).toBe(1);
     for(const width of [390,320]){
@@ -366,7 +422,7 @@ test('PDF escolhido exige leitura confirmada, trocar regimes preserva a referên
     expect((await get(page.request,`/api/v4/analyses/${id}`)).analysis.accounting.data.months[0].salariesCents).toBe(11100);
     concurrent.on('dialog',dialog=>dialog.accept());await concurrent.getByRole('button',{name:'Recarregar o trabalho salvo'}).click();
     await expect(concurrent.locator('[data-accounting-average="salariesCents"]')).toHaveValue('111.00');
-    const saved=await generate(concurrent,id);expect(saved.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','actual']);expect(saved.rbt12Source).toBe('MANUAL');
+    const saved=await generate(concurrent,id);expect(saved.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid','presumed','actual']);expect(saved.rbt12Source).toBe('MANUAL');
   }finally{await context.close();}
 });
 

@@ -1,3 +1,4 @@
+import {fiscalEvidence,ISSUANCE_POLICY} from './issuance-purchases.ts';
 import {DRE_LEASE_MS} from '../public/dre-request-timing.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
@@ -14,7 +15,7 @@ import {buildSimulationRbt12Schedule,describeRbt12Estimate} from '../public/simu
 import {baselineMonth} from '../public/simulator-monthly.js';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,buildAnalysisPeriod,selectAnalysisPeriod,isAnalysisMonth} from '../public/analysis-period.js';
 import type {AnalysisPeriod} from '../public/analysis-period.js';
-import {resolveRegimeSelection,requiresSimplesReference,comparisonRegimeSelection} from '../public/regime-selection.js';
+import {resolveRegimeSelection,requiresSimplesReference,comparisonRegimeSelection,issuanceRegimeSelection} from '../public/regime-selection.js';
 import {upgradeDifalPolicy} from '../public/simulator-engine.js';
 import {rentalIssRefreshPending,rentalIssVersionForSource} from './rental-iss-refresh.ts';
 import type {DifalPolicy} from '../public/simulator-engine.js';
@@ -31,7 +32,7 @@ import type {AnalysisDeletionReceipt} from './analysis-deletion.ts';
 type Author={id:string;name:string};
 type Sector<T>={revision:number;status:'DRAFT'|'COMPLETE';data:T;completedAt:Date|null;updatedAt:Date;updatedBy:Author;
   confirmation?:{fingerprint:string;generationId:string;purchaseJobId:string;salesJobId:string;extractionId:string|null;months:string[];configRevision:number;analysisPeriod?:AnalysisPeriod}|null};
-type Current={id:string;analysisRevision:number|null;createdAt:Date;modelVersion:string|null;legacy:boolean;sourceFingerprint?:string|null;fiscalDataUsed?:boolean;sourceMonths?:string[];rentalIssPolicyVersion?:string;};
+type Current={id:string;analysisRevision:number|null;createdAt:Date;modelVersion:string|null;legacy:boolean;sourceFingerprint?:string|null;fiscalDataUsed?:boolean;sourceMonths?:string[];rentalIssPolicyVersion?:string;issuancePolicy?:string;calculationKey?:string;};
 type Analysis=Doc & {clientId:string;company:{name:string;code:string|null;cnpj?:string|null};version:string;activated:boolean;revision:number;
   config:AnalysisConfig;fiscal:Sector<FiscalData>;accounting:Sector<AccountingData>;currentSimulation:Current|null;
   legacy:boolean;legacyReference?:{simulationId:string;monthlyInputsPreserved:boolean};createdAt:Date;createdBy:Author;updatedAt:Date;
@@ -68,15 +69,15 @@ function ordered(value:any):any {
 }
 function fingerprint(source:Source,reference:unknown,config:AnalysisConfig,data:FiscalData){
   return digest(JSON.stringify(ordered({generationId:source.generationId,clientId:source.clientId,purchases:source.purchases,sales:source.sales,
-    monthlyReports:source.monthlyReports,fields:source.fields,period:source.period,analysisPeriod:source.analysisPeriod,importedOperationAudit:source.importedOperationAudit,operationVersion:source.operationVersion,
+    monthlyReports:source.monthlyReports.map(fiscalEvidence),fields:source.fields,period:source.period,analysisPeriod:source.analysisPeriod,importedOperationAudit:source.importedOperationAudit,operationVersion:source.operationVersion,
     reference,year:config.year,regimeSelection:config.regimeSelection,salesAnnex:data.salesAnnex,serviceAnnex:data.serviceAnnex,
     difalPolicy:data.difalPolicy,icmsOutside:data.icmsOutside,monthlyOverrides:data.monthlyOverrides,
     ...(data.cbsIbsPercent!==undefined&&data.cbsIbsPercent!==100?{cbsIbsPercent:data.cbsIbsPercent}:{})})));
 }
-async function fiscalSource(item:Analysis,data=item.fiscal.data,onSource?:(source:Source)=>void){
+async function fiscalSource(item:Analysis,data=item.fiscal.data,onSource?:(source:Source)=>void,legacyComparison=false){
   need(data.generationId,'Importe as entradas e saídas da empresa.',422,'ANALYSIS_FISCAL_INCOMPLETE');
   let source:Source;
-  try{source=await generationSimulator(data.generationId,item.clientId,{periodPolicy:JAN_SEP_POLICY});}
+  try{source=await generationSimulator(data.generationId,item.clientId,{periodPolicy:JAN_SEP_POLICY,legacyComparison});}
   catch(error){if(missingGeneration(error))throw unavailableGeneration();throw error;}
   // The Fiscal form still needs the reconciled months while its RBT12 is pending.
   onSource?.(source);
@@ -119,10 +120,10 @@ function savedAnalysisPeriod(item:SavedWork):AnalysisPeriod|null{
   try{const period={startMonth:months[0],endMonth:months.at(-1)!,months:months.length};return buildAnalysisPeriod(period,period);}
   catch{return null;}
 }
-async function readiness(item:Analysis):Promise<Readiness>{
+async function readiness(item:Analysis,legacyComparison=false):Promise<Readiness>{
   const issues:AnalysisIssue[]=[];let checked:Awaited<ReturnType<typeof fiscalSource>>|null=null,source:Source|null=null,sourceError:SourceError|null=null;
   if(item.fiscal.status!=='COMPLETE')issues.push({code:'FISCAL_NOT_CONFIRMED',sector:'fiscal',message:'Salve e conclua o setor Fiscal.'});
-  try{checked=await fiscalSource(item,item.fiscal.data,value=>{source=value;});}
+  try{checked=await fiscalSource(item,item.fiscal.data,value=>{source=value;},legacyComparison);}
   catch(error){if(!(error instanceof AppError))throw error;issues.push({code:error.code,sector:'fiscal',message:error.message});
     if(!source)sourceError={code:error.code,message:error.message};}
   if(checked && item.fiscal.status==='COMPLETE' && (item.fiscal.confirmation?.fingerprint!==checked.fingerprint || item.fiscal.confirmation.configRevision!==item.config.revision)){
@@ -197,10 +198,13 @@ async function presentation(item:Analysis,options:AnalysisReadOptions={},prepare
     capturedMonths=snapshot?.analysisPeriod?.includedMonths;
   }
   const coverageChanged=!!current&&ready.months.length>0&&Array.isArray(capturedMonths)&&!isDeepStrictEqual(capturedMonths,ready.months);
+  const comparisonStale=!options.summary&&current?.issuancePolicy!==ISSUANCE_POLICY&&
+    (comparisonRegimeSelection(item.config.regimeSelection).selected.length<4||
+      !!checked?.source.monthlyReports.some(row=>row.purchaseReview&&ready.months.includes(row.sourceMonth)));
   const rentalPolicyStale=!options.summary&&rentalIssRefreshPending(current,checked?.source);
   const canCompleteAccounting=item.accounting.status==='DRAFT'&&ready.issues.every(issue=>issue.sector!=='accounting'||issue.code==='ACCOUNTING_NOT_CONFIRMED')&&
     (!!ready.analysisPeriod?.sourceYear||!!accountingOnlyPeriod(item.accounting.data));
-  const analysis={...rest,accounting:{...item.accounting,data:accountingForYear(item.accounting.data,ready.analysisPeriod?.sourceYear)},id,periodPolicy:JAN_SEP_POLICY,readiness:{...ready,canCompleteAccounting},currentSimulation:current?{...current,stale:coverageChanged || rentalPolicyStale || current.legacy || current.modelVersion!==JAN_SEP_MODEL_VERSION || current.analysisRevision!==item.revision ||
+  const analysis={...rest,accounting:{...item.accounting,data:accountingForYear(item.accounting.data,ready.analysisPeriod?.sourceYear)},id,periodPolicy:JAN_SEP_POLICY,readiness:{...ready,canCompleteAccounting},currentSimulation:current?{...current,stale:coverageChanged || comparisonStale || rentalPolicyStale || current.legacy || current.modelVersion!==JAN_SEP_MODEL_VERSION || current.analysisRevision!==item.revision ||
     (!options.summary&&(current.fiscalDataUsed===true)!==(ready.partial.fiscalDataUsed===true))||
     (!options.summary&&(!ready.partial.missingSectors.includes('fiscal')||ready.partial.fiscalDataUsed===true)&&
       (!checked || checked.fingerprint!==(current.sourceFingerprint??item.fiscal.confirmation?.fingerprint)))}:null};
@@ -242,6 +246,8 @@ function sector<T>(data:T,actor:LookupActor,now:Date):Sector<T>{return {revision
 function currentOf(snapshot:any,revision:number|null,legacy:boolean):Current{
   return {id:snapshot._id,analysisRevision:revision,createdAt:snapshot.createdAt,modelVersion:snapshot.modelVersion||null,legacy,
     sourceFingerprint:snapshot.analysisEvidence?.fiscal?.sourceFingerprint||null,fiscalDataUsed:snapshot.partialData?.fiscalDataUsed===true,
+    ...(snapshot.calculationKey?{calculationKey:snapshot.calculationKey}:{}),
+    ...(snapshot.issuancePolicy?{issuancePolicy:snapshot.issuancePolicy}:{}),
     ...(snapshot.result?.rentalIssPolicyVersion?{rentalIssPolicyVersion:snapshot.result.rentalIssPolicyVersion}:{}),
     ...(Array.isArray(snapshot.analysisPeriod?.includedMonths)?{sourceMonths:[...snapshot.analysisPeriod.includedMonths]}:{})};
 }
@@ -436,7 +442,7 @@ export async function updateAnalysisSector(actor:LookupActor,id:string,kind:'fis
     if(input.complete){const checked=await fiscalSource(prior,fiscal);
       // Missing UF is a non-blocking warning; retain the existing policy and known amounts.
       const anticipationRows=checked.source.monthlyReports||[];
-      const hasPendingUf=anticipationRows.some(row=>row.anticipation?.pendingLines>0);
+      const hasPendingUf=anticipationRows.some(row=>(row.purchaseReview?.original.anticipation??row.anticipation)?.pendingLines>0);
       need(!(fiscal.difalChoice===null&&requiresSimplesReference(prior.config.regimeSelection)&&!hasPendingUf&&anticipationRows.some(row=>row.anticipation?.amountCents>0)),
         'Confira a entrada identificada nos relatórios e confirme sua inclusão ou exclusão na DRE.',422,'ANALYSIS_DIFAL_CHOICE');
       confirmation={fingerprint:checked.fingerprint,generationId:fiscal.generationId!,purchaseJobId:checked.source.purchases.jobId,
@@ -474,7 +480,7 @@ export async function importAnalysisGeneration(actor:LookupActor,id:string,input
   });
 }
 function deterministicId(key:string){const hex=digest(`${scope().workspaceId}:${key}`);return `${hex.slice(0,8)}-${hex.slice(8,12)}-5${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;}
-function calculationInput(item:Analysis,source:Source,simulationId:string,missingSectors:MissingSector[]=[],fiscalDataUsed=false){
+function calculationInput(item:Analysis,source:Source,simulationId:string,missingSectors:MissingSector[]=[],fiscalDataUsed=false,legacyComparison=false){
   const missingFiscal=missingSectors.includes('fiscal')&&!fiscalDataUsed,f=missingFiscal?defaultFiscalData(item.config.regimeSelection):item.fiscal.data;
   if(missingFiscal){f.difalPolicy=upgradeDifalPolicy();for(const id of ['pure','hybrid','presumed','actual'] as const)f.difalPolicy.enabled[id]=false;}
   const expenses=new Map(accountingForYear(item.accounting.data,source.analysisPeriod?.sourceYear).months.map(row=>[row.sourceMonth,row]));
@@ -486,7 +492,7 @@ function calculationInput(item:Analysis,source:Source,simulationId:string,missin
     Object.assign(entry.values,{salaries:expense.salariesCents!/100,rent:expense.rentCents!/100,cardExpenses:expense.cardExpensesCents!/100,
       benefits:expense.benefitsCents!/100,adminExpenses:expense.adminExpensesCents!/100,financialExpenses:(expense.financialExpensesCents??0)/100,financialIncome:(expense.financialIncomeCents??0)/100});return entry;
   });
-  const first=monthlyInputs[0],draft={year:item.config.year,salesAnnex:f.salesAnnex,serviceAnnex:f.serviceAnnex,regimeSelection:comparisonRegimeSelection(item.config.regimeSelection),
+  const first=monthlyInputs[0],draft={year:item.config.year,salesAnnex:f.salesAnnex,serviceAnnex:f.serviceAnnex,regimeSelection:(legacyComparison?comparisonRegimeSelection:issuanceRegimeSelection)(item.config.regimeSelection),
     rbt12:f.rbt12,difalPolicy:effectiveAnalysisDifalPolicy(f.difalPolicy,item.config.regimeSelection),icmsOutside:f.icmsOutside,
     ...(f.cbsIbsPercent===undefined?{}:{cbsIbsPercent:f.cbsIbsPercent}),
     values:{...first.values,salesRevenue:ANALYSIS_GROUPS.slice(0,3).reduce((sum,key)=>sum+Math.round(first.groups[key]*100),0)/100,
@@ -535,7 +541,8 @@ async function generatedSimulation(id:string,options:AnalysisReadOptions){
   return options.summary?{_id:snapshot._id,analysisId:snapshot.analysisId,createdAt:snapshot.createdAt,modelVersion:snapshot.modelVersion}:snapshot;
 }
 export async function generateAnalysis(actor:LookupActor,id:string,input:unknown,options:AnalysisReadOptions & {completeReplacementOf?:string}={}){
-  write(actor);analysisObject(input,['requestId','expectedRevision'],['confirmedMissingSectors']);
+  write(actor);analysisObject(input,['requestId','expectedRevision'],['confirmedMissingSectors','refreshRegimes']);
+  if(input.refreshRegimes!==undefined)need(input.refreshRegimes===true&&!options.completeReplacementOf,'Opção de atualização inválida.');
   if(input.confirmedMissingSectors!==undefined)need(Array.isArray(input.confirmedMissingSectors)&&input.confirmedMissingSectors.length<=2&&new Set(input.confirmedMissingSectors).size===input.confirmedMissingSectors.length&&input.confirmedMissingSectors.every((sector:unknown)=>sector==='fiscal'||sector==='accounting'),'Confirme somente os setores pendentes desta análise.',400,'ANALYSIS_PARTIAL_CONFIRMATION');
   const requestId=analysisId(input.requestId),expected=analysisRevision(input.expectedRevision);
   const initial=await record(id);
@@ -549,7 +556,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     return {analysis:await visible(initial,options),simulation:await generatedSimulation(initial.lastGeneration.simulationId,options),reused:true};
   }
   return withAnalysis(id,async(item,owner)=>{
-    const prepared=await readiness(item),missingSectors=prepared.ready?[]:prepared.partial.missingSectors,fiscalDataUsed=prepared.partial.fiscalDataUsed===true;
+    const prepared=await readiness(item,!!options.completeReplacementOf),missingSectors=prepared.ready?[]:prepared.partial.missingSectors,fiscalDataUsed=prepared.partial.fiscalDataUsed===true;
     let previous:Doc|undefined;
     // The automatic batch can only publish a complete replacement of this exact current DRE.
     // The lease and source fingerprints below protect that decision through publication.
@@ -574,16 +581,26 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     const source=accountingOnly?accountingOnlySource(item,prepared.analysisPeriod!):selectAnalysisSourceMonths(prepared.checked!.source,prepared.months),sourceFingerprint=prepared.checked?.fingerprint||null;
     // A source/options change can invalidate confirmation without incrementing the editable analysis revision.
     const rentalIssPolicy=rentalIssVersionForSource(source);
+    const revisedComparison=!options.completeReplacementOf&&(source.monthlyReports.some(m=>m.purchaseReview)||
+      comparisonRegimeSelection(item.config.regimeSelection).selected.length<4);
     // Leave unaffected companies' deterministic IDs unchanged, including existing published DREs.
-    const simulationId=deterministicId(JSON.stringify(['generate',item._id,item.revision,JAN_SEP_MODEL_VERSION,sourceFingerprint,missingSectors,fiscalDataUsed,source.analysisPeriod?.includedMonths,
-      ...(rentalIssPolicy?[rentalIssPolicy]:[])]));
+    const calculationKey=deterministicId(JSON.stringify(['generate',item._id,item.revision,JAN_SEP_MODEL_VERSION,sourceFingerprint,missingSectors,fiscalDataUsed,source.analysisPeriod?.includedMonths,
+      ...(rentalIssPolicy?[rentalIssPolicy]:[]),...(revisedComparison?[ISSUANCE_POLICY]:[])]));
     if(!accountingOnly&&!missingSectors.includes('accounting')){
       const expenses=accountingForYear(item.accounting.data,source.analysisPeriod?.sourceYear).months;
       const unfilled=source.monthlyReports!.filter(row=>!expenses.some(expense=>expense.sourceMonth===row.sourceMonth&&ACCOUNTING_FIELDS.every(key=>expense[key]!==null))).map(row=>row.sourceMonth);
       if(options.completeReplacementOf)need(!unfilled.length,'DRE preservada. Complete o Contábil nas competências '+unfilled.join(', ')+'.',409,'REPROCESS_INCOMPLETE');
       if(unfilled.length)source.warnings.push(`Contábil sem valores completos em ${unfilled.join(', ')}. As competências fiscais foram mantidas; campos de despesas ou receitas financeiras ausentes usam zero provisório, não confirmação de ausência de movimento. Confira o Contábil.`);
     }
-    if(item.currentSimulation?.id===simulationId){
+    const current=item.currentSimulation;
+    const matches=current&&(current.calculationKey??current.id)===calculationKey;
+    // Never short-circuit an explicit save/update on the basis of an unchanged sector revision.
+    const refreshOf=matches&&input.refreshRegimes&&!accountingOnly?await getSimulation(current.id):undefined;
+    if(refreshOf)need(refreshOf.analysisId===id&&refreshOf.clientId===item.clientId&&refreshOf.analysisRevision===expected,
+      'A DRE atual não corresponde à análise desta empresa.',409,'ANALYSIS_RESULT_CHANGED');
+    const simulationId=refreshOf?deterministicId(JSON.stringify(['refresh-regimes',calculationKey,requestKey])):
+      matches?current.id:calculationKey;
+    if(matches&&!refreshOf){
       await saveGenerationRequest(id,requestKey,{requestId,revision:expected,simulationId,createdAt:new Date(),createdBy:author(actor)});
       return {analysis:await visible(item,options,prepared),simulation:await generatedSimulation(simulationId,options),reused:true};
     }
@@ -611,12 +628,16 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
         lastChecked=checked;
       };
       await unchanged();
-      const simulation=await createAnalysisSimulation(actor,calculationInput(item,source,simulationId,missingSectors,fiscalDataUsed),{analysisId:id,analysisRevision:expected,source,beforeInsert:unchanged,previousForPresumedBase:previous,missingSectors,fiscalDataUsed,
+      const simulation=await createAnalysisSimulation(actor,calculationInput(item,source,simulationId,missingSectors,fiscalDataUsed,!!previous),{analysisId:id,analysisRevision:expected,source,beforeInsert:unchanged,previousForPresumedBase:previous,...(refreshOf?{refreshOf,calculationKey}:{}),missingSectors,fiscalDataUsed,
         evidence:{version:ANALYSIS_VERSION,configRevision:item.config.revision,...(missingSectors.length?{missingSectors,partialConfirmedAt:new Date(),partialConfirmedBy:author(actor)}:{}),
           fiscal:{revision:item.fiscal.revision,confirmedAt:item.fiscal.completedAt,confirmedBy:item.fiscal.updatedBy,sourceFingerprint,
             ...(fiscalDataUsed?{status:'PENDING_CONFIRMATION',issueCodes:prepared.issues.filter(issue=>issue.sector==='fiscal').map(issue=>issue.code)}:{})},
           accounting:{revision:item.accounting.revision,confirmedAt:item.accounting.completedAt,confirmedBy:item.accounting.updatedBy}}});
       await unchanged();
+      if(refreshOf&&simulation._id===refreshOf._id){
+        await saveGenerationRequest(id,requestKey,{requestId,revision:expected,simulationId:refreshOf._id,createdAt:new Date(),createdBy:author(actor)});
+        return {analysis:await visible(item,options,prepared),simulation:await generatedSimulation(refreshOf._id,options),reused:true};
+      }
       if(previous&&simulation._id===previous._id)return {analysis:await visible(item,options,prepared),
         simulation:await generatedSimulation(previous._id,options),reused:true};
       const updated=await(await analyses()).findOneAndUpdate(scope({_id:id,...active(),revision:expected,leaseOwner:owner,leaseUntil:{$gt:new Date()}}),

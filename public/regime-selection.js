@@ -24,11 +24,16 @@ export function parseRegimeSelection(value) {
 export function resolveRegimeSelection(value) {
   return value === undefined ? defaultRegimeSelection() : parseRegimeSelection(value);
 }
-/** Apply only when issuing a comparison. Stored selections and historical
- * results must still be read and filtered exactly as originally captured. */
+/** Preserve the previous comparison policy for reprocessing and source validation. */
 export function comparisonRegimeSelection(value){
   const selection=resolveRegimeSelection(value);
   return {...selection,selected:REGIME_IDS.filter(id=>id==='pure'||id==='hybrid'||selection.selected.includes(id))};
+}
+/** Only a newly requested DRE uses all four regimes. Keep the saved choices
+ * intact for fiscal options, historical reports and display filters. */
+export function issuanceRegimeSelection(value) {
+  if (value !== undefined) parseRegimeSelection(value);
+  return defaultRegimeSelection();
 }
 export function requiresSimplesReference(value) {
   return resolveRegimeSelection(value).selected.some(id=>id === 'pure' || id === 'hybrid');

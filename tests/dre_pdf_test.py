@@ -299,6 +299,32 @@ class DrePdfTests(unittest.TestCase):
                     self.assertIn(f'DRE sem {name}', text)
                     self.assertIn('não representam dados confirmados', text)
 
+    def test_saved_icms_purchase_notices_are_distinct_and_do_not_repeat_monthly_details(self):
+        cases = {
+            'icms-purchase-review': 'Importações (CFOP 3xxx)',
+            'icms-purchase-estimate': 'eventual antecipação pelo CFOP 1xxx ou 2xxx',
+            'icms-purchase-unresolved': 'sem crédito até a conferência',
+        }
+        for codes in [(code,) for code in cases] + [tuple(cases)]:
+            with self.subTest(codes=codes):
+                saved = fixture()
+                saved['result']['warnings'].extend(
+                    {'code': code, 'severity': 'warning', 'title': 'Compras com ICMS a conferir',
+                     'detail': f'{month}: detalhe mensal extenso ' * 30}
+                    for month in ('2025-03', '2025-08') for code in codes)
+                before = copy.deepcopy(saved)
+                content = render(saved)
+                self.verify_document(content)
+                with pymupdf.open(stream=content, filetype='pdf') as document:
+                    text = normalized(document[0].get_text())
+                    self.assertEqual(text.count('Compras com ICMS a conferir'), 1)
+                    self.assertNotIn('detalhe mensal extenso', text)
+                    for code, note in cases.items():
+                        self.assertEqual(text.count(note), int(code in codes))
+                    for regime in saved['result']['regimes']:
+                        self.assertIn(amount(regime['totalTaxes']), text)
+                self.assertEqual(saved, before)
+
     def test_saved_sales_species_warning_is_omitted_from_pdf(self):
         saved = fixture()
         saved['result']['warnings'].append({'code': 'sales-species-missing', 'severity': 'warning',

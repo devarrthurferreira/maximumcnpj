@@ -17,6 +17,13 @@ LEFT, RIGHT, BOTTOM = 34, PAGE_W - 34, 87
 WIDTH = RIGHT - LEFT
 BURGUNDY, INK, MUTED = '#750207', '#24272C', '#62666D'
 
+# One short caption per saved scenario, even if several months have the same warning.
+PURCHASE_ICMS_NOTES = {
+    'icms-purchase-review': 'Importações (CFOP 3xxx) entram no custo sem estimar crédito de ICMS ou antecipação nacional.',
+    'icms-purchase-estimate': 'Sem UF do fornecedor, o modelo estima o crédito e a eventual antecipação pelo CFOP 1xxx ou 2xxx.',
+    'icms-purchase-unresolved': 'Compras sem dados para estimar o ICMS ficam no custo sem crédito até a conferência.',
+}
+
 FORMATION_TITLE = 'OBSERVAÇÕES SOBRE A FORMAÇÃO DA RECEITA'
 FORMATION_BODY = ('Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final '
                   'cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas '
@@ -148,7 +155,8 @@ def render_final_pdf(model, letterhead):
     fiscal_codes = {'icms-anticipation-partial', 'partial-fiscal-coverage'}
     if not model.managerial_rbt12:
         fiscal_codes.add('rbt12-partial-coverage')
-    fiscal_warning = any(isinstance(w, dict) and w.get('code') in fiscal_codes for w in model.result.get('warnings', []))
+    warning_codes = {w['code'] for w in model.result.get('warnings', [])
+                     if isinstance(w, dict) and isinstance(w.get('code'), str)}
     settlement_note = ('A linha CBS/IBS (D - C) desconta do débito nas saídas o crédito integral das compras. '
                        'Valor negativo indica saldo credor gerencial.' if model.shared_purchase_credits else
                        'As linhas ICMS (D - C) e CBS/IBS (D - C) mostram os débitos sobre as saídas menos os créditos utilizados.')
@@ -167,7 +175,11 @@ def render_final_pdf(model, letterhead):
             'salaries', 'benefits', 'payroll', 'administrative', 'rent', 'cards')):
         captions.append(styled_text('Despesas operacionais zeradas. Confira a base do IRPJ e da CSLL no Lucro Real.',
                                     7.2, color=BURGUNDY))
-    if fiscal_warning:
+    purchase_notes = [note for code, note in PURCHASE_ICMS_NOTES.items() if code in warning_codes]
+    if purchase_notes:
+        captions.insert(0, styled_text('Compras com ICMS a conferir. ' + ' '.join(purchase_notes),
+                                      7.2, True, BURGUNDY))
+    if fiscal_codes & warning_codes:
         captions.append(styled_text('Estimativa parcial: há pendências de UF, cobertura fiscal ou RBT12. '
                                     'Confira os documentos na análise.', 6.3, color=BURGUNDY))
     pending = []

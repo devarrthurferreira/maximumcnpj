@@ -1,3 +1,4 @@
+import {ISSUANCE_POLICY} from './issuance-purchases.ts';
 import { collection, scope, audit } from './store.ts';
 import type { Doc } from './store.ts';
 import {presumedTaxChange} from './simulation-model-upgrade.ts';
@@ -15,7 +16,7 @@ import { assertGenerationNotDeleted, assertLookupNotDeleted } from './generation
 import { CALCULATOR_SOURCE_COMMIT, TAX_SOURCES,
   SIMULATION_VALUE_FIELDS, FINANCIAL_VALUE_FIELDS, parseDifalPolicy, upgradeDifalPolicy,parseCbsIbsPercent } from '../public/simulator-engine.js';
 import type { SimulationDraft } from '../public/simulator-engine.js';
-import {parseRegimeSelection,requiresSimplesReference,comparisonRegimeSelection} from '../public/regime-selection.js';
+import {parseRegimeSelection,requiresSimplesReference,comparisonRegimeSelection,issuanceRegimeSelection} from '../public/regime-selection.js';
 import {partialAnalysisData} from './analysis-partial.ts';
 import type {MissingSector} from './analysis-partial.ts';
 import {withLegacyAnalysisDeletion} from './analysis-store.ts';
@@ -214,7 +215,7 @@ export async function createReprocessedSimulation(actor: LookupActor, input: unk
   return createSimulationSnapshot(actor, input, context);
 }
 
-type AnalysisContext={analysisId:string;analysisRevision:number;source:Source;beforeInsert:()=>Promise<void>;evidence:Record<string,unknown>;missingSectors?:MissingSector[];accountingOnly?:boolean;fiscalDataUsed?:boolean;previousForPresumedBase?:Doc};
+type AnalysisContext={analysisId:string;analysisRevision:number;source:Source;beforeInsert:()=>Promise<void>;evidence:Record<string,unknown>;missingSectors?:MissingSector[];accountingOnly?:boolean;fiscalDataUsed?:boolean;previousForPresumedBase?:Doc;refreshOf?:Doc;calculationKey?:string};
 /** Server-only: the HTTP contract never accepts a source, computed result or analysis linkage. */
 export async function createAnalysisSimulation(actor:LookupActor,input:unknown,context:AnalysisContext){
   return createSimulationSnapshot(actor,input,undefined,context);
@@ -226,12 +227,23 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   const requestHash = digest(JSON.stringify(validated));
   const c = await simulations();
   const keepPriorIfUnchanged=(candidate:Doc)=>{
+    // Explicit refresh always computes first. Keep the published ID only when the
+    // complete comparison (including the monthly figures used by the PDF) still matches.
+    const prior=analysis?.refreshOf;
+    if(prior){
+      const amounts=(s:Doc)=>JSON.stringify([s.draft,s.monthlyInputs,s.engineInput,s.result,s.monthlyDre,
+        s.projection,s.anticipationProjection,s.difalProjection,s.source.monthlyReports,s.adjustments,
+        s.partialData,s.analysisPeriod,s.bestRegimeId,s.bestRegimeName,s.bestAnnualProfit,s.annualRevenue]);
+      return prior.analysisId===analysis.analysisId&&prior.analysisRevision===analysis.analysisRevision&&
+        prior.clientId===candidate.clientId&&prior.modelVersion===candidate.modelVersion&&amounts(prior)===amounts(candidate);
+    }
     const previous=analysis?.previousForPresumedBase;
     if(!previous)return false;
     const change=presumedTaxChange(previous,candidate);
     need(change!=='unknown','DRE preservada. Não foi possível conciliar os valores do Lucro Presumido nas mesmas competências.',409,'PRESUMED_EVIDENCE_MISSING');
     return change==='unchanged';
   };
+  const priorId=analysis?.refreshOf?._id??analysis?.previousForPresumedBase?._id;
   const repeated = async (record: Doc) => {
     await assertSimulationNotDeleted(simulationId);
     need(!await simulationAnalysisDeletionStarted(record),'Esta análise foi excluída. Abra uma nova análise da empresa para continuar.',409,'ANALYSIS_DELETED');
@@ -241,7 +253,7 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
     const sameAnalysis=analysis && record.analysisId===analysis.analysisId && record.analysisRevision===analysis.analysisRevision;
     need((record.createdBy.id === actor._id || sameReprocessing || sameAnalysis) && record.requestHash === requestHash,
       'Este identificador já pertence a outra simulação. Gere uma nova versão para guardar alterações.', 409, 'SIMULATION_EXISTS');
-    return keepPriorIfUnchanged(record)?getSimulation(analysis!.previousForPresumedBase!._id):visible(record);
+    return keepPriorIfUnchanged(record)?getSimulation(priorId!):visible(record);
   };
   await assertSimulationNotDeleted(simulationId);
   const existing = await c.findOne(scope({_id: simulationId}));
@@ -269,8 +281,9 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   // Match a retry against its original request before normalizing the effective
   // policy. New snapshots always describe the directions actually calculated;
   // omitted preferences inherit this company's selection, never another company.
+  const issuedSelection=reprocessing||analysis?.previousForPresumedBase?comparisonRegimeSelection:issuanceRegimeSelection;
   const draft: SimulationDraft = {...submittedDraft,
-    ...(submittedDraft.regimeSelection?{regimeSelection:comparisonRegimeSelection(submittedDraft.regimeSelection)}:{}),
+    ...(submittedDraft.regimeSelection?{regimeSelection:issuedSelection(submittedDraft.regimeSelection)}:{}),
     difalPolicy: upgradeDifalPolicy(submittedDraft.difalPolicy ?? source.difalPolicy)};
   if (source.periodBasis === 'COLUMN_H') {
     need(source.reportMonths === reportMonths && source.period && reportMonths === source.period.months,
@@ -306,6 +319,8 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
     ...(reprocessing && parent?.analysisId?{analysisId:parent.analysisId,analysisRevision:parent.analysisRevision,analysisPublication:'PUBLISHED',analysisEvidence:parent.analysisEvidence}:{}),
     ...(reprocessing ? {reprocessing: {version: reprocessing.version, originalId: reprocessing.originalId, completedAt: createdAt,
       ...(reprocessing.serviceRevenueMigration ? {serviceRevenueMigration:reprocessing.serviceRevenueMigration} : {})}} : {}),
+    ...(analysis?.calculationKey?{calculationKey:analysis.calculationKey}:{}),
+    ...(!reprocessing&&!analysis?.previousForPresumedBase?{issuancePolicy:ISSUANCE_POLICY}:{}),
     modelVersion: result.version, calculatorSourceCommit: CALCULATOR_SOURCE_COMMIT, taxSources: TAX_SOURCES,
     ...(source.analysisPeriod?{analysisPeriod:source.analysisPeriod}:{}),
     source:partialData?{...source,partialData}:source,...(partialData?{partialData}:{}), projection, difalProjection, anticipationProjection, monthlyInputs, reportMonths, reportPeriod: source.period || null, periodBasis: source.periodBasis, periodConfirmed: true,
@@ -325,7 +340,7 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   };
   await requireSources();
   if(analysis)await analysis.beforeInsert();
-  if(keepPriorIfUnchanged(snapshot))return getSimulation(analysis!.previousForPresumedBase!._id);
+  if(keepPriorIfUnchanged(snapshot))return getSimulation(priorId!);
   try { await c.insertOne(snapshot); }
   catch (error: any) {
     if (error.code !== 11000) throw error;

@@ -61,14 +61,13 @@ export function addCompanyDreButton(host,clientId,{analysisId,generationId,difal
       }
       analysis=await prepareSavedAccounting(analysis);
       const guidance=analysisGuidance(analysis);
-      if(guidance.currentResult){location.assign(guidance.primaryAction.href);return;}
-      if(!guidance.canGenerate){
+      if(!guidance.canGenerate&&!guidance.currentResult){
         location.assign(editor(guidance.issues.some(issue=>issue.sector==='accounting')?'accounting':'fiscal'));return;
       }
       const missing=guidance.partialGeneration?guidance.missingSectors:[];
       if(missing.length&&!confirm(guidance.generationConfirmation)){status.textContent='Geração cancelada.';return;}
       if(!request||request.expectedRevision!==analysis.revision||String(request.confirmedMissingSectors||[])!==String(missing)){
-        request={requestId:crypto.randomUUID(),expectedRevision:analysis.revision,...(missing.length?{confirmedMissingSectors:missing}:{})};
+        request={requestId:crypto.randomUUID(),expectedRevision:analysis.revision,...(analysis.currentSimulation?.id?{refreshRegimes:true}:{}),...(missing.length?{confirmedMissingSectors:missing}:{})};
       }
       status.textContent='Gerando a DRE…';
       const result=await analysisRequest(path+'/generate?summary=1',{method:'POST',body:request});

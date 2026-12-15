@@ -136,7 +136,8 @@ test('MongoDB Jan–Set: recorte auditável, fontes diferentes, faltas explícit
       assert.equal(january.rbt12Cents,6_250_000);assert.equal(saved.engineInput.months[0].input.rbt12,62_500);
       assert.equal(september.status,'PARTIAL');assert.deepEqual(september.missingMonths,['2026-08']);
       assert.equal(september.rbt12Cents,13_750_000);
-      assert.deepEqual(saved.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',true],['hybrid',true]]);
+      assert.deepEqual(saved.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',true],['hybrid',true],['presumed',true],['actual',true]]);
+      assert.deepEqual((await getAnalysis(analysis.id)).analysis.config.regimeSelection.selected,['pure']);
       assert.match(saved.source.warnings.join(' '),/Simples Nacional com histórico parcial/);
       assert.match(saved.source.warnings.join(' '),/01\/2025, 02\/2025/);
       const rebuilt=await rebuildSimulationSource(saved);assert.deepEqual(rebuilt.analysisPeriod,saved.analysisPeriod);

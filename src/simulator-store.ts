@@ -20,6 +20,10 @@ export function financialSourceWarnings(reports:readonly OperationMonthlyReport[
     const revenue=exactSignedCents(sales+fields.serviceRevenueCents);
     const purchases=exactCents(fields.purchasesOptantCents+fields.purchasesNonOptantCents);
     const notes:string[]=[];
+    const review=row.purchaseReview;
+    if(review?.imports.lines)notes.push(`${review.imports.lines} entrada(s) do exterior de ${formatCents(review.imports.baseCents)} permanecem no custo, sem estimativa de crédito de ICMS de importação ou antecipação nacional. Confira os documentos.`);
+    if(review&&(review.internal.lines||review.interstate.lines))notes.push(`UF do fornecedor ausente em ${review.internal.lines+review.interstate.lines} compra(s). Estimativa por CFOP para ICMS e antecipação quando aplicáveis. Confira a coluna J.`);
+    if(review?.unresolved.lines)notes.push(`${review.unresolved.lines} compra(s) sem dados suficientes para estimar ICMS. Custos preservados. Confira as UFs dos estabelecimentos.`);
     const returnNatures: NatureAudit[]=row.operationAudit?.natures||[];
     const assetSales=returnNatures.find(nature=>nature.side==='SALES'&&nature.natureCode==='5551'&&nature.operation==='OUTRAS');
     if(assetSales)notes.push(`Venda de ativo imobilizado (CFOP 5551, 5551.001 ou 5551.002) de ${formatCents(assetSales.excludedCents)} fora da receita de vendas e serviços. O valor permanece no relatório de saídas.`);
@@ -43,7 +47,7 @@ function sourceMetadata(summary: FinancialSummary) {
 }
 
 /** Only reconciled server snapshots can prefill a simulator; the browser never supplies totals. */
-export async function generationSimulator(id: string, clientId: string, options:{periodPolicy?:typeof JAN_SEP_POLICY}={}) {
+export async function generationSimulator(id: string, clientId: string, options:{periodPolicy?:typeof JAN_SEP_POLICY;legacyComparison?:boolean}={}) {
   need(options.periodPolicy===undefined||options.periodPolicy===JAN_SEP_POLICY,'Política de período desconhecida.');
   need(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(clientId), 'Selecione a empresa para gerar o simulador.');
   const generation = await getGeneration(id);
@@ -66,7 +70,7 @@ export async function generationSimulator(id: string, clientId: string, options:
     try{return buildAnalysisPeriod(purchases.period,sales.period,{includeSingleReportMonths:true});}
     catch(error){throw new AppError(409,'ANALYSIS_PERIOD',error instanceof Error?error.message:'Confira o ano e a cobertura de janeiro a setembro dos relatórios.');}
   })():null;
-  const importedMonthlyReports = await monthlyReportSource(purchases, sales, undefined, undefined, options);
+  const importedMonthlyReports = await monthlyReportSource(purchases, sales, undefined, undefined, {...options,reviewPurchases:!options.legacyComparison});
   need(importedMonthlyReports, 'Os relatórios não conservam as competências da coluna H. Reimporte compras e vendas para aplicar as naturezas por mês; o histórico permanece disponível.',409,'SIMULATION_MONTHS');
   const importedOperationAudit=aggregateOperationAudit(importedMonthlyReports);
   need(importedOperationAudit.reportSalesCents===sales.totals.totalCents&&importedOperationAudit.reportPurchasesCents===purchases.totals.totalCents,

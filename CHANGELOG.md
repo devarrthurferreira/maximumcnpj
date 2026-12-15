@@ -1,5 +1,13 @@
 # Histórico de alterações
 
+## [0.76.0] - 2026-12-14
+
+- Recalcula os dados mensais e consolidados dos quatro regimes ao atualizar e salvar, mesmo sem mudança de revisão. Evita duplicar resultados idênticos.
+
+- Compara os quatro regimes nas novas emissões explícitas e preserva as preferências gravadas, o histórico e o fluxo de reprocessamento anterior.
+- Separa importações da estimativa nacional de ICMS. Mantém os custos e informa quando foi preciso estimar a origem pelo CFOP ou deixar o crédito para conferência.
+- Sinaliza os casos na DRE e no PDF, com evidência mensal para conferir a simulação. Não inicia atualização em lote.
+
 ## [0.75.0] - 2026-12-12
 
 - Exclui as saídas 5551, 5551.001 e 5551.002 de vendas e serviços no fechamento e na DRE. A composição comercial, as bases mensais e o ICMS estimado das vendas seguem a mesma seleção.

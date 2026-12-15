@@ -1,4 +1,20 @@
-# Maximum CNPJ · v0.75.0
+# Maximum CNPJ · v0.76.0
+
+## Novas comparações e compras sem UF
+
+Uma nova emissão solicitada pelo usuário compara Simples Puro, Simples Híbrido, Lucro Presumido e Lucro Real. A seleção da análise continua salva. A exibição das colunas pode ser filtrada na DRE. A abertura de uma versão salva mantém os cálculos daquela emissão. Esta versão não agenda recálculos nem grava alterações nos cadastros.
+
+**Atualizar e salvar DRE** e **Salvar e gerar DRE** verificam as informações atuais dos setores e recalculam as colunas dos quatro regimes, inclusive as que estiverem ocultas na tela. Se o cálculo inteiro for idêntico, o sistema mantém a publicação sem duplicar a versão. Salvar um rascunho continua separado de publicar uma DRE.
+
+Nas compras reconhecidas pelo catálogo, cada competência mantém o custo integral e os grupos de CBS e IBS. Para o ICMS gerencial, a nova emissão trata as origens assim.
+
+- Compras do exterior (CFOP 3xxx) ficam fora da estimativa doméstica de crédito de ICMS e de antecipação, mesmo se a linha contiver uma UF brasileira. Confira os tributos de importação nos documentos.
+- Na falta de UF do fornecedor, com UF do estabelecimento conhecida, a comparação estima o crédito aplicável pelo CFOP 1xxx (interno) ou 2xxx (interestadual). A antecipação segue a elegibilidade do documento e as opções da empresa. O sistema arredonda cada lançamento e não preenche a UF no arquivo.
+- Compras sem elementos para a estimativa ficam no custo e aguardam conferência sem crédito de ICMS presumido. Vendas, devoluções, serviços e as demais validações seguem suas regras anteriores.
+
+A tela e o PDF sinalizam as estimativas. A memória da competência guarda os totais originais e as bases para conferência. Para uma análise já publicada, a atualização continua sendo uma ação explícita que segue a retenção de uma DRE por empresa. A implantação não substitui as versões existentes.
+
+## v0.75.0
 
 A venda de ativo imobilizado nas saídas **5551, 5551.001 e 5551.002** permanece no arquivo fiscal e aparece entre as operações excluídas. O valor fica fora da receita de vendas e serviços, da composição comercial e do ICMS estimado das vendas. O fechamento mensal e a RBT12 calculada a partir dos relatórios usam a receita corrigida. Extratos e referências manuais permanecem como informados.
 

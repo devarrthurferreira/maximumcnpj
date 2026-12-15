@@ -1,4 +1,4 @@
-const FINANCIAL_CODES=new Set(['negative-sales','negative-revenue','purchases-above-revenue','costs-above-revenue','icms-sales-base-floor']);
+const FINANCIAL_CODES=new Set(['negative-sales','negative-revenue','purchases-above-revenue','costs-above-revenue','icms-sales-base-floor','icms-purchase-review','icms-purchase-estimate','icms-purchase-unresolved']);
 const SOURCE_PREFIX='Conferência financeira · ';
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 

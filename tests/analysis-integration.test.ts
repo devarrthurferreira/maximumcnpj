@@ -215,7 +215,7 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       assert.equal(frozen.rbt12Source,'NOT_PROVIDED');assert.equal(frozen.draft.rbt12,null);
       assert.equal(frozen.rbt12Extraction,null);assert.equal(frozen.rbt12Manual,undefined);
       assert.equal(frozen.rbt12Schedule.source,'REPORT_SALES');assert.equal(frozen.result.rbt12Source,'REPORT_SALES');
-      assert.deepEqual(frozen.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',true],['hybrid',true],['presumed',true]]);
+      assert.deepEqual(frozen.result.regimes.map((row:any)=>[row.id,row.available]),[['pure',true],['hybrid',true],['presumed',true],['actual',true]]);
       assert.equal(frozen.result.simplesDiagnostic.available,true);
       assert.deepEqual(analysis.config.regimeSelection.selected,['pure','presumed']);
       assert.deepEqual((await getAnalysis(analysis.id)).analysis.fiscal.data,analysis.fiscal.data);
@@ -226,7 +226,8 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
       await saveFiscal({...analysis.fiscal.data,rbt12Source:'MANUAL',rbt12:100000,rbt12ManualConfirmed:true});
       assert.equal(analysis.readiness.ready,true);
       const next=await generateAnalysis(actor,analysis.id,{requestId:randomUUID(),expectedRevision:analysis.revision});analysis=next.analysis;
-      assert.deepEqual(next.simulation.result.regimes.map((row:any)=>row.id),['pure','hybrid','presumed']);
+      assert.deepEqual(next.simulation.result.regimes.map((row:any)=>row.id),['pure','hybrid','presumed','actual']);
+      assert.deepEqual(analysis.config.regimeSelection.selected,['pure','presumed']);
       assert.equal(next.simulation.rbt12Manual.confirmed,true);assert.equal(next.simulation.rbt12Source,'MANUAL');
       assert.equal(next.simulation.rbt12Schedule,undefined);
       assert.ok(next.simulation.engineInput.months.every((row:any)=>row.input.rbt12===100000));
@@ -537,6 +538,35 @@ test('MongoDB análises: setores explícitos, fonte confirmada, unicidade concor
         assert.equal(await(await collection('analyses')).countDocuments(scope({clientId:raceClient})),1);
       }finally{release();await slow.catch(()=>{});delayed.mock.restore();}
     });
+    await t.test('atualização explícita recalcula a mesma revisão, inclusive valores mensais e o calendário do PDF',async()=>{
+      const imported=await importCatalog(administrator,[{code:'99098',name:'Revisão de comparação sintética',uf:'MG'}]);
+      const key=imported.items[0].id!;
+      let item=(await openAnalysis(actor,{clientId:key,year:2027,regimeSelection:selection,difalPolicy:noDifal()})).analysis;
+      const linked=await importAnalysisGeneration(actor,item.id,{expectedSectorRevision:item.fiscal.revision,expectedConfigRevision:item.config.revision});
+      item=linked.analysis;await reports(linked.generationId,key);
+      item=(await updateAnalysisSector(actor,item.id,'fiscal',{expectedSectorRevision:item.fiscal.revision,
+        expectedConfigRevision:item.config.revision,complete:true,data:{...item.fiscal.data,rbt12Source:'MANUAL',rbt12:100000,rbt12ManualConfirmed:true}})).analysis;
+      item=(await updateAnalysisSector(accountant,item.id,'accounting',{expectedSectorRevision:item.accounting.revision,
+        expectedConfigRevision:item.config.revision,complete:true,data:{months:accountingRows()}})).analysis;
+      const generate=(requestId=randomUUID(),refresh=true)=>generateAnalysis(actor,item.id,{requestId,
+        expectedRevision:item.revision,...(refresh?{refreshRegimes:true}:{})});
+      const original:any=(await generate(randomUUID(),false)).simulation;
+      assert.equal((await generate()).simulation._id,original._id);
+      const store=await collection('simulations');
+      await store.updateOne(scope({_id:original._id}),{$set:{'result.regimes.2.dre.netProfit':-12345,
+        'result.monthlyResults.0.result.credits.icms.used':100000,'monthlyDre.regimes.1.rows.0.months.0':12345}});
+      assert.equal((await getSimulation(original._id)).result.regimes[2].dre.netProfit,-12345);
+      const request=randomUUID(),updated:any=(await generate(request)).simulation;
+      assert.notEqual(updated._id,original._id);
+      assert.deepEqual(updated.result,original.result);
+      assert.deepEqual(updated.monthlyDre,original.monthlyDre);
+      assert.equal((await generate(request)).simulation._id,updated._id);
+      assert.equal((await generate()).simulation._id,updated._id);
+      assert.equal((await generate(randomUUID(),false)).simulation._id,updated._id);
+      assert.equal(await store.countDocuments(scope({clientId:key})),1);
+      assert.deepEqual((await getAnalysis(item.id)).analysis.config,item.config);
+    });
+
     for(const deleted of [true,false])await t.test(`Fiscal recupera geração ${deleted?'excluída':'ausente'} sem perder RBT12, Contábil ou versões`,async()=>{
       const imported=await importCatalog(administrator,[{code:deleted?'99101':'99102',name:'Recuperação sintética de relatórios',uf:'MG'}]);
       assert.equal(imported.failed,0);const recoveryClient=imported.items[0].id!;

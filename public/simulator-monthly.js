@@ -205,6 +205,17 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     const anticipation=row.anticipation?{version:'ICMS_ANTICIPATION_DRE_V1',monthlyCents:row.anticipation.amountCents,annualCents:row.anticipation.amountCents*12,
       sourceAmountCents:row.anticipation.amountCents,sourceBaseCents:row.anticipation.baseCents,reportMonths:1,pendingLines:row.anticipation.pendingLines}:null;
     const raw=calculateSimulation(d,difal,anticipation,revenueContext,row.icmsOperations??null),engineInput=draftToInput(d,difal,anticipation,revenueContext,row.icmsOperations??null);
+    const review=row.purchaseReview;
+    if(review){
+      const amount=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+      const notice=(code,title,detail)=>raw.warnings.push({code,severity:'warning',title,detail});
+      if(review.imports.lines)notice('icms-purchase-review','Importações a conferir',
+        `${review.imports.lines} entrada(s) do exterior, ${amount(review.imports.baseCents)}. O custo e a premissa de CBS/IBS foram mantidos. Sem estimativa de crédito de ICMS de importação ou antecipação nacional. Confira os documentos.`);
+      if(review.internal.lines||review.interstate.lines)notice('icms-purchase-estimate','UF do fornecedor ausente',
+        `Estimativa pelo CFOP para o crédito de ICMS e a antecipação aplicáveis. Internas: ${review.internal.lines} (${amount(review.internal.baseCents)}). Interestaduais: ${review.interstate.lines} (${amount(review.interstate.baseCents)}). Confira a coluna J antes da apuração.`);
+      if(review.unresolved.lines)notice('icms-purchase-unresolved','Compras com ICMS a conferir',
+        `${review.unresolved.lines} compra(s), ${amount(review.unresolved.baseCents)}. Sem estimativa de crédito de ICMS ou antecipação até confirmar a UF do estabelecimento. Custo mantido.`);
+    }
     const scheduled=rbt12Schedule?.rows[index],referenceMemory=raw.memory.find(item=>item.id==='rbt12');
     if(scheduled&&referenceMemory){
       referenceMemory.label=scheduled.firstBand?'Primeira faixa por início de atividade':scheduled.method?.startsWith('STARTUP_')?'RBT12 proporcionalizada':'RBT12 da competência';

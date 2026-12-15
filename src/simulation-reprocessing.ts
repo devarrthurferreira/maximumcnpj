@@ -442,18 +442,14 @@ export async function refreshSimulation(actor: LookupActor, simulationId: string
   if(linked&&(original.analysisEvidence||!linked.legacy||linked.accounting.status==='COMPLETE'||linked.fiscal.status==='COMPLETE'||
       linked.accounting.revision>1||linked.fiscal.revision>1)){
     const {analysis}=await prepareAnalysisDre(actor,linked._id,{expectedRevision:linked.revision});
-    const current=analysis.currentSimulation,ready=analysis.readiness;
+    const ready=analysis.readiness;
     pending(ready.ready||ready.partial.allowed,'ANALYSIS_NOT_READY',ready.issues.map(issue=>issue.message).join(' '));
-    if(current&&!current.stale){
-      const simulation=current.id===original._id?original:await getSimulation(current.id);
-      pending(simulation.analysisId===analysis.id&&simulation.clientId===analysis.clientId&&simulation.analysisRevision===analysis.revision,
-        'ANALYSIS_RESULT_CHANGED','A DRE salva não corresponde à revisão atual da empresa.');
-      return {simulation,updated:current.id!==original._id,originalId:original._id,analysisId:analysis.id,analysisRevision:analysis.revision};
-    }
+    // Opening a result never recalculates. An explicit refresh needs the same
+    // sector confirmation as generating, even if the revision has not changed.
     if(!ready.ready){
       return {simulation:original,updated:false,originalId:original._id,confirmAnalysis:analysis};
     }
-    const generated=await generateAnalysis(actor,analysis.id,{expectedRevision:analysis.revision,requestId:randomUUID()},{summary:true});
+    const generated=await generateAnalysis(actor,analysis.id,{expectedRevision:analysis.revision,requestId:randomUUID(),refreshRegimes:true},{summary:true});
     const simulation=await getSimulation(generated.simulation._id);
     return {simulation,updated:simulation._id!==original._id,originalId:original._id,analysisId:analysis.id,analysisRevision:analysis.revision};
   }

@@ -1,3 +1,4 @@
+import {reviewPurchases,type PurchaseReview} from './issuance-purchases.ts';
 import {scope} from './store.ts';
 import {jobCollection} from './mongo-storage.ts';
 import {need} from './security.ts';
@@ -28,6 +29,7 @@ export type OperationMonthlyReport = MonthlyReport & {
   unverifiedRentalNatureLines?:number;
   anticipation: ReturnType<typeof summarizeAnticipation>;
   icmsOperations: IcmsOperations;
+  purchaseReview?:PurchaseReview;
   salesSpecies: {version:'SALES_SPECIES_V1'; nfceLines:number; nfceBaseCents:number; missingLines:number; missingBaseCents:number};
 };
 const emptyAudit = (): OperationAudit => ({...Object.fromEntries(AUDIT_FIELDS.map(key=>[key,0])) as Record<typeof AUDIT_FIELDS[number],number>,natures:[]});
@@ -51,7 +53,7 @@ export function aggregateOperationAudit(reports: readonly OperationMonthlyReport
 }
 
 type ReconciledRows = {rows: any[]; statuses: Map<string,unknown>};
-export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean};
+export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean;reviewPurchases?:boolean};
 /** Pure selection over frozen row values: descriptions and the old operation flag never override column D. */
 export function selectOperationMonths(purchases: ReconciledRows, sales: ReconciledRows, issuerUf?: string, purchaseIssuerUf=issuerUf, options:MonthlySourceOptions={}): OperationMonthlyReport[] | null {
   if([...purchases.rows,...sales.rows].some(row=>!row.serviceDate))return null;
@@ -146,6 +148,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
     month.anticipation=summarizeAnticipation(purchasesByMonth.get(month.sourceMonth)||[],purchaseIssuerUf);
     month.icmsOperations=summarizeIcmsOperations({sourceMonth:month.sourceMonth,purchases:purchasesByMonth.get(month.sourceMonth)||[],
       sales:salesByMonth.get(month.sourceMonth)||[],issuerUf,purchaseIssuerUf,legacyAssetSales:options.legacyAssetSales});
+    if(options.reviewPurchases)reviewPurchases(month,purchasesByMonth.get(month.sourceMonth)||[]);
     const audit=month.operationAudit;
     need(exactSignedCents(audit.grossSalesCents+audit.serviceSalesCents+audit.excludedSalesCents+audit.reportSalesBalanceAdjustmentCents)===audit.reportSalesCents&&
       exactCents(audit.purchaseGoodsCents+audit.purchaseServicesCents+audit.salesReturnsCents+audit.excludedPurchaseCents)===audit.reportPurchasesCents,

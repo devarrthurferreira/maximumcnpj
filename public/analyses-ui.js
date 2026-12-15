@@ -1076,7 +1076,7 @@ async function saveSector(sector,complete,generateAfter=false) {
     }
     if(complete){S.modalOpen=false;if(sector==='accounting')collapseAccountingTools();}
     if(generateAfter){setBusy(false);renderDetail();await generate({sector,revision:S.analysis[sector].revision});return;}
-    feedback(complete&&difalUfPending?'Fiscal concluído. Atenção: existem linhas com UF pendente no DIFAL de entrada. Confira o relatório; somente as operações com UF identificada compõem a estimativa, conforme a política vigente.':complete?`${sectorName(sector)} concluído. ${hasLocalWork()?'Há preenchimentos locais que ainda precisam ser conferidos e salvos.':S.analysis.readiness.ready?'Os dois setores estão prontos para gerar a DRE.':S.analysis.readiness.partial?.allowed?'Você já pode gerar a DRE com aviso do setor pendente ou completar o outro setor.':'Acompanhe abaixo o que ainda falta para gerar.'}`:`Trabalho ${sectorName(sector)} salvo. Você pode continuar depois nesta mesma análise.`,difalUfPending?'warning':'');
+    feedback(complete&&difalUfPending?'Fiscal concluído. Atenção: existem linhas com UF pendente no DIFAL de entrada. Confira o relatório; a DRE usa o CFOP para estimar compras nacionais quando aplicável, conforme a política vigente.':complete?`${sectorName(sector)} concluído. ${hasLocalWork()?'Há preenchimentos locais que ainda precisam ser conferidos e salvos.':S.analysis.readiness.ready?'Os dois setores estão prontos para gerar a DRE.':S.analysis.readiness.partial?.allowed?'Você já pode gerar a DRE com aviso do setor pendente ou completar o outro setor.':'Acompanhe abaixo o que ainda falta para gerar.'}`:`Trabalho ${sectorName(sector)} salvo. Você pode continuar depois nesta mesma análise.`,difalUfPending?'warning':'');
   } catch(error){
     if(sector==='fiscal'&&String(error.code||'').startsWith('RBT12_'))S.modalSteps.fiscal='rbt12';
     if(sector==='fiscal'&&['ANALYSIS_FISCAL_INCOMPLETE','SIMULATOR_INCOMPLETE','ANALYSIS_GENERATION_UNAVAILABLE'].includes(error.code))S.modalSteps.fiscal='documents';
@@ -1477,14 +1477,13 @@ async function generate(savedSector) {
     const guidance=analysisGuidance(S.analysis,detailOptions());
     if(S.generateRequest&&(saved.currentSimulation?.stale===true||S.generateRequest.expectedRevision!==S.analysis.revision||
        JSON.stringify(S.generateRequest.confirmedMissingSectors||[])!==JSON.stringify(guidance.partialGeneration?guidance.missingSectors:[])))S.generateRequest=null;
-    if(guidance.currentResult&&uuid(S.analysis.currentSimulation?.id)){
-      S.generateRequest=null;setBusy(false);location.href=guidance.primaryAction.href;return;
-    }
-    if(!guidance.canGenerate)throw new Error('Confira os dados disponíveis e as pendências indicadas antes de gerar.');
+    // An explicit update is a calculation request, even when the revision was not edited.
+    if(!guidance.canGenerate&&!guidance.currentResult)throw new Error('Confira os dados disponíveis e as pendências indicadas antes de gerar.');
     if(guidance.partialGeneration&&!S.generateRequest&&!confirm(guidance.generationConfirmation))return;
     S.generateRequest??={requestId:crypto.randomUUID(),expectedRevision:S.analysis.revision,
+      ...(S.analysis.currentSimulation?.id?{refreshRegimes:true}:{}),
       ...(guidance.partialGeneration?{confirmedMissingSectors:guidance.missingSectors}:{})};
-    setBusy(true,guidance.partialGeneration?'Gerando a DRE com os dados disponíveis…':'Gerando a DRE com os dados conferidos dos dois setores…');
+    setBusy(true,guidance.partialGeneration?'Gerando a DRE com os dados disponíveis…':'Recalculando os quatro regimes com os dados salvos do Fiscal e do Contábil…');
     const response=await analysisRequest(apiPath('/'+id+'/generate?summary=1'),{method:'POST',body:S.generateRequest});
     if(!currentContext(id,sequence))return;
     adoptAnalysis(response.analysis);

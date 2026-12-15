@@ -501,12 +501,12 @@ test('MongoDB histórico de simulações: validação, snapshot completo, concor
       assert.deepEqual(await getSimulation(noReference._id),noReference);
       assert.deepEqual(await createSimulation(operator,{...request,draft:{...request.draft,rbt12:null}}),noReference,
         'Ausência omitida e null explícito têm a mesma representação idempotente.');
-      const onlySimples=await createSimulation(operator,{...request,simulationId:randomUUID(),
+      const pureDraft=await createSimulation(operator,{...request,simulationId:randomUUID(),
         draft:{...request.draft,rbt12:null,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['pure']}}});
-      assert.deepEqual(onlySimples.result.regimes.map((row:any)=>row.id),['pure','hybrid']);
-      assert(onlySimples.result.regimes.every((row:any)=>row.available));
-      assert(['pure','hybrid'].includes(onlySimples.result.bestRegimeId));
-      assert.deepEqual(await getSimulation(onlySimples._id),onlySimples);
+      assert.deepEqual(pureDraft.result.regimes.map((row:any)=>row.id),['pure','hybrid','presumed','actual']);
+      assert.deepEqual(pureDraft.result.regimes,noReference.result.regimes);
+      assert.equal(pureDraft.result.bestRegimeId,noReference.result.bestRegimeId);
+      assert.deepEqual(await getSimulation(pureDraft._id),pureDraft);
       assert.deepEqual(await getSimulation(saved._id),saved);assert.equal(providerCalls,4);
     });
 

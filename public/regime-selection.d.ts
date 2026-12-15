@@ -7,6 +7,7 @@ export function defaultRegimeSelection():RegimeSelection;
 export function parseRegimeSelection(value:unknown):RegimeSelection;
 export function resolveRegimeSelection(value?:unknown):RegimeSelection;
 export function comparisonRegimeSelection(value?:unknown):RegimeSelection;
+export function issuanceRegimeSelection(value?:unknown):RegimeSelection;
 export function requiresSimplesReference(value?:unknown):boolean;
 export function regimeMemoryApplies(id:string,selection?:unknown,separateHybridDas?:boolean):boolean;
 export function regimeWarningApplies(code:string,selection?:unknown):boolean;
