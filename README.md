@@ -1,4 +1,8 @@
-# Maximum CNPJ · v0.77.0
+# Maximum CNPJ · v0.77.1
+
+Em **Outros acessos**, a prévia de **Limpar versões antigas** identifica o código da empresa, a quantidade de versões e a data da publicação que será mantida. Mostra o motivo quando a limpeza precisa preservar todas as versões. Cancelar a confirmação mantém o detalhamento na tela sem excluir DREs. A ação administrativa abrange toda a carteira, inclusive quando há filtros na lista.
+
+## v0.77.0
 
 ## Receita de locação e conferência das DREs
 

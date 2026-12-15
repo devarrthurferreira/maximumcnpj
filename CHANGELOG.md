@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.1] - 2026-12-15
+
+- Detalha a prévia da Diretoria por empresa e explica os casos protegidos. Mantém os critérios de limpeza e a mesma verificação da seleção.
+
 ## [0.77.0] - 2026-12-15
 
 - Reconhece a natureza completa 9005002 como receita de locação sem ISS na importação, cálculo, conferência mensal, recálculo e relatórios.

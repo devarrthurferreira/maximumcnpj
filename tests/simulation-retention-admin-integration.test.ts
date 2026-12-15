@@ -27,6 +27,8 @@ test('limpeza do workspace preserva os dois setores e os arquivos, remove só ve
     await assert.rejects(cleanupSavedVersions(actor,{confirmed:false}),(error:any)=>error.code==='RETENTION_CONFIRMATION');
     await assert.rejects(previewSavedVersions({...actor,role:'operator'}),(error:any)=>error.code==='FORBIDDEN');
     const preview=await previewSavedVersions(actor);
+    assert.equal(preview.details.length,2);
+    assert.ok(preview.details.every(row=>row.versions===2&&!row.reason));
     assert.equal(preview.obsolete,2);assert.equal(preview.groups,2);assert.equal(preview.review,0);
     await assert.rejects(cleanupSavedVersions(actor,{confirmed:true,token:'stale'}),(error:any)=>error.code==='RETENTION_CHANGED');
     assert.equal(await s.countDocuments(scope()),4);
@@ -45,7 +47,11 @@ test('limpeza do workspace preserva os dois setores e os arquivos, remove só ve
     await s.insertOne({_id:randomUUID(),...scope(),clientId:unmanaged,createdAt:new Date()});
     await s.insertOne({_id:randomUUID(),...scope(),clientId:ids[0].clientId,analysisId:ids[0].analysisId,year:2028,createdAt:new Date(2018,0,1)});
     const protectedPreview=await previewSavedVersions(actor);
-    assert.equal(protectedPreview.review,1);assert.equal(protectedPreview.obsolete,0);
+    assert.equal(protectedPreview.review,1);
+    assert.equal(protectedPreview.details[0].reason,'Sem período comprovado em todas as versões.');
+    await s.updateOne(scope({year:2028}),{$set:{analysisPeriod:{includedMonths:['2026-01']}}});
+    assert.equal((await previewSavedVersions(actor)).details[0].reason,'Anos ou competências diferentes.');
+    assert.equal(protectedPreview.obsolete,0);
     const guarded=await cleanupSavedVersions(actor,{confirmed:true,token:protectedPreview.token});
     assert.equal(guarded.removed,0);assert.equal(guarded.failed[0].code,'RETENTION_REVIEW');
     assert.equal(await c.findOne(scope({clientId:unmanaged})),null);

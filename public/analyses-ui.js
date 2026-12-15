@@ -312,11 +312,25 @@ async function cleanupVersions() {
   finally{button.disabled=false;button.removeAttribute('aria-busy');}
   if(!button.isConnected||S.busy||S.deleting)return;
   const review=preview.review?' Há '+preview.review+' empresa(s) para revisão sem remoção automática.':'';
+  const details=Array.isArray(preview.details)?preview.details:[];
+  const descriptions=details.map(row=>{
+    const date=row.latestAt?new Date(row.latestAt).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'sem data';
+    return 'Empresa '+row.companyCode+' · '+row.versions+' versões · '+(row.reason?'Preservar todas. '+row.reason:'Remover '+(row.versions-1)+' e manter a de '+date+'.');
+  });
+  const showDetails=()=>{
+    if(!descriptions.length)return;
+    const list=document.createElement('ul');
+    for(const text of descriptions){const item=document.createElement('li');item.textContent=text;list.append(item);}
+    $('#analysis-feedback').append(list);
+  };
   if(!preview.obsolete){
     feedback('Conferência de '+preview.companies+' empresa(s) concluída. Nenhuma versão duplicada elegível.'+review,preview.review?'warning':'');
-    return;
+    showDetails();return;
   }
-  if(!confirm('Remover permanentemente '+preview.obsolete+' DRE(s) anterior(es) de '+preview.groups+' empresa(s)? A última publicação do mesmo período, os dados no Fiscal e no Contábil e as importações serão preservados.'+review))return;
+  if(!confirm('Remover permanentemente '+preview.obsolete+' DRE(s) anterior(es) de '+preview.groups+' empresa(s)? A última publicação do mesmo período, os dados no Fiscal e no Contábil e as importações serão preservados.'+review+
+    (descriptions.length?'\n\n'+descriptions.slice(0,10).join('\n')+(descriptions.length>10?'\nCancele para visualizar a lista completa.':''):''))){
+    feedback('Prévia da limpeza. Nenhuma versão foi removida.'+review,'info');showDetails();return;
+  }
   let result,error;
   try {
     clearError();setBusy(true,'Limpando as versões antigas e preservando os dados atuais…');

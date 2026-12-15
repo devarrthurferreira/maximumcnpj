@@ -229,7 +229,7 @@ test('limpeza da Diretoria exige confirmação e apresenta as contagens confirma
   const {errors}=await setup(page,'fiscal',true,'admin');let cleanup=0;
   await page.route('**/api/v4/analyses/cleanup-versions',async route=>{
     const token='a'.repeat(64);
-    if(route.request().method()==='GET')return route.fulfill({json:{companies:12,groups:8,obsolete:35,review:1,token}});
+    if(route.request().method()==='GET')return route.fulfill({json:{companies:12,groups:8,obsolete:35,review:1,token,details:[{companyCode:'TESTE',versions:2,reason:'Anos ou competências diferentes.'}]}});
     cleanup++;expect(route.request().method()).toBe('POST');expect(route.request().postDataJSON()).toEqual({confirmed:true,token});
     await route.fulfill({json:{companies:12,removed:35,removedRevisions:0,failed:[{clientId,code:'BUSY'}]}});
   });
@@ -237,6 +237,7 @@ test('limpeza da Diretoria exige confirmação e apresenta as contagens confirma
   const button=page.locator('#analysis-cleanup-versions');await expect(button).toBeVisible();
   const dialog=page.waitForEvent('dialog');
   const clicked=button.click();await (await dialog).dismiss();await clicked;expect(cleanup).toBe(0);
+  await expect(page.locator('#analysis-feedback')).toContainText('Empresa TESTE · 2 versões · Preservar todas. Anos ou competências diferentes.');
   page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Fiscal e no Contábil');await dialog.accept();});
   await button.click();await expect(page.locator('#analysis-feedback')).toContainText('35 DRE(s) antiga(s) removida(s). O histórico do Fiscal e do Contábil foi preservado.');
   await expect(page.locator('#analysis-feedback')).toContainText('1 empresa(s) pendente(s)');await expect(page.locator('#analysis-cleanup-versions')).toBeEnabled();
