@@ -68,6 +68,31 @@ def pure_closing(snapshots):
 
 
 class RevenueReportTests(unittest.TestCase):
+    def test_9005002_enters_service_revenue_for_new_and_saved_sales_only(self):
+        for raw in ('9005002', '9005.002', '9.005.002', '9005', '9005.003'):
+            rental = raw not in ('9005', '9005.003')
+            for new_import in (False, True):
+                with self.subTest(raw=raw, new_import=new_import):
+                    _, snapshots = revenue_fixture()
+                    captured = new_import and rental
+                    snapshots[SALE][1][0].update(
+                        natureCode='9005', rawNatureCode=raw, issExemptRental=captured,
+                        natureOperation='SERVICO_VENDA' if captured else 'NAO_CLASSIFICADA',
+                        operation='SERVICO' if captured else 'OUTRAS')
+                    original = deepcopy(snapshots)
+                    _, sale, closing = pure_closing(snapshots)
+                    self.assertEqual(snapshots, original)
+                    self.assertEqual(sale['totalCents'], 215000)
+                    self.assertEqual(closing['grossSalesCents'], 100000)
+                    self.assertEqual(closing['serviceSalesCents'], 120000 if rental else 20000)
+                    self.assertEqual(closing['revenueAfterReturnsCents'], 180000 if rental else 80000)
+                    if raw == '9005002':
+                        sale['revenueReconciliation'] = closing
+                        with fitz.open(stream=render_purchase_pdf(sale), filetype='pdf') as reader:
+                            text = ' '.join(' '.join(page.get_text().split()) for page in reader)
+                            self.assertIn('9005002 integra a receita de serviços e fica fora da base do ISS', text)
+                            self.assertIn('R$ 1.800,00', reader[-1].get_text())
+
     def test_fixed_assets_leave_revenue_only_for_requested_natures(self):
         for raw in (None, '5551', '5.551', '5551.001', '5551.002', '5.551.001', '5.551.002', '5551001', '5551002'):
             with self.subTest(raw=raw):

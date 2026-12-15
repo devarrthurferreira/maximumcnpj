@@ -51,6 +51,15 @@ test('MongoDB retenção: publicação interrompida, revisão canônica, isolame
       const saved=await analyses.findOne(scope({_id:analysisId}));
       assert.deepEqual(saved!.config,config);assert.deepEqual(saved!.fiscal,fiscal);assert.deepEqual(saved!.accounting,accounting);
     });
+    await t.test('reabrir após interrupção preserva a tentativa pendente da mesma revisão',async()=>{
+      const pending=randomUUID();
+      await simulations.insertOne(base(pending,{analysisPublication:'PENDING'}));
+      const result=await retainLatestAnalysisSimulation(actor,input());
+      assert.equal(result.removed,0);
+      assert.ok(await simulations.findOne(scope({_id:pending,analysisPublication:'PENDING'})));
+      await assertSimulationNotDeleted(pending);
+      await simulations.deleteOne(scope({_id:pending}));
+    });
     await t.test('a retenção seletiva remove somente o ID aprovado se surgir outra DRE',async()=>{
       const approved=randomUUID(),concurrent=randomUUID();
       await simulations.insertMany([base(approved),base(concurrent)]);

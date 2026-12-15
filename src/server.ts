@@ -79,7 +79,14 @@ async function route(req: IncomingMessage, res: ServerResponse, url: URL) {
   if (!['GET','HEAD'].includes(method)) await rateLimit('write:'+actor._id,1200,15);
   const simplesFile=path.match(/^\/api\/v4\/simples-documents\/([a-f0-9-]{36})\/file$/);
   if(simplesFile && method==='GET') return serveSimplesDocument(actor,res,simplesFile[1],url.searchParams.get('kind')||'searchable');
-  if(path.startsWith('/api/v4/'))return json(res,200,await routeV4(actor,method,url,method==='GET'?{}:await body(req)));
+  if(path.startsWith('/api/v4/')){
+    const started=performance.now();
+    const data=await routeV4(actor,method,url,method==='GET'?{}:await body(req));
+    if(/^\/api\/v4\/(analyses|simulations)(?:\/|$)/.test(path)){
+      res.setHeader('Server-Timing',`dre;dur=${(performance.now()-started).toFixed(1)}`);
+    }
+    return json(res,200,data);
+  }
   const clientId=url.searchParams.get('clientId')||undefined, page=integer(url.searchParams.get('page')||1,1,100000);
   if (path==='/api/dashboard' && method==='GET') return json(res,200,await service.dashboard(clientId));
   if (path==='/api/clients' && method==='GET') return json(res,200,{ items:await service.clients() });

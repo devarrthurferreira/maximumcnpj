@@ -76,6 +76,18 @@ async function openDetails(page:Page,id:string){
   const detail=page.locator('#'+id);if(await detail.getAttribute('open')===null)await detail.locator(':scope > summary').click();
 }
 const salary=(page:Page)=>page.locator('[data-accounting-average="salariesCents"]');
+async function saveEditedAverage(page:Page,accept=true){
+  // Existing per-month entries require consent before applying one average.
+  const prompt=page.waitForEvent('dialog',{timeout:5_000});
+  const click=page.locator('#analysis-wizard button[value="save"]').click();
+  const dialog=await prompt;
+  const expected=dialog.type()==='confirm'&&dialog.message().includes('Aplicar as médias editadas aos nove meses de janeiro a setembro');
+  if(accept&&expected)await dialog.accept();else await dialog.dismiss();
+  await click;
+  expect(dialog.type()).toBe('confirm');
+  expect(dialog.message()).toContain('Aplicar as médias editadas aos nove meses de janeiro a setembro');
+  expect(dialog.message()).toContain('Os lançamentos por competência serão substituídos pelas médias');
+}
 function observe(page:Page,id:string){
   const counts={source:0,generation:0,patches:0};page.on('request',request=>{
     const url=new URL(request.url());
@@ -140,10 +152,16 @@ test('Documento indisponível mostra recuperação local sem bloquear Contábil 
   unavailable=false;await page.locator('#analysis-retry-evidence').click();
   await expect(page.locator('#analysis-fiscal-evidence')).toBeEmpty();expect(counts.source).toBe(2);expect(counts.generation).toBe(2);
   await switchSector(page,'accounting');await expect(salary(page)).toHaveValue('237.45');
+  await saveEditedAverage(page,false);
+  await expect(salary(page)).toHaveValue('237.45');expect(counts.patches).toBe(0);
+  const unchanged=(await api(page.request,baseURL!,'GET','/api/v4/analyses/'+analysis.id+'?summary=1')).analysis;
+  expect(unchanged.accounting).toEqual(analysis.accounting);
   const saving=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v4/analyses/'+analysis.id+'/accounting'&&response.request().method()==='PATCH');
-  await page.locator('#analysis-wizard button[value="save"]').click();expect((await saving).ok()).toBe(true);
+  await saveEditedAverage(page);expect((await saving).ok()).toBe(true);
   const saved=(await api(page.request,baseURL!,'GET','/api/v4/analyses/'+analysis.id)).analysis;
-  expect(saved.accounting.data.months[0].salariesCents).toBe(23_745);expect(saved.fiscal).toEqual(analysis.fiscal);expect(counts.patches).toBe(1);
+  expect(saved.accounting.data.monthlyAverage.values.salariesCents).toBe(23_745);
+  expect(saved.accounting.data.months.map((row:any)=>row.salariesCents)).toEqual(Array(9).fill(23_745));
+  expect(saved.fiscal).toEqual(analysis.fiscal);expect(counts.patches).toBe(1);
   expect(errors).toEqual([]);
 });
 
@@ -212,9 +230,10 @@ test('Digitação na média conserva o campo, agrupa atualização por frame e s
   });
   expect(replacements).toBe(1);await expect(page.locator('[data-accounting-summary-total]')).toContainText('1.791,00');
   const saving=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v4/analyses/'+analysis.id+'/accounting'&&response.request().method()==='PATCH');
-  await page.locator('#analysis-wizard button[value="save"]').click();expect((await saving).ok()).toBe(true);
+  await saveEditedAverage(page);expect((await saving).ok()).toBe(true);
   const saved=(await api(page.request,baseURL!,'GET','/api/v4/analyses/'+analysis.id)).analysis;
-  expect(saved.accounting.data.months).toEqual(months.map(row=>({...row,salariesCents:19_900})));
+  expect(saved.accounting.data.monthlyAverage.values.salariesCents).toBe(19_900);
+  expect(saved.accounting.data.months).toEqual(months.map(row=>({...row,salariesCents:19_900,financialExpensesCents:0,financialIncomeCents:0})));
   expect(counts.source).toBe(0);expect(counts.patches).toBe(1);
 });
 
@@ -246,6 +265,9 @@ test('Cobertura fiscal parcial identifica meses excluídos; a fonte verificada m
   const counts=observe(page,analysis.id);
   await page.route('**/api/v4/generations/'+analysis.fiscal.data.generationId,async route=>{
     const response=await route.fetch(),generation=await response.json();
+    // The provisional metadata has both reports through March, then only
+    // purchases through June. The authenticated source still covers Jan–Sep.
+    generation.companies[0].purchase.reportPeriod={...generation.companies[0].purchase.reportPeriod,endMonth:'2025-06',months:6};
     generation.companies[0].sales.reportPeriod={...generation.companies[0].sales.reportPeriod,endMonth:'2025-03',months:3};
     await route.fulfill({json:generation});
   });
@@ -256,24 +278,38 @@ test('Cobertura fiscal parcial identifica meses excluídos; a fonte verificada m
   try{
     await page.goto('/analyses.html?id='+analysis.id+'&sector=accounting');
     await expect(page.locator('#analysis-new-source-year')).toHaveValue('2025');
-    await expect(page.locator('#analysis-add-fiscal-months')).toHaveCount(0);await expect(page.locator('[data-accounting-month]')).toHaveCount(9);
+    await expect(page.locator('#analysis-add-fiscal-months')).toHaveCount(0);
+    // Before editing, the saved January is not a nine-month projection.
+    await expect(page.locator('[data-accounting-summary-months]')).toHaveText('1 / 1');
+    await expect(page.locator('[data-accounting-summary-total]')).toHaveText('R$ 100,00');
+    await expect(page.locator('[data-accounting-month]')).toHaveCount(0);
     const period=page.locator('#analysis-accounting-period');
-    await expect(period).toContainText('3/9 meses cobertos');
-    await expect(period.locator('.analysis-period-months .is-missing')).toHaveCount(6);
-    await expect(period.locator('.analysis-period-months .is-missing').first()).toHaveAttribute('title',/Abril/);
-    await expect(period.locator('.analysis-period-months .is-missing').last()).toHaveAttribute('title',/Setembro/);
+    const available=period.locator('.analysis-period-months .is-covered');
+    const partial=available.filter({hasText:'!'}),missing=period.locator('.analysis-period-months .is-missing');
+    await expect(period).toContainText('6/9 meses disponíveis');await expect(available).toHaveCount(6);
+    await expect(partial).toHaveCount(3);
+    await expect(partial.first()).toHaveAttribute('title',/Abril · um relatório disponível/);
+    await expect(partial.last()).toHaveAttribute('title',/Junho · um relatório disponível/);
+    await expect(missing).toHaveCount(3);
+    await expect(missing.first()).toHaveAttribute('title',/Julho/);
+    await expect(missing.last()).toHaveAttribute('title',/Setembro/);
+    await salary(page).fill('432.10');await expect(page.locator('[data-accounting-month]')).toHaveCount(9);
+    await expect(page.locator('[data-accounting-summary-total]')).toHaveText('R$ 3.888,90');
     await expect(page.locator('#analysis-generate')).toBeDisabled();expect(counts.source).toBe(0);
-    await salary(page).fill('432.10');await switchSector(page,'fiscal');
+    await switchSector(page,'fiscal');
     await expect(page.locator('#analysis-fiscal-evidence')).toContainText('Conferindo documentos fiscais');
     await switchSector(page,'accounting');
     await salary(page).focus();await page.evaluate(()=>{(window as any).__activeAccountingInput=document.activeElement;});
     release();await expect(page.locator('#analysis-add-fiscal-months')).toHaveCount(0);await expect(page.locator('[data-accounting-month]')).toHaveCount(9);
     await expect(page.locator('#analysis-new-source-year')).toHaveValue('2025');
-    await expect(period).toContainText('9/9 meses cobertos');
-    await expect(period.locator('.analysis-period-months .is-missing')).toHaveCount(0);
+    await expect(period).toContainText('9/9 meses disponíveis');await expect(available).toHaveCount(9);
+    await expect(partial).toHaveCount(0);await expect(missing).toHaveCount(0);
     await expect(salary(page)).toHaveValue('432.10');
+    await expect(page.locator('[data-accounting-summary-total]')).toHaveText('R$ 3.888,90');
     expect(await page.evaluate(()=>(window as any).__activeAccountingInput===document.activeElement&&document.activeElement?.isConnected)).toBe(true);
     expect(counts).toEqual({source:1,generation:1,patches:0});
+    const untouched=(await api(page.request,baseURL!,'GET','/api/v4/analyses/'+analysis.id+'?summary=1')).analysis;
+    expect(untouched.accounting).toEqual(analysis.accounting);
   }finally{release();await page.unroute(pattern,held);}
 });
 
@@ -295,7 +331,7 @@ test('Ano fiscal tardio preserva valor inválido, impede salvar e aceita correç
     await expect(page.locator('#analysis-error')).toContainText('até duas casas decimais');expect(counts.patches).toBe(0);
     await salary(page).fill('1234.56');
     const saving=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v4/analyses/'+analysis.id+'/accounting'&&response.request().method()==='PATCH');
-    await page.locator('#analysis-wizard button[value="save"]').click();const response=await saving;expect(response.ok(),await response.text()).toBe(true);
+    await saveEditedAverage(page);const response=await saving;expect(response.ok(),await response.text()).toBe(true);
     const saved=(await response.json()).analysis;
     expect(saved.accounting.data.months).toHaveLength(9);expect(saved.accounting.data.months.every((row:any)=>row.salariesCents===123456&&row.sourceMonth.startsWith('2025'))).toBe(true);
     expect(counts).toEqual({source:0,generation:1,patches:1});expect(errors).toEqual([]);

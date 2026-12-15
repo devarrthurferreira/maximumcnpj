@@ -24,7 +24,7 @@ from .revenue import RevenueEvidence, report_revenue_reconciliation, sales_reven
 from .core import VERSION, display_date, number, percent, require, utcnow, snapshot_source
 from .storage import job_database
 from .difal import DIFAL_VERSION, DIFAL_CPF_CNPJ_VERSION, DIFAL_VERSIONS, DIFAL_RATE_PERCENT, PENDING_REASONS, normalize_uf, calculate_difal, sales_operation
-from .operation_catalog import OPERATION_CATALOG_VERSION, classify_operation_nature, normalize_operation_nature
+from .operation_catalog import OPERATION_CATALOG_VERSION, classify_operation_nature, normalize_operation_nature, is_rental_9005002
 from .tax_documents import is_canonical_cnpj as _valid_cnpj
 from .anticipation import (ANTICIPATION_VERSION, ANTICIPATION_SERVICE_EXCLUSION_VERSION, ANTICIPATION_VERSIONS, ANTICIPATION_RATE_PERCENT,
                            ANTICIPATION_PENDING_REASONS, calculate_anticipation)
@@ -50,7 +50,7 @@ NATURE_LABELS = {
     'COMPRAS': 'Compras', 'VENDA': 'Vendas',
     'DEVOLUCAO_VENDA': 'Devoluções de venda', 'DEVOLUCAO_COMPRA': 'Devoluções de compra',
     'OUTRAS': 'Outras operações', 'SERVICO_COMPRA': 'Serviços de compra (8000)',
-    'SERVICO_VENDA': 'Vendas de serviços (9000)', 'NAO_CLASSIFICADA': 'Não classificada',
+    'SERVICO_VENDA': 'Vendas de serviços', 'NAO_CLASSIFICADA': 'Não classificada',
 }
 PURCHASE_SELECTION_VERSION = 'PURCHASE_NATURES_V1'
 
@@ -307,13 +307,19 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
         _check(row['valid'] == valid and row.get('cnpj') == (document if valid else ''))
         raw_cents = _integer(row.get('totalCents'), 100_000_000_000)
         revenue_evidence.add(row, raw_cents)
+        # Imports through v0.76 stored 9005 as unclassified. Reconcile that
+        # original classification before applying the current DRE rule.
+        imported_nature = row.get('natureCode')
+        if (sales and imported_nature == '9005' and row.get('issExemptRental') is True
+                and is_rental_9005002(row.get('rawNatureCode'))):
+            imported_nature = row['rawNatureCode']
         if operation_version is not None:
             _check(row.get('operationVersion') == operation_version)
             nature_code = row.get('natureCode')
             _check(isinstance(nature_code, str) and nature_code == normalize_operation_nature(nature_code) and
                    isinstance(row.get('description'), str) and isinstance(row.get('recipientUf'), str) and
                    row['recipientUf'] == normalize_uf(row['recipientUf']))
-            nature_operation = classify_operation_nature(nature_code)
+            nature_operation = classify_operation_nature(imported_nature)
             _check(row.get('natureOperation') == nature_operation)
             if sales:
                 nature_operation = sales_revenue_operation(row, nature_operation)
@@ -327,7 +333,7 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
             _check(isinstance(row.get('natureCode'), str) and
                    row['natureCode'] == re.sub(r'[^0-9]', '', row['natureCode'])[:4] and
                    isinstance(row.get('description'), str))
-            _check(row.get('operation') == sales_operation(row['natureCode'], row['description'], difal['version']))
+            _check(row.get('operation') == sales_operation(imported_nature, row['description'], difal['version']))
             expected_difal = calculate_difal(row, difal['issuerUf'], difal['version'])
             stored_difal = row.get('difal')
             _check(isinstance(stored_difal, dict) and type(stored_difal.get('eligible')) is bool and
@@ -530,7 +536,7 @@ def reconciled_purchase_metadata(db, job, workspace):
     query = {'workspaceId': workspace, 'jobId': job['_id']}
     lines = payload.purchaseLines.find(query, {'_id': 0, 'workspaceId': 1, 'jobId': 1, 'index': 1, 'document': 1,
                                         'documentKind': 1, 'cnpj': 1, 'quantity': 1, 'operation': 1, 'balanceCents': 1, 'totalCents': 1, 'valid': 1, 'kind': 1,
-                                        'natureCode': 1, 'rawNatureCode': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
+                                        'natureCode': 1, 'rawNatureCode': 1, 'issExemptRental': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
                                         'natureOperation': 1, 'operationVersion': 1, 'anticipation': 1,
                                         **{key: 1 for key in COMPONENT_FIELDS}})
     lines = lines.limit(50_001).batch_size(500).max_time_ms(20000)
@@ -695,6 +701,8 @@ def purchase_story(meta, width, styles):
                     'Os totais deste relatório reconciliam o arquivo completo. Na DRE, as vendas e os serviços de venda '
                     'compõem a receita; as devoluções de venda encontradas nas compras abatem essa receita. '
                     'As compras consideradas incluem apenas operações de compra e serviços de natureza 8000.', 'small')]
+        if any(item['natureCode'] == '9005' and item['operation'] == 'SERVICO_VENDA' for item in meta['natureTotals']):
+            story.append(p('A locação de natureza 9005002 integra a receita de serviços e fica fora da base do ISS.', 'small'))
         if any(item['natureCode'] == '5551' and item['operation'] == 'OUTRAS' for item in meta['natureTotals']):
             story.append(p('As vendas de ativo imobilizado com natureza 5551, 5551.001 ou 5551.002 ficam em '
                            'Outras operações. Os valores permanecem no saldo do arquivo e ficam fora da receita '
@@ -783,7 +791,7 @@ def revenue_story(closing, width, styles, title='Fechamento da receita'):
         rows.extend([[row['sourceMonth'], money(row['grossRevenueCents']), money(-row['salesReturnsCents']),
                       money(row['revenueAfterReturnsCents'])] for row in closing['monthly']])
         story += [purchase_table(rows, (.16, .28, .28, .28), width, styles, padding=5), Spacer(1, 5)]
-    story += [p('Base: operações VENDA e serviços 9000, menos DEVOLUCAO_VENDA do relatório de compras, pela competência '
+    story += [p('Base: operações VENDA, serviços 9000 e locação 9005002, menos DEVOLUCAO_VENDA do relatório de compras, pela competência '
                 'da coluna H. Os valores usam Q - Y + AA - AB. Devoluções de compra e outras operações não integram '
                 'essa receita. Os totais originais dos arquivos permanecem preservados.', 'small'),
               p(f'Origem: vendas {closing.get("salesJobId", "")} | compras {closing.get("purchaseJobId", "")}. '

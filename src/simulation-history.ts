@@ -141,14 +141,16 @@ export async function assertSimulationNotDeleted(id: string) {
 }
 
 /** Read the frozen result: no source hydration, provider request or recalculation. */
-export async function getSimulation(id: string) {
+export async function getSimulation(id: string, metadataOnly=false) {
   const c = await simulations();
-  const record = await c.findOne(scope({_id: uuid(id), deletedAt: {$exists: false}}));
+  const projection=metadataOnly?{_id:1,clientId:1,generationId:1,analysisId:1,analysisRevision:1,analysisPublication:1,
+    analysisEvidence:1,partialData:1,parentSimulationId:1,'reprocessing.originalId':1,createdAt:1,modelVersion:1}:undefined;
+  const record = await c.findOne(scope({_id: uuid(id), deletedAt: {$exists: false}}),{projection});
   need(record && !await deletionReceipt(id), 'Simulação não encontrada.', 404, 'NOT_FOUND');
   need(!await simulationAnalysisDeletionStarted(record),'Simulação não encontrada.',404,'NOT_FOUND');
-  if(record.analysisPublication==='PENDING')need(await(await collection('analyses')).findOne(scope({_id:record.analysisId,'currentSimulation.id':id})),
+  if(record.analysisPublication==='PENDING')need(await(await collection('analyses')).findOne(scope({_id:record.analysisId,clientId:record.clientId,'currentSimulation.id':id,'currentSimulation.analysisRevision':record.analysisRevision}),{projection:{_id:1}}),
     'Esta versão ainda não foi publicada pela análise.',404,'NOT_FOUND');
-  const parentDeleted = record.parentSimulationId && !await c.findOne(scope({
+  const parentDeleted = !metadataOnly && record.parentSimulationId && !await c.findOne(scope({
     _id: record.parentSimulationId, deletedAt: {$exists: false}
   }), {projection: {_id: 1}});
   const snapshot = visible(record);
@@ -261,7 +263,7 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   if(generationId)await assertGenerationNotDeleted(generationId);
   let parent:any=null;
   if (parentSimulationId) {
-    parent = await getSimulation(parentSimulationId);
+    parent = await getSimulation(parentSimulationId,true);
     need(parent.clientId === clientId && (analysis || parent.generationId === generationId),
       'A simulação original precisa pertencer à mesma empresa e geração.', 409, 'SIMULATION_PARENT');
   }
@@ -336,11 +338,15 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
     if(analysis?.analysisId || parent?.analysisId)await assertAnalysisNotDeleted(analysis?.analysisId||parent.analysisId);
     if(generationId)await assertGenerationNotDeleted(generationId);
     if (reprocessing) await Promise.all([assertLookupNotDeleted(source.purchases.jobId), assertLookupNotDeleted(source.sales.jobId)]);
-    if (parentSimulationId) await getSimulation(parentSimulationId);
+    if (parentSimulationId) await getSimulation(parentSimulationId,true);
   };
   await requireSources();
   if(analysis)await analysis.beforeInsert();
-  if(keepPriorIfUnchanged(snapshot))return getSimulation(priorId!);
+  if(keepPriorIfUnchanged(snapshot)){
+    // A checked prior was read by this request. Revalidate visibility without fetching the payload again.
+    await getSimulation(priorId!,true);
+    return analysis!.refreshOf??analysis!.previousForPresumedBase!;
+  }
   try { await c.insertOne(snapshot); }
   catch (error: any) {
     if (error.code !== 11000) throw error;
@@ -364,7 +370,7 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
 
 export async function simulationHistory(page: number, filters: {clientId?: string; search?: string; year?: string} = {}) {
   page = integer(page, 1, 100000);
-  const query: Record<string, any> = scope({deletedAt: {$exists: false},analysisPublication:{$ne:'PENDING'}});
+  const query: Record<string, any> = scope({deletedAt: {$exists: false}});
   if (filters.clientId) query.clientId = uuid(filters.clientId);
   // Choose the company's current/latest version before filtering its displayed metadata.
   // Otherwise a search or year filter could make a superseded version reappear.
@@ -383,7 +389,8 @@ export async function simulationHistory(page: number, filters: {clientId?: strin
     reportPeriod: 1, periodBasis: 1, modelVersion: 1, analysisPeriod:1, analysisId:1,analysisRevision:1,'result.method': 1, 'projection.version': 1,
     'reprocessing.version': 1, 'reprocessing.originalId': 1, 'reprocessing.completedAt': 1};
   const [pageResult]=await c.aggregate([
-    {$match:query},{$project:projection},{$sort:{clientId:1,createdAt:-1,_id:-1}},
+    {$match:query},{$project:{...projection,_pending:{$eq:['$analysisPublication','PENDING']}}},
+    {$sort:{clientId:1,_pending:1,createdAt:-1,_id:-1}},
     {$group:{_id:'$clientId',snapshot:{$first:'$$ROOT'}}},{$replaceRoot:{newRoot:'$snapshot'}},
     // Join once per company, even while its obsolete snapshots are awaiting cleanup.
     {$lookup:{from:'analyses',let:{client:'$clientId'},pipeline:[
@@ -392,11 +399,14 @@ export async function simulationHistory(page: number, filters: {clientId?: strin
     ],as:'_historyAnalysis'}},
     {$set:{_historyAnalysis:{$arrayElemAt:['$_historyAnalysis',0]}}},
     {$match:{'_historyAnalysis.deletionStartedAt':{$exists:false}}},
-    {$lookup:{from:'simulations',let:{client:'$clientId',selected:{$cond:[
+    {$lookup:{from:'simulations',let:{client:'$clientId',analysis:'$_historyAnalysis._id',
+      current:'$_historyAnalysis.currentSimulation.id',revision:'$_historyAnalysis.currentSimulation.analysisRevision',selected:{$cond:[
       {$and:[{$eq:['$_historyAnalysis.activated',true]},{$ne:[{$ifNull:['$_historyAnalysis.currentSimulation.id',null]},null]}]},
       '$_historyAnalysis.currentSimulation.id','$_id'
     ]}},pipeline:[
-      {$match:{...scope({deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}}),$expr:{$and:[{$eq:['$_id','$$selected']},{$eq:['$clientId','$$client']}]}}},
+      {$match:{...scope({deletedAt:{$exists:false}}),$expr:{$and:[{$eq:['$_id','$$selected']},{$eq:['$clientId','$$client']},
+        {$or:[{$ne:[{$ifNull:['$analysisPublication','']},'PENDING']},
+          {$and:[{$eq:['$_id','$$current']},{$eq:['$analysisId','$$analysis']},{$eq:['$analysisRevision','$$revision']}]}]}]}}},
       {$project:projection},{$limit:1}
     ],as:'_historySelected'}},
     {$unwind:'$_historySelected'},{$replaceRoot:{newRoot:'$_historySelected'}},

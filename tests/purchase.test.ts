@@ -271,3 +271,19 @@ test('Naturezas completas de locação são preservadas e ISS só é isento em 9
   }
   assert.throws(()=>compactPurchaseLine({...row,natureCode:'5102',rawNatureCode:'90005'},'NET_V2',SALES_MODE,context),/divergente/);
 });
+
+test('importação da locação 9005002 usa evidência da coluna L e mantém o código completo no CSV',()=>{
+  const context={issuerUf:'MG',difalVersion:DIFAL_VERSION,operationVersion:OPERATION_CATALOG_VERSION};
+  const line=compactPurchaseLine({...row,natureCode:'9005',rawNatureCode:'9005002',issExemptRental:false},'NET_V2',SALES_MODE,context);
+  assert.equal(line.natureCode,'9005');
+  assert.deepEqual(compactPurchaseLine({...row,rawNatureCode:'9005002'},'NET_V2',SALES_MODE,context),line);
+  assert.equal(line.rawNatureCode,'9005002');
+  assert.equal(line.natureOperation,'SERVICO_VENDA');
+  assert.equal(line.operation,'SERVICO');
+  assert.equal(line.issExemptRental,true);
+  const csv=purchaseCsv({mode:SALES_MODE,calculationVersion:'NET_V2',_id:'test',clientName:'Empresa',fileName:'vendas.csv'},[{...line,index:0}]);
+  assert.match(csv,/9005002.*SERVICO_VENDA/);
+  const wrong=compactPurchaseLine({...row,natureCode:'9005',rawNatureCode:'9005001',issExemptRental:true},'NET_V2',SALES_MODE,context);
+  assert.equal(wrong.issExemptRental,false);
+  assert.equal(wrong.natureOperation,'NAO_CLASSIFICADA');
+});

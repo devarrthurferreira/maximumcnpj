@@ -2,7 +2,7 @@ import {need,integer} from './security.ts';
 import {rateLimit,workspace} from './store.ts';
 import type {LookupActor} from './lookup-db.ts';
 import {analysisHistory,openAnalysis,getAnalysis,updateAnalysisConfig,updateAnalysisSector,importAnalysisGeneration,prepareAnalysisDre,generateAnalysis,analysisVersions,deleteAnalysis,sectorProgress} from './analysis-store.ts';
-import {cleanupSavedVersions} from './simulation-retention-admin.ts';
+import {cleanupSavedVersions,previewSavedVersions} from './simulation-retention-admin.ts';
 
 export async function routeAnalyses(actor:LookupActor,method:string,url:URL,input:unknown){
   const path=url.pathname.replace('/api/v4/analyses','');
@@ -10,6 +10,7 @@ export async function routeAnalyses(actor:LookupActor,method:string,url:URL,inpu
   const page=()=>integer(url.searchParams.get('page')||1,1,100000);
   const options={summary:url.searchParams.get('summary')==='1'};
   if(path==='/sector-progress'&&method==='GET')return sectorProgress(url.searchParams.get('after'));
+  if(path==='/cleanup-versions'&&method==='GET')return previewSavedVersions(actor);
   if(path==='/cleanup-versions'&&method==='POST')return cleanupSavedVersions(actor,input);
   if(!path && method==='GET')return analysisHistory(page(),{clientId:url.searchParams.get('clientId')||undefined,search:url.searchParams.get('search')||undefined},options);
   if(!path && method==='POST')return openAnalysis(actor,input,options);

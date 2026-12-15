@@ -373,7 +373,7 @@ def generation_revenue_story(meta, width, styles, scope):
         story.append(p(f'{number(totals["unavailableCompanies"])} empresa(s) sem fechamento disponível. '
                        'Elas não foram tratadas como receita ou devoluções iguais a zero. '
                        'O total parcial, quando presente, soma apenas as empresas conciliadas desta parte.', 'small'))
-    story.append(p('VENDA e serviços de prefixo 9000 formam a receita bruta elegível. Somente DEVOLUCAO_VENDA no relatório '
+    story.append(p('VENDA, serviços de prefixo 9000 e locação 9005002 formam a receita bruta elegível. Somente DEVOLUCAO_VENDA no relatório '
                    'de compras reduz essa receita, na competência da coluna H, uma única vez. Devoluções de compra e '
                    'demais operações ficam fora dessa base. Valores por Q - Y + AA - AB, sem nova consulta externa.', 'small'))
     return story

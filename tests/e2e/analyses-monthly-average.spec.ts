@@ -103,7 +103,7 @@ test('erro ou resposta incompleta ao salvar não confirma nem descarta os valore
   await page.unroute(endpoint);const saved=await save(page,analysis.id,true);expect(saved.accounting.data.months[8].salariesCents).toBe(100000);
 });
 
-test('médias legadas são sugeridas sem apagar meses e só se tornam uniformes após salvar',async({page,baseURL,accountingContext})=>{
+test('médias legadas preservam cada competência até edição e confirmação explícitas',async({page,baseURL,accountingContext})=>{
   let analysis=await create(page.request,baseURL!);
   const months=[{sourceMonth:'2025-01',salariesCents:10000,rentCents:5000,cardExpensesCents:0,benefitsCents:0,adminExpensesCents:0},
     {sourceMonth:'2025-02',salariesCents:20000,rentCents:5000,cardExpensesCents:0,benefitsCents:0,adminExpensesCents:0}];
@@ -115,7 +115,13 @@ test('médias legadas são sugeridas sem apagar meses e só se tornam uniformes 
   await switchTo(page,'fiscal');await switchTo(page,'accounting');
   expect((await api(page.request,baseURL!,'GET',`/api/v4/analyses/${analysis.id}`)).analysis.accounting.data).toEqual({months:months.map(row=>({...row,financialExpensesCents:0,financialIncomeCents:0}))});
   const saved=await save(page,analysis.id,true);expect(saved.accounting.revision).toBe(analysis.accounting.revision+1);
-  expect(saved.accounting.data.months).toHaveLength(9);expect(saved.accounting.data.months.every((row:any)=>row.salariesCents===15000)).toBe(true);
+  expect(saved.accounting.data.months).toEqual(months.map(row=>({...row,financialExpensesCents:0,financialIncomeCents:0})));
+  await page.goto(`/analyses.html?id=${analysis.id}&sector=accounting`);
+  await field(page,'salariesCents').fill('155.00');
+  page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Aplicar as médias editadas');await dialog.accept();});
+  const updated=await save(page,analysis.id,true);
+  expect(updated.accounting.data.months).toHaveLength(9);
+  expect(updated.accounting.data.months.every((row:any)=>row.salariesCents===15500)).toBe(true);
 });
 
 test('retorno de outro setor não atualiza revisão-base do Contábil alterado por outra aba',async({page,baseURL,accountingContext})=>{

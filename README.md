@@ -1,4 +1,16 @@
-# Maximum CNPJ · v0.76.0
+# Maximum CNPJ · v0.77.0
+
+## Receita de locação e conferência das DREs
+
+A natureza de saída **9005002** e as máscaras equivalentes entram uma única vez na receita de serviços. A locação fica fora da base do ISS. O cálculo mensal, o consolidado e os relatórios distinguem a locação dos demais serviços. As naturezas de locação já reconhecidas continuam válidas.
+
+Em importações anteriores, confira a natureza original na coluna L. Quando a base conserva o código completo, abra o Fiscal, confira os ajustes manuais de cada competência, reconfirme as fontes se solicitado e use **Atualizar e salvar DRE**. Se o arquivo salvo só conserva o prefixo 9005, reimporte as saídas com o código completo. A implantação preserva os valores publicados.
+
+A abertura de uma análise mantém outras versões intactas e permite retomar emissões interrompidas. A geração reutiliza as linhas já conciliadas em cada leitura, verifica a origem antes da inserção e antes da publicação e mantém o controle de revisão. A resposta das rotas de análise e simulação inclui o tempo do serviço em milissegundos no cabeçalho Server-Timing. Essa medida exclui autenticação, transferência e renderização.
+
+Na lista de análises, **Limpar versões antigas** mostra a prévia da Diretoria. O GET autenticado em `/api/v4/analyses/cleanup-versions` informa quantidades e uma identificação da seleção. O POST confirmado pela interface confere essa seleção e os vínculos antes de remover versões anteriores da mesma empresa e período. A rotina sinaliza conflitos de publicação, competências diferentes, pendências de gravação ou troca de uma completa por uma incompleta. Sem duplicatas a empresa mantém seu fluxo de trabalho. A remoção é definitiva e mantém as revisões dos setores e importações.
+
+## v0.76.0
 
 ## Novas comparações e compras sem UF
 

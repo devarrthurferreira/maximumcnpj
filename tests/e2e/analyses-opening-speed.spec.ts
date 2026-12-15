@@ -23,7 +23,7 @@ async function setup(page:Page,{exists=true}={}){
   await page.route('**/api/auth/session',route=>route.fulfill({json:{user:{_id:'synthetic',name:'Equipe sintética',role:'operator'}}}));
   await page.route('**/api/v4/clients',route=>{counts.catalog++;return route.fulfill({json:{items:[company]}});});
   await page.route('**/api/v4/analyses?*',route=>{
-    if(route.request().method()==='POST'){counts.create++;return route.fulfill({json:{analysis:saved,created:true}});}
+    if(route.request().method()==='POST'){counts.create++;return route.fulfill({json:{analysis:saved,created:!exists}});}
     counts.list++;return route.fulfill({json:{items:exists?[saved]:[],pagination:{page:1,total:exists?1:0,totalPages:1}}});
   });
   await page.route(`**/api/v4/analyses/${analysisId}?*`,route=>{
@@ -44,6 +44,24 @@ async function documents(page:Page){
   }
   await expect(page.locator('#analysis-wizard')).toHaveAttribute('data-wizard-step','documents');
 }
+
+for(const exists of [true,false])test(`Assistente usa o resumo confirmado ao ${exists?'retomar':'criar'} sem recarregar a página`,async({page})=>{
+  const {counts}=await setup(page,{exists});
+  let sessions=0;
+  page.on('request',request=>{if(new URL(request.url()).pathname==='/api/auth/session')sessions++;});
+  await page.goto('/analyses.html?view=new');
+  await page.locator('#analysis-company-search').fill(company.code);
+  await page.locator(`[data-analysis-client="${clientId}"]`).click();
+  await page.locator('input[name=sector][value=accounting]').check();
+  await page.locator('#analysis-open-company').click();
+  await expect(salary(page)).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('id')).toBe(analysisId);
+  expect(new URL(page.url()).searchParams.get(exists?'resumed':'created')).toBe('1');
+  expect(sessions).toBe(1);
+  expect(counts).toEqual({catalog:1,list:1,summary:0,source:0,create:1});
+  await page.reload();await expect(salary(page)).toBeVisible();
+  expect(counts.summary).toBe(1);
+});
 
 for(const exists of [true,false])test(`${exists?'Retomar':'Criar'} pelo Contábil usa o resumo recebido sem outro GET nem catálogo fiscal`,async({page})=>{
   const {counts}=await setup(page,{exists}),hold=gate();

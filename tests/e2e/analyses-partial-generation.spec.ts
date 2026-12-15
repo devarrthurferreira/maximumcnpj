@@ -62,7 +62,7 @@ for(const missingAccounting of [false,true]){
   });
 }
 
-test('conferência completa abre a DRE pendente já atual sem repetir geração ou pedir confirmação',async({page})=>{
+test('atualização explícita de DRE parcial já atual confirma a pendência e recalcula os regimes uma vez',async({page})=>{
   const {analysis,requests,errors}=await setup(page,'fiscal');
   const summary={...analysis,currentSimulation:{id:simulationId,analysisRevision:analysis.revision,stale:true,legacy:false}};
   const verified={...summary,currentSimulation:{...summary.currentSimulation,stale:false},
@@ -70,11 +70,98 @@ test('conferência completa abre a DRE pendente já atual sem repetir geração 
   await page.route(`**/api/v4/analyses/${analysisId}?*`,route=>route.fulfill({json:{analysis:summary}}));
   let fullReads=0,dialogs=0;
   await page.route(`**/api/v4/analyses/${analysisId}`,route=>{fullReads++;return route.fulfill({json:{analysis:verified}});});
-  page.on('dialog',async dialog=>{dialogs++;await dialog.dismiss();});
+  page.on('dialog',async dialog=>{dialogs++;expect(dialog.message()).toContain('reconfirmação');await dialog.accept();});
   await page.goto(`/analyses.html?id=${analysisId}`);await expect(page.locator('#analysis-generate')).toBeEnabled();
   await page.locator('#analysis-generate').click();
   await expect(page).toHaveURL(new RegExp(`/simulator.html\\?simulation=${simulationId}&current=1`));
-  expect(fullReads).toBe(1);expect(dialogs).toBe(0);expect(requests).toHaveLength(0);expect(errors).toEqual([]);
+  expect(fullReads).toBe(1);expect(dialogs).toBe(1);expect(requests).toHaveLength(1);expect(errors).toEqual([]);
+  expect(requests[0]).toMatchObject({expectedRevision:4,confirmedMissingSectors:['fiscal'],refreshRegimes:true});
+});
+
+test('rascunho completo usa somente a verificação de prepare-dre antes de gerar',async({page})=>{
+  const {analysis,requests,errors}=await setup(page,'accounting',false);
+  Object.assign(analysis.readiness,{canCompleteAccounting:true});
+  let reads=0,prepared=0;
+  await page.route(`**/api/v4/analyses/${analysisId}`,route=>{reads++;return route.fulfill({status:503,json:{message:'Consulta duplicada.'}});});
+  await page.route(`**/api/v4/analyses/${analysisId}/prepare-dre`,route=>{
+    expect(route.request().postDataJSON()).toEqual({expectedRevision:4});prepared++;
+    analysis.revision++;analysis.accounting.status='COMPLETE';analysis.accounting.revision++;
+    Object.assign(analysis.readiness,{ready:true,canCompleteAccounting:false,issues:[],partial:{allowed:false,missingSectors:[]}});
+    return route.fulfill({json:{analysis}});
+  });
+  await page.goto('/analyses.html?id='+analysisId);
+  await page.locator('#analysis-generate').click();
+  await expect(page).toHaveURL(new RegExp('simulation='+simulationId));
+  expect(reads).toBe(0);expect(prepared).toBe(1);expect(requests).toHaveLength(1);
+  expect(requests[0].expectedRevision).toBe(5);expect(errors).toEqual([]);
+});
+
+test('uma resposta de outra empresa não pode concluir o Contábil nem gerar a DRE',async({page})=>{
+  const {analysis,requests,errors}=await setup(page,'fiscal');
+  let prepared=0;
+  await page.route(`**/api/v4/analyses/${analysisId}`,route=>route.fulfill({json:{analysis:{...analysis,clientId:simulationId,
+    readiness:{...analysis.readiness,canCompleteAccounting:true}}}}));
+  await page.route('**/prepare-dre',route=>{prepared++;return route.abort();});
+  await page.goto('/analyses.html?id='+analysisId);await page.locator('#analysis-generate').click();
+  await expect(page.locator('#analysis-error')).toContainText('A conferência não corresponde');
+  expect(prepared).toBe(0);expect(requests).toHaveLength(0);expect(errors).toEqual([]);
+});
+
+test('recibo de outra revisão não altera o resultado visível nem abre link incorreto',async({page})=>{
+  const {analysis,errors}=await setup(page,'fiscal');
+  await page.route(`**/api/v4/analyses/${analysisId}/generate?*`,route=>route.fulfill({json:{
+    analysis:{...analysis,currentSimulation:{id:simulationId,analysisRevision:3,stale:false}},simulation:{_id:simulationId}}}));
+  await page.goto('/analyses.html?id='+analysisId);
+  page.once('dialog',dialog=>dialog.accept());await page.locator('#analysis-generate').click();
+  await expect(page.locator('#analysis-error')).toContainText('A geração da DRE ainda não foi confirmada');
+  await expect(page.locator('#analysis-generation a[href*="simulation="]')).toHaveCount(0);
+  await expect(page.locator('#analysis-generate')).toBeEnabled();expect(errors).toEqual([]);
+});
+
+test('conferência fiscal anterior não substitui a leitura da geração em andamento',async({page})=>{
+  const {analysis,requests,errors}=await setup(page,'fiscal');
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  const slow=`/api/v4/analyses/${analysisId}?includeSource=1`;
+  await page.route('**'+slow,async route=>{
+    await pending;await route.fulfill({json:{analysis:{...analysis,readiness:{ready:false,issues:[]}},source:null}});
+  });
+  const source=page.waitForRequest(req=>req.url().endsWith(slow));
+  try{
+    await page.goto('/analyses.html?id='+analysisId+'&sector=fiscal',{waitUntil:'domcontentloaded'});
+    await source;
+    await page.locator('#analysis-wizard-close').click();
+    const cancelled=page.waitForEvent('requestfailed',req=>req.url().endsWith(slow));
+    page.once('dialog',dialog=>dialog.dismiss());
+    await page.locator('#analysis-generate').click();
+    await cancelled;
+    await expect(page.locator('#analysis-generate')).toBeEnabled();
+    await expect(page.locator('#analysis-generation')).toContainText('O setor Fiscal ainda não foi concluído');
+    expect(requests).toHaveLength(0);expect(errors).toEqual([]);
+  }finally{release();}
+});
+
+test('repetição manual conserva o pedido após queda de rede e renova após conflito de publicação',async({page})=>{
+  const {analysis,requests,errors}=await setup(page,'fiscal');
+  const current={id:simulationId,analysisRevision:analysis.revision,stale:false,legacy:false};
+  const saved={...analysis,currentSimulation:current};
+  await page.route(`**/api/v4/analyses/${analysisId}`,route=>route.fulfill({json:{analysis:saved}}));
+  await page.route(`**/api/v4/analyses/${analysisId}/generate?*`,route=>{
+    requests.push(route.request().postDataJSON());
+    if(requests.length===1)return route.abort();
+    if(requests.length===2)return route.fulfill({status:409,json:{error:'ANALYSIS_VERSION_SUPERSEDED',message:'A versão foi substituída.'}});
+    return route.fulfill({json:{analysis:saved,simulation:{_id:simulationId}}});
+  });
+  let confirmations=0;page.on('dialog',dialog=>{confirmations++;return dialog.accept();});
+  await page.goto('/analyses.html?id='+analysisId);
+  const button=page.locator('#analysis-generate');
+  await button.click();await expect(page.locator('#analysis-error')).toContainText('última DRE salva');
+  expect(requests).toHaveLength(1);
+  await button.click();await expect(page.locator('#analysis-error')).toContainText('A versão foi substituída.');
+  expect(requests).toHaveLength(2);expect(requests[0]).toEqual(requests[1]);
+  await button.click();await expect(page).toHaveURL(new RegExp('simulation='+simulationId));
+  expect(requests).toHaveLength(3);expect(requests[2].requestId).not.toBe(requests[1].requestId);
+  expect(confirmations).toBe(2);expect(errors).toEqual([]);
 });
 
 test('nova conferência com DRE desatualizada renova a confirmação e o pedido após resposta de geração não confirmada',async({page})=>{
@@ -141,12 +228,15 @@ test('cards permitem preencher o setor pendente e revisar o setor concluído no 
 test('limpeza da Diretoria exige confirmação e apresenta as contagens confirmadas pelo servidor',async({page})=>{
   const {errors}=await setup(page,'fiscal',true,'admin');let cleanup=0;
   await page.route('**/api/v4/analyses/cleanup-versions',async route=>{
-    cleanup++;expect(route.request().method()).toBe('POST');expect(route.request().postDataJSON()).toEqual({confirmed:true});
+    const token='a'.repeat(64);
+    if(route.request().method()==='GET')return route.fulfill({json:{companies:12,groups:8,obsolete:35,review:1,token}});
+    cleanup++;expect(route.request().method()).toBe('POST');expect(route.request().postDataJSON()).toEqual({confirmed:true,token});
     await route.fulfill({json:{companies:12,removed:35,removedRevisions:0,failed:[{clientId,code:'BUSY'}]}});
   });
   await page.goto('/analyses.html?view=list');await page.locator('.analysis-other-access > summary').click();
   const button=page.locator('#analysis-cleanup-versions');await expect(button).toBeVisible();
-  page.once('dialog',dialog=>dialog.dismiss());await button.click();expect(cleanup).toBe(0);
+  const dialog=page.waitForEvent('dialog');
+  const clicked=button.click();await (await dialog).dismiss();await clicked;expect(cleanup).toBe(0);
   page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Fiscal e no Contábil');await dialog.accept();});
   await button.click();await expect(page.locator('#analysis-feedback')).toContainText('35 DRE(s) antiga(s) removida(s). O histórico do Fiscal e do Contábil foi preservado.');
   await expect(page.locator('#analysis-feedback')).toContainText('1 empresa(s) pendente(s)');await expect(page.locator('#analysis-cleanup-versions')).toBeEnabled();

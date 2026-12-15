@@ -124,7 +124,9 @@ test('MongoDB desempenho das análises: navegação sem reconciliar arquivos e g
       assert.equal(combined.value.sourceError,null);
       assert.equal(combined.value.analysis.readiness.ready,true);
       assert.equal(combined.value.analysis.readiness.verification,undefined);
-      assert.ok(financial(baseline.calls).length>0);
+      assert.equal(baseline.calls.filter(call=>call.collection==='purchaseLines'&&call.method==='find').length,2);
+      assert.equal(baseline.calls.filter(call=>call.collection==='lookupItems'&&call.method==='find').length,0);
+      assert.equal(baseline.calls.filter(call=>call.collection==='lookupItems'&&call.method==='aggregate').length,2);
       const signature=(calls:typeof baseline.calls)=>financial(calls).map(call=>`${call.collection}:${call.method}`).sort();
       assert.deepEqual(signature(combined.calls),signature(baseline.calls),'Abrir Fiscal deve reutilizar a fonte da validação, sem uma segunda leitura.');
       await assert.rejects(route('GET',`/analyses/${analysis.id}?summary=1&includeSource=1`),code('VALIDATION'));
@@ -171,6 +173,9 @@ test('MongoDB desempenho das análises: navegação sem reconciliar arquivos e g
       assert.deepEqual(Object.keys(generated.simulation).sort(),['_id','analysisId','createdAt','modelVersion']);
       for(const key of ['result','source','monthlyDre'])assert.equal(Object.hasOwn(generated.simulation,key),false);
       const snapshot=await route('GET',`/simulations/${generated.simulation._id}`);
+      assert.equal(snapshot.verifiedPublicationId,undefined);
+      const verified=await route('GET',`/simulations/${generated.simulation._id}?current=1`);
+      assert.deepEqual(verified,{...snapshot,verifiedPublicationId:snapshot._id});
       assert.equal(snapshot.result.annualRevenue,1000);assert.equal(snapshot.monthlyInputs[0].values.salaries,100);
       const repeated=await route('POST',`/analyses/${analysis.id}/generate?summary=1`,{requestId,expectedRevision});
       assert.equal(repeated.reused,true);assert.deepEqual(repeated.simulation,generated.simulation);

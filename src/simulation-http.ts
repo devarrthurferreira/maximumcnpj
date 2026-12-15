@@ -1,7 +1,7 @@
 import { deleteSimulation, getSimulation, simulationHistory } from './simulation-history.ts';
 import {createLegacySimulation} from './analysis-store.ts';
 import { need, integer } from './security.ts';
-import { rateLimit, workspace } from './store.ts';
+import { rateLimit, workspace, collection, scope } from './store.ts';
 import type { LookupActor } from './lookup-db.ts';
 import {reprocessSimulations, simulationReprocessingStatus, refreshSimulation} from './simulation-reprocessing.ts';
 
@@ -22,7 +22,15 @@ export async function routeSimulations(actor: LookupActor, method: string, url: 
     return refreshSimulation(actor,refresh[1],input);
   }
   const match = path.match(/^\/([a-f0-9-]{36})$/);
-  if (match && method === 'GET') return getSimulation(match[1]);
+  if (match && method === 'GET') {
+    const saved=await getSimulation(match[1]);
+    // An older link still uses the existing refresh/fallback flow. Never recalculate on GET.
+    if(url.searchParams.get('current')==='1'&&saved.analysisId&&
+      await (await collection('analyses')).findOne(scope({_id:saved.analysisId,clientId:saved.clientId,
+        activated:true,deletionStartedAt:{$exists:false},'currentSimulation.id':saved._id}),{projection:{_id:1}}))
+      return {...saved,verifiedPublicationId:saved._id};
+    return saved;
+  }
   if (match && method === 'DELETE') return deleteSimulation(actor, match[1]);
   need(false, 'Rota de simulação não encontrada.', 404, 'NOT_FOUND');
 }

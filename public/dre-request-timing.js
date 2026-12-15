@@ -11,7 +11,10 @@ export function requestTimeoutMs(path, method = 'GET') {
     const fullRead = !analysis[1] && method === 'GET' && new URLSearchParams(query).get('summary') !== '1';
     if (fullRead || (analysis[1] && method === 'POST')) return DRE_REQUEST_MS;
   }
+  if(method==='PATCH'&&/^\/api\/v4\/analyses\/[a-f0-9-]{36}\/fiscal$/.test(pathname))return DRE_REQUEST_MS;
   if (method === 'POST' && (pathname === '/api/v4/simulations/reprocess' ||
+      pathname==='/api/v4/analyses/cleanup-versions'||pathname==='/api/v4/simulations'||
+      /^\/api\/v4\/analyses\/[a-f0-9-]{36}\/fiscal\/import$/.test(pathname)||
       /^\/api\/v4\/simulations\/[a-f0-9-]{36}\/refresh$/.test(pathname))) return DRE_REQUEST_MS;
   return 55_000;
 }

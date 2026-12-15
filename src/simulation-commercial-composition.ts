@@ -74,7 +74,7 @@ function classify(row: CommercialRow): {customer:CommercialCustomerKey;tax:Comme
 }
 
 /** Input rows and their status must come from the same reconciled, frozen report snapshot. */
-export function summarizeCommercialMonth(sourceMonth: string, purchases: readonly CommercialRow[], sales: readonly CommercialRow[], legacyAssetSales = false): CommercialComposition {
+export function summarizeCommercialMonth(sourceMonth: string, purchases: readonly CommercialRow[], sales: readonly CommercialRow[], legacyAssetSales = false, legacyRentalSales = false): CommercialComposition {
   month(sourceMonth);
   const customers=blankRevenue(COMMERCIAL_CUSTOMER_KEYS),taxStatuses=blankRevenue(COMMERCIAL_TAX_KEYS);
   const purchaseGroups:CommercialPurchaseGroup[]=COMMERCIAL_TAX_KEYS.map(key=>({key,totalCents:0,percent:null}));
@@ -90,7 +90,7 @@ export function summarizeCommercialMonth(sourceMonth: string, purchases: readonl
       const nature=normalizeOperationNature(row.natureCode);
       assert(nature.length===4,'Natureza ausente na composição comercial. Reimporte o relatório.');
       const value=cents(row.totalCents);
-      const operation=side==='SALES'?classifySalesNature(row.rawNatureCode??row.natureCode,legacyAssetSales):classifyOperationNature(nature);
+      const operation=side==='SALES'?classifySalesNature(row.rawNatureCode??row.natureCode,legacyAssetSales,legacyRentalSales):classifyOperationNature(nature);
       if(side==='SALES'){
         if(operation==='VENDA'||operation==='SERVICO_VENDA')revenue(row,'grossCents',value);
       }else if(operation==='DEVOLUCAO_VENDA')revenue(row,'returnsCents',value);

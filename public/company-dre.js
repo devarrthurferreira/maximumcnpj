@@ -15,7 +15,35 @@ function verifyCompany(analysis,clientId,analysisId){
 export async function prepareSavedAccounting(analysis){
   if(!analysis.readiness?.canCompleteAccounting)return analysis;
   const response=await analysisRequest(base+'/'+analysis.id+'/prepare-dre',{method:'POST',body:{expectedRevision:analysis.revision}});
-  return verifyCompany(response.analysis,analysis.clientId,analysis.id);
+  const saved=verifyCompany(response.analysis,analysis.clientId,analysis.id);
+  if(saved.revision!==analysis.revision&&!(saved.revision===analysis.revision+1&&saved.accounting?.status==='COMPLETE')){
+    throw new Error('A conferência do Contábil não corresponde à revisão solicitada. Reabra a análise antes de gerar.');
+  }
+  return saved;
+}
+
+// Retry an unconfirmed write only for the same company, publication and
+// confirmed inputs. The local key is never sent to the server.
+export function dreGenerationAttempt(analysis,guidance,previous){
+  const missing=guidance.partialGeneration?guidance.missingSectors:[];
+  const current=analysis.currentSimulation;
+  const key=JSON.stringify([analysis.clientId,analysis.id,analysis.revision,current?.id,current?.stale,missing,guidance.fiscalDataUsed]);
+  if(previous?.key===key&&current?.stale!==true)return previous;
+  return {key,body:{requestId:crypto.randomUUID(),expectedRevision:analysis.revision,
+    ...(current?.id?{refreshRegimes:true}:{}),...(missing.length?{confirmedMissingSectors:missing}:{})}};
+}
+
+// Check the publication receipt before changing the screen or following its link.
+export function verifiedPublication(result,expected){
+  const saved=verifyCompany(result?.analysis,expected.clientId,expected.id);
+  const simulation=result.simulation,current=saved.currentSimulation;
+  if(!uuid(simulation?._id)||current?.id!==simulation._id||saved.revision!==expected.revision||
+    current.analysisRevision!==expected.revision||
+    (simulation.analysisId!==undefined&&simulation.analysisId!==expected.id)||
+    (simulation.clientId!==undefined&&simulation.clientId!==expected.clientId)){
+    throw new Error('A geração da DRE ainda não foi confirmada. Confira a última versão salva desta empresa.');
+  }
+  return saved;
 }
 
 export function addCompanyDreButton(host,clientId,{analysisId,generationId,difalPolicy,label='Gerar DRE',saveAccounting,setBusy}={}){
@@ -27,7 +55,7 @@ export function addCompanyDreButton(host,clientId,{analysisId,generationId,difal
     if(button.disabled)return;
     button.disabled=true;setBusy?.(true);status.textContent='Conferindo os dados salvos…';
     try{
-      let id=analysisId;
+      let id=analysisId,summary=null;
       if(!id){
         const list=await analysisRequest(base+'?'+new URLSearchParams({clientId,summary:'1'}));
         if(!Array.isArray(list.items)||list.items.length>1)throw new Error('Não foi possível identificar a análise da empresa.');
@@ -36,10 +64,14 @@ export function addCompanyDreButton(host,clientId,{analysisId,generationId,difal
           const opened=await analysisRequest(base+'?summary=1',{method:'POST',body:{clientId,year:2027,regimeSelection:defaultRegimeSelection(),difalChoice:null,...(difalPolicy?{difalPolicy}:{})}});
           current=opened.analysis;
         }
-        id=verifyCompany(current,clientId).id;
+        summary=verifyCompany(current,clientId);
+        id=summary.id;
       }
       const path=base+'/'+encodeURIComponent(id);
-      let analysis=verifyCompany((await analysisRequest(path)).analysis,clientId,id);
+      // A new fiscal link is checked by revision on PATCH, then verified in full.
+      // Avoid loading the same empty fiscal slot again just before attaching it.
+      const attach=summary&&generationId&&summary.fiscal?.data&&!summary.fiscal.data.generationId;
+      let analysis=attach?summary:verifyCompany((await analysisRequest(path)).analysis,clientId,id);
       const editor=(sector)=>'/analyses.html?'+new URLSearchParams({id,sector});
       if(generationId&&analysis.fiscal.data.generationId&&analysis.fiscal.data.generationId!==generationId){
         if(saveAccounting){
@@ -64,17 +96,13 @@ export function addCompanyDreButton(host,clientId,{analysisId,generationId,difal
       if(!guidance.canGenerate&&!guidance.currentResult){
         location.assign(editor(guidance.issues.some(issue=>issue.sector==='accounting')?'accounting':'fiscal'));return;
       }
-      const missing=guidance.partialGeneration?guidance.missingSectors:[];
-      if(missing.length&&!confirm(guidance.generationConfirmation)){status.textContent='Geração cancelada.';return;}
-      if(!request||request.expectedRevision!==analysis.revision||String(request.confirmedMissingSectors||[])!==String(missing)){
-        request={requestId:crypto.randomUUID(),expectedRevision:analysis.revision,...(analysis.currentSimulation?.id?{refreshRegimes:true}:{}),...(missing.length?{confirmedMissingSectors:missing}:{})};
-      }
+      if(guidance.partialGeneration&&!confirm(guidance.generationConfirmation)){status.textContent='Geração cancelada.';return;}
+      request=dreGenerationAttempt(analysis,guidance,request);
       status.textContent='Gerando a DRE…';
-      const result=await analysisRequest(path+'/generate?summary=1',{method:'POST',body:request});
-      const saved=verifyCompany(result.analysis,clientId,id),simulation=result.simulation?._id;
-      if(!uuid(simulation)||saved.currentSimulation?.id!==simulation)throw new Error('A geração da DRE ainda não foi confirmada. Tente novamente.');
+      const result=await analysisRequest(path+'/generate?summary=1',{method:'POST',body:request.body});
+      const simulation=verifiedPublication(result,analysis).currentSimulation.id;
       location.assign('/simulator.html?'+new URLSearchParams({simulation,current:'1',analysis:id}));
-    }catch(error){status.textContent=error.message;}
+    }catch(error){if(error.status===409||error.status===422)request=null;status.textContent=error.message;}
     finally{setBusy?.(false);button.disabled=false;}
   };
 }

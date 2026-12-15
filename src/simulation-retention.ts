@@ -4,7 +4,7 @@ import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
 import {write} from './lookup-db.ts';
 import type {LookupActor} from './lookup-db.ts';
 
-type RetentionInput={analysisId:string;clientId:string;currentId:string|null;leaseOwner:string;chooseLatest?:boolean;completeReplacementOf?:string};
+type RetentionInput={analysisId:string;clientId:string;currentId:string|null;leaseOwner:string;chooseLatest?:boolean;expectedIds?:string[];completeReplacementOf?:string};
 
 /** Called while the analysis lease is held. Sector data and source imports are never removed. */
 export async function retainLatestAnalysisSimulation(actor:LookupActor,input:RetentionInput){
@@ -40,13 +40,20 @@ export async function retainLatestAnalysisSimulation(actor:LookupActor,input:Ret
     need(await analyses.findOne({...locked(),'currentSimulation.id':currentId}),
       'A DRE atual mudou durante a limpeza.',409,'ANALYSIS_CONFLICT');
   }
-  const obsolete={$or:[{analysisPublication:{$ne:'PENDING'}},{analysisId,analysisRevision:{$lte:item.revision}}]};
+  // An interrupted insert for the current revision must remain retryable until another result is published.
+  const pendingRevision=input.chooseLatest?{$lt:item.revision}:{$lte:item.revision};
+  const obsolete=input.expectedIds?{deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}}:{$or:[{analysisPublication:{$ne:'PENDING'}},{analysisId,analysisRevision:pendingRevision}]};
   if(input.completeReplacementOf)need(currentId&&currentId!==input.completeReplacementOf,'A substituição precisa de uma nova DRE publicada.',409,'ANALYSIS_RESULT_CHANGED');
   const candidates=currentId?await c.find(scope({clientId,_id:input.completeReplacementOf??{$ne:currentId},...obsolete}))
     .project({_id:1,analysisId:1,createdAt:1}).toArray():[];
   need(candidates.every(row=>!row.analysisId||row.analysisId===analysisId),
     'Há versões vinculadas a outra análise. A limpeza foi bloqueada.',409,'ANALYSIS_INCONSISTENT');
   const ids=candidates.map(row=>row._id);
+  if(input.expectedIds){
+    const expected=new Set(input.expectedIds.slice(1));
+    need(currentId===input.expectedIds[0]&&expected.size===ids.length&&ids.every(id=>expected.has(id)),
+      'As versões mudaram após a prévia.',409,'RETENTION_CHANGED');
+  }
   // A selective replacement belongs to its own batch. Receipts from earlier tax models keep their original decisions.
   const receiptScope=input.completeReplacementOf?{batchId:'simulation-reprocessing:'+digest(JSON.stringify([scope().workspaceId,REPROCESS_VERSION]))}:{};
   if(ids.length){

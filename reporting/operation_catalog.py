@@ -23,7 +23,13 @@ def normalize_operation_nature(value):
     return re.sub(r'[^0-9]', '', str(value) if value is not None else '')[:4]
 
 
+def is_rental_9005002(value):
+    return str(value).strip() in ('9005002', '9005.002', '9.005.002')
+
+
 def classify_operation_nature(value):
+    if is_rental_9005002(value):
+        return 'SERVICO_VENDA'
     return _OPERATIONS.get(normalize_operation_nature(value), 'NAO_CLASSIFICADA')
 
 

@@ -26,9 +26,19 @@ function documentFailure(path) {
   return 'Não foi possível preparar o envio do extrato RBT12. Tente adicionar o PDF novamente.';
 }
 
+function dreFailure(path,method) {
+  const match=/^\/api\/v4\/analyses\/[a-f0-9-]{36}(?:\/(generate|prepare-dre))?$/.exec(path);
+  if(!match)return null;
+  if(method==='POST'&&match[1]==='generate')return 'A geração da DRE não foi confirmada. Confira a última DRE salva antes de tentar novamente.';
+  if(method==='POST'&&match[1]==='prepare-dre')return 'A conclusão do Contábil não foi confirmada. Confira o trabalho salvo antes de gerar a DRE.';
+  if(method==='GET'&&!match[1])return 'Não foi possível carregar a análise. Confira a conexão e tente novamente.';
+  return null;
+}
+
 export async function analysisRequest(path, {method='GET', body, signal}={}) {
   const pathname=path.split('?')[0],simples=pathname==='/api/simples',documents=/^\/api\/v4\/simples-documents(?:\/|$)/.test(pathname);
   const pdf=simples||documents,processing=simples&&method.toUpperCase()==='POST';
+  const dre=dreFailure(pathname,method.toUpperCase());
   const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),processing?285000:requestTimeoutMs(path,method.toUpperCase()));
   const cancel=()=>controller.abort();
   if(signal?.aborted)controller.abort();
@@ -46,28 +56,31 @@ export async function analysisRequest(path, {method='GET', body, signal}={}) {
     const platform=PLATFORM_ERRORS.find(code=>response.headers.get('X-Vercel-Error')===code||text.slice(0,8192).includes(code));
     const requestId=responseRequestId(response,data);
     if(!response.ok){
+      const uncertain=response.status>=500||response.status===408;
       const error=new Error(response.status===401?'Sua sessão expirou. Entre novamente para continuar.':
-        message||(simples?simplesFailure(response.status,processing):documents?documentFailure(pathname):'Não foi possível concluir esta operação. Tente novamente.'));
+        message||(simples?simplesFailure(response.status,processing):documents?documentFailure(pathname):
+          uncertain&&dre?dre:'Não foi possível concluir esta operação. Tente novamente.'));
       error.status=response.status;error.code=typeof data?.error==='string'?data.error:platform||(pdf?'SIMPLES_RESPONSE_UNAVAILABLE':undefined);
       error.details=data;
       // Only PDF recovery may infer a transient error. Other callers keep the
       // existing server-controlled retry contract for writes such as finalize.
-      error.retryable=typeof data?.retryable==='boolean'?data.retryable:pdf&&(response.status>=500||response.status===408||response.status===429);
-      error.requestId=requestId;error.responseUnconfirmed=pdf&&(response.status>=500||response.status===408);
+      error.retryable=typeof data?.retryable==='boolean'?data.retryable:pdf&&(uncertain||response.status===429);
+      error.requestId=requestId;error.responseUnconfirmed=pdf&&uncertain;
       error.invocationNotConfirmed=processing&&!message&&(platform==='FUNCTION_INVOCATION_FAILED'||response.status===502);
       if(response.status>=500&&requestId)error.message+=' Código da requisição: '+requestId+'.';
       throw error;
     }
     if(!data||typeof data!=='object')throw Object.assign(new Error(simples?simplesFailure(response.status,processing):documents?documentFailure(pathname):
-      'A resposta não foi confirmada. Atualize a análise para conferir o trabalho salvo.'),
+      dre||'A resposta não foi confirmada. Atualize a análise para conferir o trabalho salvo.'),
       {code:'RESPONSE_INVALID',retryable:pdf,responseUnconfirmed:pdf,requestId});
     return data;
   } catch(error) {
     if(signal?.aborted)throw new DOMException('Operação cancelada.','AbortError');
     if(error.name==='AbortError')throw Object.assign(new Error(processing?
       'A leitura do PDF demorou a responder. Nenhuma RBT12 foi confirmada nesta tela. Use Verificar leitura antes de reprocessar.':
-      documents?documentFailure(pathname):'A resposta demorou mais que o esperado. O trabalho já salvo será preservado.'),
+      documents?documentFailure(pathname):dre||'A resposta demorou mais que o esperado. O trabalho já salvo será preservado.'),
       {code:'NETWORK_TIMEOUT',retryable:true,responseUnconfirmed:pdf});
+    if(dre&&error instanceof TypeError)throw Object.assign(new Error(dre),{code:'NETWORK_ERROR'});
     if(pdf&&error instanceof TypeError)throw Object.assign(new Error(documents?documentFailure(pathname):
       'A conexão com o serviço de RBT12 foi interrompida. Use Verificar leitura para conferir o PDF armazenado antes de tentar novamente.'),
       {code:'NETWORK_ERROR',retryable:true,responseUnconfirmed:true});

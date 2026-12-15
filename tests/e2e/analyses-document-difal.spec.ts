@@ -318,7 +318,8 @@ test('entrada V4 com UF de CNPJ pendente não usa o CPF histórico como valor co
   const detected=page.locator('[data-difal-assessment="entry"]');
   await expect(detected).toHaveAttribute('data-difal-state','pending');
   await expect(detected.locator('[data-difal-detected-amount]')).toHaveCount(0);
-  await expect(page.locator('#analysis-difal-yes')).toBeDisabled();
+  await expect(page.locator('#analysis-difal-yes')).toBeEnabled();
+  await expect(page.locator('#analysis-difal-panel')).toContainText('UF pendente');
   expect(await entrySnapshot(difalWorkspace,jobId)).toEqual(before);
 });
 

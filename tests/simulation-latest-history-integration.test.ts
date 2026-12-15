@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {collection,scope,database,closeDatabase} from '../src/store.ts';
-import {simulationHistory} from '../src/simulation-history.ts';
+import {getSimulation,simulationHistory} from '../src/simulation-history.ts';
 
 test('MongoDB histórico escolhe uma DRE atual por empresa antes de aplicar busca e ano',
   {skip:!process.env.MONGODB_URI,timeout:120000},async t=>{
@@ -47,6 +47,19 @@ test('MongoDB histórico escolhe uma DRE atual por empresa antes de aplicar busc
       assert.equal((await simulationHistory(1,{clientId:companyA,year:'2028'})).total,0);
       assert.equal((await simulationHistory(1,{clientId:companyA})).items[0]._id,current._id);
       assert.deepEqual((await simulationHistory(2)).items,[]);
+    });
+    await t.test('após publicação interrompida só o ponteiro confirmado pode tornar a versão pendente visível',async()=>{
+      await c.updateOne(scope({_id:current._id}),{$set:{analysisPublication:'PENDING'}});
+      const onlyPending=make(randomUUID(),'Tentativa não publicada',2027,'2026-12-01T12:00:00Z',{analysisPublication:'PENDING'});
+      await c.insertOne(onlyPending);
+      const list=await simulationHistory(1);
+      assert.equal(list.total,3);
+      assert.ok(list.items.some(row=>row._id===current._id));
+      assert.ok(!list.items.some(row=>row._id===onlyPending._id));
+      assert.equal((await getSimulation(current._id))._id,current._id);
+      await analyses.updateOne(scope({_id:analysisId}),{$set:{'currentSimulation.analysisRevision':3}});
+      assert.equal((await simulationHistory(1,{clientId:companyA})).total,0);
+      await assert.rejects(getSimulation(current._id),(e:any)=>e.code==='NOT_FOUND');
     });
   }finally{
     await(await database()).dropDatabase();await closeDatabase();

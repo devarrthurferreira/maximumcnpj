@@ -187,7 +187,7 @@ test('geração direta no simulador salva apenas as despesas alteradas antes de 
   });
   await page.route('**/api/v4/analyses/'+id+'/generate?*',r=>{
     requests.push('gerar');expect(r.request().postDataJSON().expectedRevision).toBe(4);
-    return r.fulfill({json:{analysis:{...analysis,currentSimulation:{id}},simulation:{_id:id}}});
+    return r.fulfill({json:{analysis:{...analysis,revision:4,currentSimulation:{id,analysisRevision:4}},simulation:{_id:id,analysisId:id}}});
   });
   await page.route('**/simulator.html?simulation=*',r=>r.fulfill({contentType:'text/html',body:'DRE confirmada'}));
   await page.goto('/simulator.html?generation='+generation+'&client='+client);

@@ -154,11 +154,11 @@ test('Simulação persistida preserva o extrato e os lançamentos ao reabrir e m
   // while Playwright's default toHaveText reads the underlying textContent.
   const originalDre = await page.locator('.sim-dre tbody tr > *').allTextContents();
   await expectConsolidatedDre(page);
-  // Missing issuer UF blocks the August purchase credit in all three regimes
-  // that settle CBS/IBS outside the DAS, despite a complete RBT12 schedule.
+  // Since 0.76 the hybrid retains the comparison with ICMS/ISS in DAS.
+  // The two profit regimes still require the missing tax base in this fixture.
   expect(first.result.monthlyResults[7]).toMatchObject({sourceMonth:'2026-08',result:{regimes:[
     {id:'pure',available:true,dre:{revenue:13_250.50}},
-    {id:'hybrid',available:false,status:expect.stringMatching(/Crédito de CBS\/IBS pendente.*ICMS pendente:.*sem UF confirmada/)},
+    {id:'hybrid',available:true,dre:{revenue:13_250.50},status:expect.stringMatching(/ICMS\/ISS no DAS/)},
     {id:'presumed',available:false,status:expect.stringMatching(/Receita para a presunção indisponível.*CBS e IBS/)},
     {id:'actual',available:false,status:expect.stringMatching(/Resultado antes de IRPJ\/CSLL indisponível/)},
   ]}});
@@ -167,7 +167,7 @@ test('Simulação persistida preserva o extrato e os lançamentos ao reabrir e m
   const monthlyCsv=await readDreMonthlyCsv(page);
   for(const regime of ['Simples Puro','Simples Híbrido','Lucro Presumido','Lucro Real']){
     const values=dreMonthlyValues(monthlyCsv,regime,'Receita Total utilizada');
-    const august=regime==='Simples Puro'?'13250,50':'Não disponível';
+    const august=regime.startsWith('Simples')?'13250,50':'Não disponível';
     const september=regime.startsWith('Simples')?'0,00':'Não disponível';
     expect(values).toEqual([...Array(7).fill('0,00'),august,september,august]);
   }

@@ -221,6 +221,12 @@ test('DRE pelo preenchimento por setor preserva os valores mensais ao gerar e ao
   analysis=(await call('GET',path+'?summary=1')).analysis;expect(analysis.accounting.status).toBe('COMPLETE');
   months[1].salariesCents=39999;await save('accounting',{months},true);
   await page.goto(firstUrl);await expect(page.locator('#simulation-snapshot')).toBeVisible();
+  // Reopening an existing publication alone must not rewrite the saved numbers.
+  expect(new URL(page.url()).searchParams.get('simulation')).toBe(firstId);
+  expect((await call('GET','/api/v4/simulations/'+firstId)).monthlyInputs.map((r:any)=>r.values.salaries)).toEqual([101.01,250.50]);
+  await page.goto('/analyses.html?id='+analysis.id);
+  await page.locator('#analysis-generate').click();
+  await expect(page.locator('#simulation-snapshot')).toBeVisible();
   const currentId=new URL(page.url()).searchParams.get('simulation');
   expect(currentId).not.toBe(firstId);
   const current=await call('GET','/api/v4/simulations/'+currentId);

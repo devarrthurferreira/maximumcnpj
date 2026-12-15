@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## [0.77.0] - 2026-12-15
+
+- Reconhece a natureza completa 9005002 como receita de locação sem ISS na importação, cálculo, conferência mensal, recálculo e relatórios.
+- Reutiliza os dados conciliados em cada verificação, reduz as transferências de DRE e evita leituras concorrentes desnecessárias. Mantém os controles de revisão e de publicação.
+- Ajusta prazos das rotas fiscais e de geração, permite retomar tentativas após falha e indica o tempo de processamento da rota.
+- Mostra uma prévia administrativa das duplicatas. Preserva versões com conflitos, importações e os setores preenchidos.
+
 ## [0.76.0] - 2026-12-14
 
 - Recalcula os dados mensais e consolidados dos quatro regimes ao atualizar e salvar, mesmo sem mudança de revisão. Evita duplicar resultados idênticos.

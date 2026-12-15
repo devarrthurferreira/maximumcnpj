@@ -5,7 +5,7 @@ import {reportDifalPolicy} from './report-difal-policy.ts';
 import {reportRevenueReconciliation, generationRevenueReconciliation} from './report-revenue.ts';
 import {ANTICIPATION_VERSION,ANTICIPATION_RATE_PERCENT,calculateAnticipation,isAnticipationVersion,summarizeAnticipation,type AnticipationSummary,type AnticipationOrigin} from './icms-anticipation.ts';
 import { calculateDifal, salesOperation, normalizeUf, summarizeDifal, DIFAL_VERSION, DIFAL_RATE_PERCENT, isDifalVersion, type DifalSummary, type DifalOrigin } from './difal.ts';
-import {OPERATION_CATALOG_VERSION, normalizeOperationNature, classifyOperationNature} from './operation-catalog.ts';
+import {OPERATION_CATALOG_VERSION, normalizeOperationNature, classifyOperationNature, isRental9005002} from './operation-catalog.ts';
 import { PURCHASE_SELECTION_VERSION, selectPurchaseLine, summarizePurchaseSelection, type PurchaseSelectionSummary } from './purchase-selection.ts';
 import { normalizeCnpj, safeCell } from './domain.ts';
 import { documentKind } from './lookup-domain.ts';
@@ -49,12 +49,18 @@ async function financialPeriod(name: string, id: string, job: Doc, sourceRows?: 
   need(rows.length === job.expectedRows, 'Período fiscal incompleto. Reimporte o relatório.', 409, 'REPORT_PERIOD');
   return reportPeriod(rows.map(row => row.serviceDate));
 }
+// Prior imports recorded 9005 as unclassified. Validate the captured contract
+// before applying the current rule to the original, complete sales nature.
+function importedNature(row: Record<string,any>) {
+  return row.natureCode==='9005' && row.issExemptRental===true && isRental9005002(row.rawNatureCode)
+    ? row.rawNatureCode : row.natureCode;
+}
 function validateOperationSnapshot(job: Doc, rows: Record<string,any>[], allowMissingIssuer = false) {
   need(rows.length===job.expectedRows&&(allowMissingIssuer&&job.issuerUf===undefined||typeof job.issuerUf==='string'&&job.issuerUf===normalizeUf(job.issuerUf)),
     'Linhas ou UF do catálogo de operações incompletas. Emissão bloqueada.',409,'OPERATION_SNAPSHOT');
   for(const row of rows)need(row.operationVersion===job.operationVersion&&typeof row.natureCode==='string'&&
     row.natureCode===normalizeOperationNature(row.natureCode)&&typeof row.description==='string'&&typeof row.recipientUf==='string'&&
-    row.recipientUf===normalizeUf(row.recipientUf)&&row.natureOperation===classifyOperationNature(row.natureCode)&&
+    row.recipientUf===normalizeUf(row.recipientUf)&&row.natureOperation===classifyOperationNature(job.mode===SALES_MODE ? importedNature(row) : row.natureCode)&&
     (row.documentSpecies===undefined||typeof row.documentSpecies==='string'&&row.documentSpecies.length<=80&&row.documentSpecies===row.documentSpecies.trim()),
   'Natureza ou classificação divergente do snapshot. Emissão bloqueada.',409,'OPERATION_SNAPSHOT');
 }
@@ -71,7 +77,7 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
   const deriveSales=deriveLegacy&&job.mode===SALES_MODE&&job.difalVersion!==DIFAL_VERSION&&calculationVersion(job)==='NET_V2';
   if(salesTax)need(isDifalVersion(job.difalVersion),'Versão do DIFAL desconhecida. Reimporte as vendas.',409,'DIFAL_VERSION');
   if(!catalog&&!salesTax&&!purchaseTax&&!derivePurchase&&!deriveSales)return {difal:null,difalOrigin:'UNAVAILABLE',anticipation:null,anticipationOrigin:'UNAVAILABLE'};
-  const rows=sourceRows ?? await (await jobCollection(name,job)).find(scope({jobId:id})).project({totalCents:1,natureCode:1,description:1,documentSpecies:1,operation:1,document:1,recipientUf:1,
+  const rows=sourceRows ?? await (await jobCollection(name,job)).find(scope({jobId:id})).project({totalCents:1,natureCode:1,rawNatureCode:1,issExemptRental:1,description:1,documentSpecies:1,operation:1,document:1,recipientUf:1,
     ...(catalog?{natureOperation:1,operationVersion:1}:{}),...(salesTax?{difal:1}:{}),...(purchaseTax?{anticipation:1}:{})}).maxTimeMS(20000).toArray();
   if(catalog)validateOperationSnapshot(job,rows,(derivePurchase||deriveSales)&&!salesTax&&!purchaseTax);
   if(salesTax||purchaseTax)need(rows.length===job.expectedRows&&typeof job.issuerUf==='string'&&job.issuerUf===normalizeUf(job.issuerUf),
@@ -79,7 +85,7 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
   for(const row of rows){
     if(salesTax){
       const expected=calculateDifal({...row,totalCents:row.totalCents,issuerUf:job.issuerUf},job.difalVersion);
-      need(row.operation===salesOperation(row.natureCode,row.description,true,job.difalVersion)&&typeof row.recipientUf==='string'&&row.recipientUf===normalizeUf(row.recipientUf)&&row.difal&&
+      need(row.operation===salesOperation(importedNature(row),row.description,true,job.difalVersion)&&typeof row.recipientUf==='string'&&row.recipientUf===normalizeUf(row.recipientUf)&&row.difal&&
         Object.entries(expected).every(([field,value])=>row.difal[field]===value),
       'DIFAL divergente dos dados da venda. Emissão bloqueada.',409,'DIFAL_SNAPSHOT');
     }
@@ -408,8 +414,8 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
   return getJob(id);
 }
 
-/** Keep the checked source rows private, so a document-period read can reuse them. */
-async function reconciledPurchaseData(id: string, requireComplete = true, mode: FinancialMode = PURCHASE_MODE) {
+/** Internal reconciliation only. Never include rows or provider statuses in a public response. */
+export async function reconciledPurchaseData(id: string, requireComplete = true, mode: FinancialMode = PURCHASE_MODE) {
   const job = await purchaseJob(id, mode), difalPolicy = await reportDifalPolicy(job);
   if (requireComplete) need(job.status === 'COMPLETED', `Conclua a consulta para emitir o relatório de ${financialLabel(mode)}.`, 409, 'INCOMPLETE');
   need(job.summary && job.purchaseInput, 'Resumo financeiro ausente.', 409, 'INCOMPLETE');
@@ -417,8 +423,9 @@ async function reconciledPurchaseData(id: string, requireComplete = true, mode: 
   // Taxes, dates and purchase selection validate the same immutable rows. Fetch
   // only their required fields once; names and other report display data stay out.
   const sourceRows = await (await jobCollection('purchaseLines',job)).find(scope({jobId:id})).project({
-    index:1,serviceDate:1,totalCents:1,document:1,natureCode:1,description:1,documentSpecies:1,natureOperation:1,operationVersion:1,recipientUf:1,
-    ...(mode===SALES_MODE?{operation:1,difal:1}:{documentKind:1,valid:1,cnpj:1,anticipation:1,
+    index:1,serviceDate:1,totalCents:1,document:1,natureCode:1,rawNatureCode:1,issExemptRental:1,description:1,documentSpecies:1,natureOperation:1,operationVersion:1,recipientUf:1,
+    documentKind:1,valid:1,cnpj:1,balanceCents:1,
+    ...(mode===SALES_MODE?{operation:1,difal:1}:{anticipation:1,
       ...Object.fromEntries(COMPONENT_FIELDS.map(field=>[field,1]))})
   }).sort({index:1}).maxTimeMS(20000).toArray();
   const {difal,difalOrigin,anticipation,anticipationOrigin} = await financialTaxes('purchaseLines', id, job, true,sourceRows);
@@ -507,7 +514,7 @@ async function reconciledPurchaseData(id: string, requireComplete = true, mode: 
     totals: {lines, uniqueCnpjs: valid.length, uniqueDocuments, nonCnpjDocumentCount, cnpjLines, nonCnpjLines: lines - cnpjLines, totalCents, cnpjCents, nonCnpjCents}, groups, excluded,
     denominators: {count: 'Documentos distintos do relatório, incluindo CPF, CNO e inválidos. Cada linha sem documento conta separadamente.', value: `Soma de ${formula} de todas as linhas do relatório. Apenas optantes confirmados entram em Simples; ${mode === SALES_MODE ? 'CPF tem grupo próprio nas vendas; os demais, incluindo não confirmados e outros documentos, integram Não optantes.' : 'todo o restante integra Não optantes no agrupamento gerencial.'}`},
     sources, source: `${sources.join(', ') || 'Nenhuma consulta CNPJ neste relatório'} — enquadramento observado na consulta; não comprova o regime na data da ${mode === SALES_MODE ? 'venda' : 'compra'}.`};
-  return {summary,rows:sourceRows};
+  return {summary,rows:sourceRows,statuses:new Map<string,unknown>(items.map(item=>[item.cnpj,item.status]))};
 }
 /** Reconcile against immutable stored lines and scoped provider snapshots before any report/download. */
 export async function reconciledPurchaseSummary(id: string, requireComplete = true, mode: FinancialMode = PURCHASE_MODE) {
@@ -542,7 +549,7 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
     textRow(['Competência', 'Vendas de mercadorias (R$)', 'Serviços de venda (R$)', 'Receita bruta (R$)', 'Devoluções de venda — dedução (R$)', 'Receita após devoluções (R$)']);
     for (const month of closing.monthly) moneyRow(month.sourceMonth, [month.grossSalesCents, month.serviceSalesCents,
       month.grossRevenueCents, -month.salesReturnsCents, month.revenueAfterReturnsCents]);
-    textRow([]);textRow(['Base', 'Operações VENDA e serviços 9000, menos DEVOLUCAO_VENDA do relatório de compras, pela competência da coluna H.']);
+    textRow([]);textRow(['Base', 'Operações VENDA, serviços 9000 e locação 9005002, menos DEVOLUCAO_VENDA do relatório de compras, pela competência da coluna H.']);
     textRow(['Conferência', 'Valores calculados por Q - Y + AA - AB. Outras operações e devoluções de compra não integram esta receita. Os totais dos arquivos originais são preservados.']);
   }
   return {fileName:`fechamento-receita-${summary.job.clientCode || 'empresa'}-${id}.csv`, content:'\uFEFF' + rows.join('\r\n'), mimeType:'text/csv;charset=utf-8'};

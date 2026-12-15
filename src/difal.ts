@@ -41,7 +41,7 @@ function normalizedOperationText(value: unknown) {
 export function salesOperation(natureCode: unknown, description: unknown, configuredSales = true, version: DifalVersion = DIFAL_VERSION): SalesOperation {
   const code = normalizeNatureCode(natureCode);
   if (version === DIFAL_VERSION || version === DIFAL_CPF_ONLY_VERSION || version === DIFAL_CPF_CNPJ_VERSION || version === DIFAL_CATALOG_VERSION) {
-    const operation = classifyOperationNature(code);
+    const operation = classifyOperationNature(natureCode);
     return operation === 'VENDA' ? 'VENDA' : operation === 'SERVICO_VENDA' ? 'SERVICO' : operation === 'DEVOLUCAO_COMPRA' ? 'DEVOLUCAO' : 'OUTRAS';
   }
   if (SALES_SERVICE_CFOPS.has(code)) return 'SERVICO';

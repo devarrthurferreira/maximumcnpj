@@ -5,7 +5,7 @@ import {need} from './security.ts';
 import {exactCents, exactSignedCents, financialReportingStatus, SALES_MODE, PURCHASE_MODE, reportPeriod} from './purchase-domain.ts';
 import {summarizeDifal, normalizeUf, salesOperation} from './difal.ts';
 import {isAnticipationVersion,summarizeAnticipation} from './icms-anticipation.ts';
-import {OPERATION_CATALOG_VERSION, classifyOperationNature, classifySalesNature, normalizeOperationNature, isIssExemptRentalNature, type CatalogOperation} from './operation-catalog.ts';
+import {OPERATION_CATALOG_VERSION, classifyOperationNature, classifySalesNature, normalizeOperationNature, isIssExemptRentalNature, isRental9005002, type CatalogOperation} from './operation-catalog.ts';
 import {sameReportCompetences} from './report-competence.ts';
 import {MONTHLY_FIELDS, type MonthlyReport} from '../public/simulator-monthly.js';
 import {summarizeIcmsOperations, type IcmsOperations} from '../public/simulator-icms.js';
@@ -53,7 +53,7 @@ export function aggregateOperationAudit(reports: readonly OperationMonthlyReport
 }
 
 type ReconciledRows = {rows: any[]; statuses: Map<string,unknown>};
-export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean;reviewPurchases?:boolean};
+export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean;legacyRentalSales?:boolean;reviewPurchases?:boolean};
 /** Pure selection over frozen row values: descriptions and the old operation flag never override column D. */
 export function selectOperationMonths(purchases: ReconciledRows, sales: ReconciledRows, issuerUf?: string, purchaseIssuerUf=issuerUf, options:MonthlySourceOptions={}): OperationMonthlyReport[] | null {
   if([...purchases.rows,...sales.rows].some(row=>!row.serviceDate))return null;
@@ -85,9 +85,12 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
       const originalNature=row.rawNatureCode??row.natureCode;
       need(normalizeOperationNature(originalNature)===natureCode,'A natureza completa diverge dos quatro dígitos registrados. Reimporte o relatório.',409,'SIMULATION_OPERATIONS');
       const rentalEvidence=isIssExemptRentalNature(originalNature);
-      need(row.rawNatureCode===undefined||row.issExemptRental===undefined||row.issExemptRental===(mode===SALES_MODE&&rentalEvidence),
+      // Until v0.76.0 a complete 9005002 was kept alongside a false rental flag.
+      // The original nature is evidence. A flag or a four-digit prefix alone is not.
+      const historicalRental=mode===SALES_MODE&&row.issExemptRental===false&&isRental9005002(originalNature);
+      need(historicalRental||row.issExemptRental===undefined||row.issExemptRental===(mode===SALES_MODE&&rentalEvidence),
         'A classificação de locação sem ISS diverge da natureza original. Reimporte o relatório.',409,'SIMULATION_OPERATIONS');
-      const operation=mode===SALES_MODE?classifySalesNature(originalNature,options.legacyAssetSales):classifyOperationNature(natureCode);
+      const operation=mode===SALES_MODE?classifySalesNature(originalNature,options.legacyAssetSales,options.legacyRentalSales):classifyOperationNature(natureCode);
       const total=exactCents(row.totalCents),balance=exactSignedCents(row.balanceCents??total);
       const side=mode===SALES_MODE?'SALES':'PURCHASES',audit=target.operationAudit;
       const key=`${side}:${natureCode}:${operation}`,natures=auditNatures.get(target.sourceMonth)!;
@@ -113,7 +116,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
           target.fields[field]=exactSignedCents(target.fields[field]+total);
           const auditField=operation==='SERVICO_VENDA'?'serviceSalesCents':'grossSalesCents';
           audit[auditField]=exactCents(audit[auditField]+total);entry.salesCents=exactCents(entry.salesCents+total);
-          if(operation==='SERVICO_VENDA'&&(row.issExemptRental===true||rentalEvidence)){
+          if(operation==='SERVICO_VENDA'&&rentalEvidence){
             target.issExemptRentalCents=exactCents((target.issExemptRentalCents??0)+total);
           }
         }else{
@@ -142,7 +145,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
   }
   for(const month of months){
     if(options.periodPolicy===JAN_SEP_POLICY)month.commercialComposition=summarizeCommercialMonth(month.sourceMonth,
-      purchasesByMonth.get(month.sourceMonth)||[],salesByMonth.get(month.sourceMonth)||[],options.legacyAssetSales);
+      purchasesByMonth.get(month.sourceMonth)||[],salesByMonth.get(month.sourceMonth)||[],options.legacyAssetSales,options.legacyRentalSales);
     month.operationAudit.natures=[...auditNatures.get(month.sourceMonth)!.values()].sort((a,b)=>natureKey(a).localeCompare(natureKey(b)));
     month.difal=summarizeDifal((salesByMonth.get(month.sourceMonth)||[]).map(row=>({...row,operation:salesOperation(row.natureCode,'')})),issuerUf);
     month.anticipation=summarizeAnticipation(purchasesByMonth.get(month.sourceMonth)||[],purchaseIssuerUf);
@@ -158,18 +161,22 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
 }
 
 /** Read only reconciled server snapshots; classification remains the lookup captured in each job. */
-export async function monthlyReportSource(purchases: any, sales: any, _currentSalesRows?: any[], issuerUf?: string, options:MonthlySourceOptions={}): Promise<OperationMonthlyReport[] | null> {
+export async function monthlyReportSource(purchases: any, sales: any, _currentSalesRows?: any[], issuerUf?: string, options:MonthlySourceOptions={},
+  reconciled?:readonly [ReconciledRows,ReconciledRows]): Promise<OperationMonthlyReport[] | null> {
   const read = async (summary: any): Promise<ReconciledRows> => {
     const [rows, items] = await Promise.all([
       (await jobCollection('purchaseLines',summary.job)).find(scope({jobId:summary.job._id})).sort({index:1}).maxTimeMS(20000).toArray(),
       (await jobCollection('lookupItems',summary.job)).find(scope({jobId:summary.job._id})).project({cnpj:1,status:1}).maxTimeMS(20000).toArray()
     ]);
+    return {rows,statuses:new Map(items.map(item=>[item.cnpj,item.status]))};
+  };
+  // Reuse only the rows and classifications checked in this same server call.
+  const [p,s]=reconciled??await Promise.all([read(purchases),read(sales)]);
+  for(const [summary,{rows}] of [[purchases,p],[sales,s]] as const){
     need(rows.length===summary.totals.lines&&rows.every((row,index)=>row.index===index),'Linhas mensais incompletas. Reimporte o relatório.',409,'SIMULATION_MONTHS');
     need(rows.reduce((total,row)=>exactSignedCents(total+(row.balanceCents??row.totalCents)),0)===summary.totals.totalCents,
       'O total mensal diverge do relatório conciliado.',409,'SIMULATION_MONTHS');
-    return {rows,statuses:new Map(items.map(item=>[item.cnpj,item.status]))};
-  };
-  const [p,s]=await Promise.all([read(purchases),read(sales)]);
+  }
   const purchaseUf=normalizeUf(purchases.job.issuerUf),salesUf=normalizeUf(sales.job.issuerUf);
   need(!purchaseUf||!salesUf||purchaseUf===salesUf,'As UFs da empresa nos relatórios de compras e vendas divergem. Revise os arquivos.',409,'SIMULATION_OPERATIONS');
   // A versioned purchase estimate must retain its own confirmed UF, including

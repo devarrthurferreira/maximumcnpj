@@ -12,7 +12,7 @@ import {defaultDifalPolicy,parseDifalPolicy} from './simulator-engine.js';
 import {buildRbt12Schedule,buildSimulationRbt12Schedule} from './simulator-rbt12.js';
 import {analysisDocumentStatus,analysisDocumentReadingMessage,loadAnalysisExtraction,retryAnalysisExtraction,uploadAnalysisExtraction} from './analyses-extrato.js';
 import {accountingAverage,accountingAverageMonths,accountingAverageInputValues} from './analysis-accounting-average.js';
-import {prepareSavedAccounting} from './company-dre.js';
+import {prepareSavedAccounting,verifiedPublication,dreGenerationAttempt} from './company-dre.js';
 import {analysisGuidance,accountingSourceMonths,analysisPeriodFor,usesFixedAnalysisPeriod} from './analyses-guidance.js';
 import {analysisMonthsForYear,isAnalysisMonth} from './analysis-period.js';
 import {wizardStep,initialWizardStep,normalizeWizardStep} from './analyses-wizard.js';
@@ -253,7 +253,7 @@ function adoptAnalysis(value,{preserveDrafts=false}={}) {
   const record=assertAnalysis(value);
   // An older in-flight response must never roll back a sector already confirmed.
   if(S.analysis?.id===record.id&&record.revision<S.analysis.revision)return;
-  if(S.analysis&&S.analysis.id!==record.id)throw new Error('A resposta não corresponde à empresa aberta. Atualize a análise.');
+  if(S.analysis&&(S.analysis.id!==record.id||S.analysis.clientId!==record.clientId))throw new Error('A resposta não corresponde à empresa aberta. Atualize a análise.');
   if(evidenceTask&&S.analysis?.revision!==record.revision)cancelEvidence();
   if(S.analysis&&evidenceKey(S.analysis)!==evidenceKey(record)){
     cancelEvidence();S.evidenceState='idle';S.evidenceKey=null;S.evidenceError='';
@@ -301,11 +301,26 @@ async function openList() {
 
 async function cleanupVersions() {
   if(S.busy||S.deleting||S.user?.role!=='admin')return;
-  if(!confirm('Limpar as versões antigas de todas as empresas? Somente a última DRE ficará disponível. Os dados preenchidos no Fiscal e no Contábil e os documentos importados serão preservados.'))return;
+  const button=$('#analysis-cleanup-versions');
+  let preview;
+  try{
+    clearError();button.disabled=true;button.setAttribute('aria-busy','true');
+    preview=await analysisRequest(apiPath('/cleanup-versions'));
+    if(![preview.companies,preview.obsolete,preview.groups,preview.review].every(value=>Number.isSafeInteger(value)&&value>=0)||
+        !/^[a-f0-9]{64}$/.test(preview.token))throw new Error('Não foi possível confirmar as versões disponíveis.');
+  }catch(error){showError(error);return;}
+  finally{button.disabled=false;button.removeAttribute('aria-busy');}
+  if(!button.isConnected||S.busy||S.deleting)return;
+  const review=preview.review?' Há '+preview.review+' empresa(s) para revisão sem remoção automática.':'';
+  if(!preview.obsolete){
+    feedback('Conferência de '+preview.companies+' empresa(s) concluída. Nenhuma versão duplicada elegível.'+review,preview.review?'warning':'');
+    return;
+  }
+  if(!confirm('Remover permanentemente '+preview.obsolete+' DRE(s) anterior(es) de '+preview.groups+' empresa(s)? A última publicação do mesmo período, os dados no Fiscal e no Contábil e as importações serão preservados.'+review))return;
   let result,error;
   try {
     clearError();setBusy(true,'Limpando as versões antigas e preservando os dados atuais…');
-    result=await analysisRequest(apiPath('/cleanup-versions'),{method:'POST',body:{confirmed:true}});
+    result=await analysisRequest(apiPath('/cleanup-versions'),{method:'POST',body:{confirmed:true,token:preview.token}});
     if(![result.companies,result.removed,result.removedRevisions].every(value=>Number.isSafeInteger(value)&&value>=0)||!Array.isArray(result.failed))throw new Error('O resultado da limpeza não foi confirmado. Tente novamente para conferir as versões restantes.');
   }catch(caught){error=caught;}
   finally{setBusy(false);}
@@ -590,7 +605,11 @@ async function openNew(clientId='') {
       const response=await analysisRequest(apiPath('?summary=1'),{method:'POST',body:{clientId,year,regimeSelection:selection,...(!S.newExisting?{difalPolicy:parseDifalPolicy(difalPolicy),difalChoice:null}:{})}});
       const record=assertAnalysis(response.analysis);
       if(record.clientId!==clientId)throw new Error('A análise retornada não corresponde à empresa selecionada.');
-      setBusy(false);location.href=analysisUrl(record.id,sector)+(response.created?'&created=1':'&resumed=1');
+      // The authenticated open response already has the analysis and revisions
+      // for this company. Keep it in memory only for this transition.
+      setBusy(false);
+      history.replaceState(null,'',analysisUrl(record.id,sector)+(response.created?'&created=1':'&resumed=1'));
+      await openAnalysis(record.id,{record});
     } catch(error){if(S.busy){setBusy(false);await openNew().catch(showError);}showError(error);}
   };
   $('#analysis-resume-new').onclick=()=>{S.modalReturn=$('#analysis-resume-new');S.modalOpen=true;modal.open(currentWizardState());};
@@ -1009,7 +1028,7 @@ function captureAll(){captureConfig();if($('#analysis-fiscal-form'))captureFisca
 
 function adoptConfigResponse(value,priorFiscalRevision) {
   const saved=assertAnalysis(value);
-  if(saved.id!==S.analysis.id||saved.config.revision!==(S.draftRevisions.config??S.analysis.config.revision)+1){
+  if(saved.id!==S.analysis.id||saved.clientId!==S.analysis.clientId||saved.config.revision!==(S.draftRevisions.config??S.analysis.config.revision)+1){
     throw new Error('A atualização dos regimes ainda não foi confirmada. Seus campos continuam nesta tela.');
   }
   if(S.fiscalDirty&&S.draftRevisions.fiscal===priorFiscalRevision&&saved.fiscal.revision===priorFiscalRevision+1){
@@ -1039,7 +1058,7 @@ async function patchSector(sector,data,complete) {
   const response=await analysisRequest(apiPath('/'+id+'/'+sector+'?summary=1'),{method:'PATCH',body:{
     expectedSectorRevision:revision,expectedConfigRevision:S.draftRevisions.config??S.analysis.config.revision,complete,data}});
   const saved=assertAnalysis(response.analysis);
-  if(!currentContext(id,sequence)||saved.id!==id||saved[sector].revision<=revision||
+  if(!currentContext(id,sequence)||saved.id!==id||saved.clientId!==S.analysis.clientId||saved[sector].revision<=revision||
      saved.revision<S.analysis.revision||complete&&saved[sector].status!=='COMPLETE'){
     throw new Error('O salvamento ainda não foi confirmado. Seus valores permanecem nesta tela. Confira a análise salva antes de continuar.');
   }
@@ -1462,35 +1481,39 @@ async function generate(savedSector) {
   try {
     clearError();
     if(S.paste.pending)throw new Error('Confira e aplique a colagem do Contábil ou use Limpar colagem antes de gerar.');
-    if(dirty())throw new Error('Salve as alterações antes de gerar.');
+    if(hasLocalWork())throw new Error('Salve as alterações antes de gerar.');
+    // An older background read must never replace the explicit verification
+    // while an update is being confirmed, even at the same analysis revision.
+    cancelEvidence();
     setBusy(true,'Conferindo os dados disponíveis antes de gerar…');
-    // The navigation summary cannot detect changed documents. Confirm only after the server checks the current fiscal source.
-    const verified=await analysisRequest(apiPath('/'+id));
+    // prepare-dre checks the full source and expected revision itself. For a
+    // saved draft, don't perform that same expensive check in a preceding GET.
+    const directPreparation=S.analysis.readiness.canCompleteAccounting===true&&S.analysis.accounting.status==='DRAFT';
+    let saved=directPreparation?await prepareSavedAccounting(S.analysis):assertAnalysis((await analysisRequest(apiPath('/'+id))).analysis);
     if(!currentContext(id,sequence))return;
     if(hasLocalWork())throw new Error('Salve os preenchimentos pendentes antes de gerar. Seus valores continuam nesta tela.');
-    let saved=assertAnalysis(verified.analysis);
     if(savedSector&&saved[savedSector.sector].revision!==savedSector.revision)throw new Error('O setor foi alterado após o salvamento. Confira os valores atualizados antes de gerar.');
-    if(saved.id!==id||saved.revision<S.analysis.revision)throw new Error('A conferência não corresponde à análise atual. Confira os dados e tente novamente.');
-    saved=await prepareSavedAccounting(saved);
+    if(saved.id!==id||saved.clientId!==S.analysis.clientId||saved.revision<S.analysis.revision)throw new Error('A conferência não corresponde à análise atual. Confira os dados e tente novamente.');
+    if(!directPreparation)saved=await prepareSavedAccounting(saved);
     if(!currentContext(id,sequence)||hasLocalWork())return;
     adoptAnalysis(saved,{preserveDrafts:true});
     const guidance=analysisGuidance(S.analysis,detailOptions());
-    if(S.generateRequest&&(saved.currentSimulation?.stale===true||S.generateRequest.expectedRevision!==S.analysis.revision||
-       JSON.stringify(S.generateRequest.confirmedMissingSectors||[])!==JSON.stringify(guidance.partialGeneration?guidance.missingSectors:[])))S.generateRequest=null;
     // An explicit update is a calculation request, even when the revision was not edited.
     if(!guidance.canGenerate&&!guidance.currentResult)throw new Error('Confira os dados disponíveis e as pendências indicadas antes de gerar.');
-    if(guidance.partialGeneration&&!S.generateRequest&&!confirm(guidance.generationConfirmation))return;
-    S.generateRequest??={requestId:crypto.randomUUID(),expectedRevision:S.analysis.revision,
-      ...(S.analysis.currentSimulation?.id?{refreshRegimes:true}:{}),
-      ...(guidance.partialGeneration?{confirmedMissingSectors:guidance.missingSectors}:{})};
+    const attempt=dreGenerationAttempt(saved,guidance,S.generateRequest);
+    if(guidance.partialGeneration&&attempt!==S.generateRequest&&!confirm(guidance.generationConfirmation)){S.generateRequest=null;return;}
+    S.generateRequest=attempt;
     setBusy(true,guidance.partialGeneration?'Gerando a DRE com os dados disponíveis…':'Recalculando os quatro regimes com os dados salvos do Fiscal e do Contábil…');
-    const response=await analysisRequest(apiPath('/'+id+'/generate?summary=1'),{method:'POST',body:S.generateRequest});
+    const response=await analysisRequest(apiPath('/'+id+'/generate?summary=1'),{method:'POST',body:attempt.body});
     if(!currentContext(id,sequence))return;
-    adoptAnalysis(response.analysis);
-    if(!uuid(response.simulation?._id)||S.analysis.currentSimulation?.id!==response.simulation._id)throw new Error('O resultado ainda não foi confirmado nesta tela. Atualize a análise para conferir a versão salva.');
+    adoptAnalysis(verifiedPublication(response,saved));
     S.generateRequest=null;S.versionsData=null;
     setBusy(false);location.href='/simulator.html?'+new URLSearchParams({simulation:response.simulation._id,current:'1',analysis:id});
-  } catch(error){if(currentContext(id,sequence))showError(error);}
+  } catch(error){
+    if(!currentContext(id,sequence))return;
+    if(error.status===409||error.status===422)S.generateRequest=null;
+    showError(error);
+  }
   finally{if(S.busy&&currentContext(id,sequence)){setBusy(false);renderDetail();}}
 }
 

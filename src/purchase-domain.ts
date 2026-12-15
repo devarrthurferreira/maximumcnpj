@@ -94,7 +94,7 @@ export function compactPurchaseLine(input: any, version: PurchaseCalculationVers
     need(rawNatureCode.length <= 80 && description.length <= 2000, 'Natureza/descrição acima do limite.');
     // Only the server's job version selects this contract. Never accept a browser-supplied classification.
     Object.assign(salesFields, {natureCode, rawNatureCode, description, recipientUf: normalizeUf(input.recipientUf),
-      natureOperation: classifyOperationNature(natureCode), operationVersion: OPERATION_CATALOG_VERSION,
+      natureOperation: classifyOperationNature(mode===SALES_MODE ? rawNatureCode : natureCode), operationVersion: OPERATION_CATALOG_VERSION,
       issExemptRental:mode===SALES_MODE&&isIssExemptRentalNature(rawNatureCode)});
   }
   if(mode===PURCHASE_MODE&&difalContext?.anticipationVersion!==undefined){
@@ -107,11 +107,11 @@ export function compactPurchaseLine(input: any, version: PurchaseCalculationVers
       need(typeof input.documentSpecies === 'string' && input.documentSpecies.length <= 80 && !input.documentSpecies.includes('[FORMULA_NAO_SUPORTADA]'), 'Espécie do documento inválida.');
       salesFields.documentSpecies = input.documentSpecies.trim();
     }
-    const rawNatureCode = String(input.natureCode ?? '').trim(), natureCode = normalizeNatureCode(rawNatureCode), description = String(input.description ?? '').trim();
+    const rawNatureCode = String(input.natureCode ?? salesFields.rawNatureCode ?? '').trim(), natureCode = normalizeNatureCode(rawNatureCode), description = String(input.description ?? '').trim();
     need(rawNatureCode.length <= 80 && description.length <= 2000, 'Natureza/descrição acima do limite.');
     need(difalContext?.difalVersion === undefined || isDifalVersion(difalContext.difalVersion), 'Versão do DIFAL desconhecida.', 409, 'DIFAL_VERSION');
     const difalVersion = isDifalVersion(difalContext?.difalVersion) ? difalContext.difalVersion : difalContext ? DIFAL_PREVIOUS_VERSION : DIFAL_VERSION;
-    const operation = salesOperation(natureCode, description, !difalContext || isDifalVersion(difalContext.difalVersion), difalVersion);
+    const operation = salesOperation(salesFields.rawNatureCode ?? natureCode, description, !difalContext || isDifalVersion(difalContext.difalVersion), difalVersion);
     const balanceCents = operation === 'DEVOLUCAO' ? -input.totalCents : input.totalCents;
     need(Number.isSafeInteger(balanceCents) && Math.abs(balanceCents) <= MAX_LINE_CENTS, 'Saldo da operação inválido.');
     Object.assign(salesFields, {natureCode, description, operation, balanceCents});
@@ -231,7 +231,7 @@ export function purchaseCsv(job: any, rows: any[], view:FinancialCsvView = {}): 
   return csvEncode([
     ['Código da empresa', 'Empresa', 'Consulta', 'Arquivo', 'Conclusão', 'Linha importada', 'Data Escrituração/Serviço (H)', sales ? 'Documento do comprador (A)' : 'Documento do fornecedor (A)', 'Tipo de documento', sales ? 'Comprador (I)' : 'Razão social informada (I)', 'Natureza / CFOP', 'Descrição da operação', 'Operação', sales ? 'Quantidade (P) — opcional' : 'Quantidade (P)', 'Valor bruto Q (R$)', 'Desconto Y (R$)', 'Despesa acessória Z — informativa (R$)', 'Frete AA (R$)', 'Abatimento AB (R$)', 'Total calculado (R$)', 'Saldo da operação (R$)', 'Fórmula', 'Versão do cálculo', 'Grupo gerencial', 'Situação Simples na fonte', 'Data da consulta', 'Fonte', ...(sales ? ['UF emitente', 'UF destinatário (J)', 'DIFAL estimado — alíquota média (%)', 'Base DIFAL (R$)', 'DIFAL estimado (R$)', 'Situação DIFAL', 'Versão DIFAL', 'Origem DIFAL'] : ['UF estabelecimento comprador', 'UF fornecedor (J)', 'DIFAL de entrada — Antecipação de ICMS — alíquota média (%)', 'Base DIFAL de entrada — Antecipação de ICMS (R$)', 'DIFAL de entrada — Antecipação de ICMS (R$)', 'Situação DIFAL de entrada — Antecipação de ICMS', 'Versão DIFAL de entrada — Antecipação de ICMS', 'Origem DIFAL de entrada']), 'Versão do catálogo de naturezas', ...(!sales ? ['Compras consideradas (R$)', 'Linhas consideradas em compras', 'Elegível para compras', 'Motivo da seleção de compras', 'Versão da seleção de compras', 'Origem da seleção de compras'] : []), 'Escolha de DIFAL por cenário', 'Versão da escolha de DIFAL', 'Auditoria — alíquota estimada na origem (%)', 'Auditoria — base estimada na origem (R$)', sales ? 'Auditoria — DIFAL de saída estimado na origem (R$)' : 'Auditoria — DIFAL de entrada estimado na origem (R$)', 'Auditoria — situação da estimativa de origem', ...(sales ? ['Espécie (D)'] : [])],
     ...rows.map(row => [job.clientCode || '', job.clientName, job._id, job.fileName, job.completedAt?.toISOString?.() || job.completedAt || '', row.index + 1, row.serviceDate || '',
-      row.document, row.documentKind, row.name, (sales && row.natureCode === '5551' ? row.rawNatureCode : '') || row.natureCode || '', row.description || '', row.natureOperation || row.operation || '', row.quantity, moneyText(net ? row.grossCents : row.totalCents),
+      row.document, row.documentKind, row.name, (sales && (row.natureCode === '5551' || isIssExemptRentalNature(row.rawNatureCode)) ? row.rawNatureCode : '') || row.natureCode || '', row.description || '', sales && isIssExemptRentalNature(row.rawNatureCode) ? 'SERVICO_VENDA' : row.natureOperation || row.operation || '', row.quantity, moneyText(net ? row.grossCents : row.totalCents),
       ...['discountCents', 'accessoryCents', 'freightCents', 'abatementCents'].map(field => net ? moneyText(row[field]) : ''),
       moneyText(row.totalCents), moneyText(row.balanceCents ?? row.totalCents), purchaseFormula(version), version, financialReportingStatus(row, sales ? SALES_MODE : PURCHASE_MODE), row.status,
       row.checkedAt?.toISOString?.() || row.checkedAt || '', row.documentKind === 'CNPJ' ? 'Minha Receita' : 'Não consultado', ...selectedTaxCsvFields(sales ? rawDifalCsvFields(job,row,view) : rawAnticipationCsvFields(job,row,view),view,sales), row.operationVersion || '', ...(!sales ? selectionCsvFields(row,view) : []), ...taxAuditCsvFields(sales ? rawDifalCsvFields(job,row,view) : rawAnticipationCsvFields(job,row,view),view,sales), ...(sales?[row.documentSpecies ?? '']:[])])

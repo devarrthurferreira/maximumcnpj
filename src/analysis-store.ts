@@ -387,11 +387,13 @@ export async function openAnalysis(actor:LookupActor,input:unknown,options:Analy
         ...(current.legacyReference?{legacyReference:current.legacyReference}:{}),updatedAt:new Date()},...(reseeded?{$inc:{revision:1}}:{})});
     });
   }
-  try{await cleanupAnalysisVersions(actor,item._id);}catch(error){
-    // Concurrent opens and sector saves already own the company lease; its next publication/open will prune safely.
-    if(!(error instanceof AppError)||error.code!=='ANALYSIS_CONFLICT')throw error;
-  }
-  return {analysis:await visible(await record(item._id),options),created};
+  // An open may finish a committed publication, but must not delete other versions
+  // or consume the retry ID of a still-pending calculation.
+  const opened=await record(item._id),current=opened.currentSimulation;
+  if(current&&!current.legacy)await (await collection('simulations')).updateOne(scope({_id:current.id,
+    analysisId:opened._id,clientId:opened.clientId,analysisRevision:current.analysisRevision,
+    analysisPublication:'PENDING',deletedAt:{$exists:false}}),{$set:{analysisPublication:'PUBLISHED'}});
+  return {analysis:await visible(opened,options),created};
 }
 export async function getAnalysis(id:string,options:AnalysisReadOptions={}){return presentation(await record(id),options);}
 export async function analysisHistory(page:number,filters:{clientId?:string;search?:string}={},options:AnalysisReadOptions={}){
@@ -477,7 +479,7 @@ export async function importAnalysisGeneration(actor:LookupActor,id:string,input
     const updated=await(await analyses()).findOneAndUpdate(scope({_id:id,...active(),leaseOwner:owner,leaseUntil:{$gt:new Date()},'fiscal.revision':expected,'config.revision':configRevision}),
       {$set:{activated:true,fiscal:{...item.fiscal,revision:expected+1,status:'DRAFT',data,confirmation:null,completedAt:null,updatedAt:now,updatedBy:author(actor)},updatedAt:now},$inc:{revision:1}},{returnDocument:'after'});
     if(!updated)throw conflict();await revisionAudit(updated as Analysis,actor,'import');return {analysis:await visible(updated as Analysis,options),generationId};
-  });
+  },undefined,false,DRE_LEASE_MS);
 }
 function deterministicId(key:string){const hex=digest(`${scope().workspaceId}:${key}`);return `${hex.slice(0,8)}-${hex.slice(8,12)}-5${hex.slice(13,16)}-a${hex.slice(17,20)}-${hex.slice(20,32)}`;}
 function calculationInput(item:Analysis,source:Source,simulationId:string,missingSectors:MissingSector[]=[],fiscalDataUsed=false,legacyComparison=false){
@@ -537,7 +539,7 @@ async function generateAccountingOnly(actor:LookupActor,item:Analysis,owner:stri
 
 async function generatedSimulation(id:string,options:AnalysisReadOptions){
   // Keep ownership/deletion/publication checks even when navigation only needs the saved ID.
-  let snapshot;try{snapshot=await getSimulation(id);}catch(error){if(error instanceof AppError&&error.code==='NOT_FOUND')throw new AppError(409,'ANALYSIS_VERSION_SUPERSEDED','Esta versão foi substituída. Abra a última DRE salva da empresa.');throw error;}
+  let snapshot;try{snapshot=await getSimulation(id,!!options.summary);}catch(error){if(error instanceof AppError&&error.code==='NOT_FOUND')throw new AppError(409,'ANALYSIS_VERSION_SUPERSEDED','Esta versão foi substituída. Abra a última DRE salva da empresa.');throw error;}
   return options.summary?{_id:snapshot._id,analysisId:snapshot.analysisId,createdAt:snapshot.createdAt,modelVersion:snapshot.modelVersion}:snapshot;
 }
 export async function generateAnalysis(actor:LookupActor,id:string,input:unknown,options:AnalysisReadOptions & {completeReplacementOf?:string}={}){
@@ -617,17 +619,21 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     const sources=[source.purchases.jobId,source.sales.jobId].sort();
     return withGeneration(source.generationId,async(_generation,generationOwner)=>withJob(sources[0],async(first)=>withJob(sources[1],async(second)=>{
       let lastChecked=prepared.checked!;
-      const unchanged=async()=>{
+      const checkLocks=async()=>{
         const current=await(await analyses()).findOne(scope({_id:id,...active(),revision:expected,leaseOwner:owner,leaseUntil:{$gt:new Date()}}));if(!current)throw conflict();
         const locked=await(await collection('lookupJobs')).countDocuments(scope({$or:[{_id:first._id,leaseOwner:first.leaseOwner},{_id:second._id,leaseOwner:second.leaseOwner}],leaseUntil:{$gt:new Date()}}));
         need(locked===2,'Os arquivos estão sendo atualizados. Confira os dados e gere novamente.',409,'ANALYSIS_SOURCE_CHANGED');
         need(await(await collection('generations')).findOne(scope({_id:source.generationId,leaseOwner:generationOwner,leaseUntil:{$gt:new Date()}})),
           'A importação está sendo atualizada. Confira os dados e gere novamente.',409,'ANALYSIS_SOURCE_CHANGED');
-        const checked=await fiscalSource(current as Analysis);
+        return current as Analysis;
+      };
+      const unchanged=async()=>{
+        const checked=await fiscalSource(await checkLocks());
         need(checked.fingerprint===sourceFingerprint,'Os arquivos mudaram durante o cálculo. Tente gerar novamente para conferir e utilizar os dados atuais.',409,'ANALYSIS_SOURCE_CHANGED');
         lastChecked=checked;
       };
-      await unchanged();
+      // Reconcile before insertion and again before publication. No source is persisted by the calculation itself.
+      await checkLocks();
       const simulation=await createAnalysisSimulation(actor,calculationInput(item,source,simulationId,missingSectors,fiscalDataUsed,!!previous),{analysisId:id,analysisRevision:expected,source,beforeInsert:unchanged,previousForPresumedBase:previous,...(refreshOf?{refreshOf,calculationKey}:{}),missingSectors,fiscalDataUsed,
         evidence:{version:ANALYSIS_VERSION,configRevision:item.config.revision,...(missingSectors.length?{missingSectors,partialConfirmedAt:new Date(),partialConfirmedBy:author(actor)}:{}),
           fiscal:{revision:item.fiscal.revision,confirmedAt:item.fiscal.completedAt,confirmedBy:item.fiscal.updatedBy,sourceFingerprint,
@@ -683,7 +689,7 @@ export async function createLegacySimulation(actor:LookupActor,input:unknown){
       }
       throw error;
     }
-  });
+  },undefined,false,DRE_LEASE_MS);
 }
 
 function adoptedSimulationIds(item:Analysis){
@@ -782,14 +788,24 @@ export async function deleteAnalysis(actor:LookupActor,value:string,input:unknow
 }
 
 /** Keep the newest published result without changing either sector's editable data. */
-export async function cleanupAnalysisVersions(actor:LookupActor,id:string){
+export async function cleanupAnalysisVersions(actor:LookupActor,id:string,expectedIds?:string[]){
   write(actor);
-  return withAnalysis(id,(item,owner)=>retainLatestAnalysisSimulation(actor,{analysisId:id,clientId:item.clientId,currentId:item.currentSimulation?.id||null,leaseOwner:owner,chooseLatest:true}));
+  return withAnalysis(id,async(item,owner)=>{
+    if(expectedIds){
+      const rows=await(await collection('simulations')).find(scope({clientId:item.clientId,deletedAt:{$exists:false}}))
+        .project({_id:1,analysisPublication:1}).sort({createdAt:-1,_id:-1}).toArray();
+      need(item.currentSimulation?.id===expectedIds[0]&&rows.every(row=>row.analysisPublication!=='PENDING')&&
+        isDeepStrictEqual(rows.map(row=>row._id),expectedIds),'As versões mudaram após a prévia.',409,'RETENTION_CHANGED');
+    }
+    return retainLatestAnalysisSimulation(actor,{analysisId:id,clientId:item.clientId,currentId:item.currentSimulation?.id||null,
+      leaseOwner:owner,chooseLatest:true,expectedIds});
+  });
 }
 
 export async function analysisVersions(id:string,page:number){
   const item=await record(id);page=integer(page,1,100000);
-  const c=await collection('simulations'),q=scope({_id:item.currentSimulation?.id||null,clientId:item.clientId,deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}});
+  const c=await collection('simulations'),q=scope({_id:item.currentSimulation?.id||null,clientId:item.clientId,deletedAt:{$exists:false},
+    $or:[{analysisPublication:{$ne:'PENDING'}},{analysisId:item._id,analysisRevision:item.currentSimulation?.analysisRevision}]});
   const current=page===1?await c.findOne(q,{projection:{_id:1,clientId:1,generationId:1,title:1,createdAt:1,createdBy:1,year:1,modelVersion:1,annualRevenue:1,bestRegimeName:1,bestAnnualProfit:1,
     parentSimulationId:1,analysisId:1,analysisRevision:1,reportMonths:1,analysisPeriod:1,partialData:1,'draft.regimeSelection':1}}):null;
   const total=await c.countDocuments(q);

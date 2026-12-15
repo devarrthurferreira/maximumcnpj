@@ -53,3 +53,17 @@ test('apenas locação pura 90005 e subcódigos .001/.002 não geram ISS',()=>{
   for(const code of ['9000','900001','90005.003','90005.004','90005001','90006','90005.0019'])
     assert.equal(isIssExemptRentalNature(code),false);
 });
+
+test('9005002 exige o código completo e não inclui outras naturezas 9005',()=>{
+  for(const code of [9005002,'9005002',' 9005.002 ','9.005.002']){
+    assert.equal(normalizeOperationNature(code),'9005');
+    assert.equal(isIssExemptRentalNature(code),true);
+    assert.equal(classifyOperationNature(code),'SERVICO_VENDA');
+    assert.equal(isRevenueOperation(code),true);
+    assert.equal(isPurchaseOperation(code),false);
+  }
+  for(const code of ['9005','9005.001','9005003','90050020','9005.002a','9005002 - locação']){
+    assert.equal(isIssExemptRentalNature(code),false);
+    assert.equal(isRevenueOperation(code),false);
+  }
+});

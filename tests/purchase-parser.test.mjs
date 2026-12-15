@@ -467,3 +467,15 @@ test('importador não perde o código completo 90005 e as subnaturezas de locaç
   assert.deepEqual(result.rows.map(r=>r.rawNatureCode),['90005','90005.001','90005.002','90005.003','9000']);
   assert(result.rows.every(r=>r.natureCode==='9000'));
 });
+
+test('prévia distingue 9005002 em célula numérica ou textual de outras saídas 9005',()=>{
+  const rows=[9005002,'9005.002','9.005.002','9005','9005.003'].map(code=>{
+    const input=row('12345678900','Locatário','1','100,00');input[11]=code;input[9]='MG';return input;
+  });
+  const result=parsePurchaseMatrix([header,...rows],0,{type:'SALES',issuerUf:'MG',operationVersion:OPERATION_CATALOG_VERSION});
+  assert.deepEqual(result.errors,[]);
+  assert.deepEqual(result.rows.map(r=>r.rawNatureCode),['9005002','9005.002','9.005.002','9005','9005.003']);
+  assert(result.rows.every(r=>r.natureCode==='9005'));
+  assert.deepEqual(result.rows.map(r=>r.operation),['SERVICO','SERVICO','SERVICO','OUTRAS','OUTRAS']);
+  assert.deepEqual(result.rows.map(r=>r.natureOperation),['SERVICO_VENDA','SERVICO_VENDA','SERVICO_VENDA','NAO_CLASSIFICADA','NAO_CLASSIFICADA']);
+});

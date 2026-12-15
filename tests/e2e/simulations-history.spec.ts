@@ -8,10 +8,10 @@ async function session(page:any,user:any={_id:'operator',role:'operator',name:'T
 test('Simulation history searches, filters, paginates and exposes direct detail links on desktop/mobile',async({page},info)=>{
  await session(page);const queries:URLSearchParams[]=[];const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/v4/simulations?*',r=>{const params=new URL(r.request().url()).searchParams;queries.push(params);const filtered=!!params.get('search');return r.fulfill({json:{items:[{...item,year:Number(params.get('year')||2027)}],total:filtered?1:21,page:Number(params.get('page')),pageSize:20}});});
- await page.goto('/simulations.html');await expect(page.getByRole('heading',{name:'21 versões salvas'})).toBeVisible();await expect(page.locator('[data-navigation="simulations"]')).toHaveAttribute('aria-current','page');
- await expect(page.getByRole('link',{name:'Rever simulação'})).toHaveAttribute('href','/simulator.html?simulation='+item._id+'&historical=1');await expect(page.locator('.history-item')).toContainText('VALORES AJUSTADOS');
+ await page.goto('/simulations.html');await expect(page.getByRole('heading',{name:'21 DREs salvas'})).toBeVisible();await expect(page.locator('[data-navigation="simulations"]')).toHaveAttribute('aria-current','page');
+ await expect(page.getByRole('link',{name:'Abrir última DRE'})).toHaveAttribute('href','/simulator.html?simulation='+item._id+'&current=1');await expect(page.locator('.history-item')).toContainText('VALORES AJUSTADOS');
  await page.getByRole('button',{name:'Próxima',exact:true}).click();await expect(page.locator('.history-pager')).toContainText('Página 2 de 2');expect(queries.at(-1)?.get('page')).toBe('2');
- await page.getByLabel('Buscar simulações').fill('936');await page.getByRole('button',{name:'Buscar',exact:true}).click();await expect(page.getByRole('heading',{name:'1 versão salva'})).toBeVisible();expect(queries.at(-1)?.get('search')).toBe('936');expect(queries.at(-1)?.get('page')).toBe('1');
+ await page.getByLabel('Buscar simulações').fill('936');await page.getByRole('button',{name:'Buscar',exact:true}).click();await expect(page.getByRole('heading',{name:'1 DRE salva'})).toBeVisible();expect(queries.at(-1)?.get('search')).toBe('936');expect(queries.at(-1)?.get('page')).toBe('1');
  await page.getByLabel('Ano do cenário').selectOption('2028');await expect(page.locator('.history-tags')).toContainText('2028');expect(queries.at(-1)?.get('year')).toBe('2028');
  const desktop=info.outputPath('historico-simulacoes-desktop.png');await page.screenshot({path:desktop,fullPage:true});await info.attach('Histórico de simulações',{path:desktop,contentType:'image/png'});
  await page.setViewportSize({width:390,height:844});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);const mobile=info.outputPath('historico-simulacoes-mobile.png');await page.screenshot({path:mobile,fullPage:true});await info.attach('Histórico mobile',{path:mobile,contentType:'image/png'});expect(errors).toEqual([]);
@@ -86,7 +86,7 @@ test('Excluir último item da página volta à página válida e conserva empres
  await expect(page.locator('.history-pager')).toContainText('Página 2 de 2');
  await page.locator(`[data-delete-simulation="${item._id}"]`).click();await page.locator('#delete-simulation-confirm').click();
  await expect(page.locator('.history-pager')).toContainText('Página 1 de 1');await expect(page.locator('.history-item')).toHaveCount(20);
- await expect(page.getByRole('heading',{name:'20 versões salvas'})).toBeFocused();
+ await expect(page.getByRole('heading',{name:'20 DREs salvas'})).toBeFocused();
  await expect(page.getByLabel('Buscar simulações')).toHaveValue('936');await expect(page.getByLabel('Ano do cenário')).toHaveValue('2028');
  const params=new URL(page.url()).searchParams;expect(Object.fromEntries(params)).toEqual({page:'1',clientId,search:'936',year:'2028'});
  expect(queries.at(-1)?.get('page')).toBe('1');
@@ -96,32 +96,39 @@ test('Perfil de leitura pode rever simulações sem receber controles de exclus�
  await session(page,{_id:'viewer',role:'viewer',name:'Leitura'});let deletes=0;
  await page.route('**/api/v4/simulations?*',r=>r.fulfill({json:{items:[item],total:1,page:1,pageSize:20}}));
  await page.route(/\/api\/v4\/simulations\/[a-f0-9-]{36}$/,r=>{if(r.request().method()==='DELETE')deletes++;return r.fulfill({status:403,json:{message:'Sem permissão'}});});
- await page.goto('/simulations.html');await expect(page.getByRole('link',{name:'Rever simulação'})).toBeVisible();
+ await page.goto('/simulations.html');await expect(page.getByRole('link',{name:'Abrir última DRE'})).toBeVisible();
+ await expect(page.getByRole('link',{name:'Abrir última DRE'})).toHaveAttribute('href','/simulator.html?simulation='+item._id+'&current=1');
+ await expect(page.locator('a[href*="historical=1"]')).toHaveCount(0);
  await expect(page.locator('[data-delete-simulation]')).toHaveCount(0);await expect(page.getByRole('dialog')).toHaveCount(0);expect(deletes).toBe(0);
 });
 
 
 test('Histórico diferencia competências, projeção legada e revisão sem alterar os totais salvos',async({page})=>{
  await session(page,{_id:'viewer',role:'viewer',name:'Leitura'});
- const originalId=item._id,childId='00000000-0000-4000-8000-000000000002',unknownId='00000000-0000-4000-8000-000000000003';
+ const projectedId=item._id,originalId='00000000-0000-4000-8000-000000000004',childId='00000000-0000-4000-8000-000000000002',unknownId='00000000-0000-4000-8000-000000000003';
+ const analysisId='00000000-0000-4000-8000-000000000005';
+ // One latest publication per company. A replaced parent is not a second result.
  const items=[
-  {...item,calculationMethod:'AVERAGE_X12_V2',updatedSimulationId:childId,annualRevenue:120000},
-  {...item,_id:childId,title:'Revisão por competência',calculationMethod:'REPORT_MONTHS_V1',reportMonths:3,reportPeriod:{startMonth:'2025-01',endMonth:'2025-03',months:3},annualRevenue:91234.56,bestAnnualProfit:1234.56,parentSimulationId:originalId,parentSimulationDeleted:false,reprocessing:{version:'REPORT_MONTHS_2026_10_V1',originalId,completedAt:'2026-10-22T12:00:00Z'}},
+  {...item,calculationMethod:'AVERAGE_X12_V2',annualRevenue:120000},
+  {...item,_id:childId,title:'Revisão por competência',calculationMethod:'REPORT_MONTHS_V1',reportMonths:3,reportPeriod:{startMonth:'2025-01',endMonth:'2025-03',months:3},annualRevenue:91234.56,bestAnnualProfit:1234.56,parentSimulationId:originalId,parentSimulationDeleted:true,currentAnalysisId:analysisId,reprocessing:{version:'REPORT_MONTHS_2026_10_V1',originalId,completedAt:'2026-10-22T12:00:00Z'}},
   {...item,_id:unknownId,title:'Histórico sem identificação do método',calculationMethod:null,annualRevenue:12345.67,parentSimulationId:'00000000-0000-4000-8000-000000000009',parentSimulationDeleted:true}
- ];
+ ].map((saved,index)=>({...saved,clientId:'11111111-1111-4111-8111-11111111111'+index,
+   company:{code:String(936+index),name:'Empresa de teste '+index},updatedSimulationId:null}));
  const methods:string[]=[];
  await page.route('**/api/v4/simulations?*',r=>{methods.push(r.request().method());return r.fulfill({json:{items,total:3,page:1,pageSize:20}});});
  await page.goto('/simulations.html');
- const original=page.locator(`[data-simulation-id="${originalId}"]`),child=page.locator(`[data-simulation-id="${childId}"]`),unknown=page.locator(`[data-simulation-id="${unknownId}"]`);
- await expect(original).toContainText('Receita anual projetada');await expect(original).toContainText('Referência mensal × 12');
- await expect(original.getByRole('link',{name:'Abrir versão atualizada'})).toHaveAttribute('href',`/simulator.html?simulation=${childId}&current=1`);
- await expect(original.getByRole('link',{name:'Rever esta versão'})).toHaveAttribute('href',`/simulator.html?simulation=${originalId}&historical=1`);
+ const projected=page.locator(`[data-simulation-id="${projectedId}"]`),child=page.locator(`[data-simulation-id="${childId}"]`),unknown=page.locator(`[data-simulation-id="${unknownId}"]`);
+ await expect(page.locator('.history-item')).toHaveCount(3);
+ await expect(page.locator('.history-summary dd').nth(1)).toHaveText('3');
+ await expect(projected).toContainText('Receita anual projetada');await expect(projected).toContainText('Referência mensal × 12');
+ await expect(projected.getByRole('link',{name:'Abrir última DRE'})).toHaveAttribute('href',`/simulator.html?simulation=${projectedId}&current=1`);
+ await expect(page.locator(`[data-simulation-id="${originalId}"],a[href*="${originalId}"],a[href*="historical=1"]`)).toHaveCount(0);
  await expect(child).toContainText('POR COMPETÊNCIA');await expect(child).toContainText('REVISÃO AUTOMÁTICA');
  await expect(child).toContainText('Receita do período');await expect(child).toContainText('Soma de 3 competências · sem média');
  await expect(child).toContainText('01/2025 a 03/2025');await expect(child).toContainText('91.234,56');await expect(child).toContainText('1.234,56');
- await expect(child).not.toContainText('× 12');await expect(child.getByRole('link',{name:'Ver original'})).toHaveAttribute('href',`/simulator.html?simulation=${originalId}&historical=1`);
+ await expect(child).not.toContainText('× 12');await expect(child.getByRole('link',{name:'Abrir última DRE'})).toHaveAttribute('href',`/simulator.html?simulation=${childId}&current=1&analysis=${analysisId}`);
  await expect(unknown).toContainText('Receita registrada');await expect(unknown).toContainText('Conforme simulação salva');await expect(unknown).toContainText('12.345,67');
- await expect(unknown).not.toContainText('× 12');await expect(unknown).toContainText('Versão anterior excluída');await expect(unknown.getByRole('link',{name:'Ver versão anterior'})).toHaveCount(0);
+ await expect(unknown).not.toContainText('× 12');await expect(unknown.getByRole('link',{name:'Abrir última DRE'})).toHaveAttribute('href',`/simulator.html?simulation=${unknownId}&current=1`);await expect(unknown.getByRole('link',{name:'Ver versão anterior'})).toHaveCount(0);
  await page.setViewportSize({width:320,height:800});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
  expect(methods.every(method=>method==='GET')).toBe(true);await expect(page.locator('[data-delete-simulation]')).toHaveCount(0);
 });

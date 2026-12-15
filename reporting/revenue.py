@@ -6,7 +6,7 @@ import re
 
 from .core import require
 from .difal_policy import assert_generation_available, UUID
-from .operation_catalog import normalize_operation_nature, classify_operation_nature
+from .operation_catalog import normalize_operation_nature, classify_operation_nature, is_rental_9005002
 
 VERSION = 'REVENUE_RECONCILIATION_V1'
 INPUTS = ('grossSalesCents', 'serviceSalesCents', 'salesReturnsCents')
@@ -31,6 +31,8 @@ def sales_revenue_operation(row, catalog_operation):
         original = row.get('natureCode')
     _check(normalize_operation_nature(original) == normalize_operation_nature(row.get('natureCode')),
            'A natureza completa diverge dos quatro dígitos registrados.')
+    if is_rental_9005002(original):
+        return 'SERVICO_VENDA'
     if re.fullmatch(r'5\.?551(?:\.?00[12])?', str(original).strip()):
         return 'OUTRAS'
     return catalog_operation

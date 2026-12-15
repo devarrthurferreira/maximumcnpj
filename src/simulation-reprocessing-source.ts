@@ -51,12 +51,15 @@ async function originalSource(snapshot: Doc, purchases: Summary, sales: Summary)
       'Os períodos completos dos relatórios divergem das evidências congeladas.');
   }
   if (source.operationVersion === OPERATION_CATALOG_VERSION) {
-    // Only the original evidence may include asset sales. The new projection always uses the current selection.
+    // Only original evidence may include asset sales or omit a complete 9005002 rental.
     const assetRows=(source.importedOperationAudit??source.operationAudit)?.natures?.filter(
       (row:any)=>row.side==='SALES'&&row.natureCode==='5551');
     const legacyAssetSales=assetRows?.length===1&&assetRows[0].operation==='VENDA';
+    const rentalRows=(source.importedOperationAudit??source.operationAudit)?.natures?.filter(
+      (row:any)=>row.side==='SALES'&&row.natureCode==='9005');
+    const legacyRentalSales=rentalRows?.length===1&&rentalRows[0].operation==='NAO_CLASSIFICADA';
     const imported=await monthlyReportSource(purchases,sales,undefined,normalizeUf(source.sales.difal?.issuerUf),
-      {periodPolicy:source.analysisPeriod?JAN_SEP_POLICY:undefined,legacyAssetSales});
+      {periodPolicy:source.analysisPeriod?JAN_SEP_POLICY:undefined,legacyAssetSales,legacyRentalSales});
     check(imported,'O histórico não conserva as competências mensais originais.');
     const months=source.analysisPeriod?imported!.filter(row=>source.analysisPeriod.includedMonths.includes(row.sourceMonth)):imported;
     if(source.analysisPeriod){
@@ -144,7 +147,7 @@ export async function rebuildSimulationSource(snapshot: Doc): Promise<Source & {
     'As linhas originais mudaram durante a reconciliação.');
   for (const field of COMPONENT_FIELDS) check(exactCents(rows.reduce((sum, row) => exactCents(sum + exactCents(row[field])), 0)) === sales.components?.[field],
     'Os componentes originais mudaram durante a reconciliação.');
-  const reclassifiedLines=rows.filter(row=>row.operation!==salesOperation(row.natureCode,row.description)||row.natureCode!==normalizeNatureCode(row.natureCode)).length;
+  const reclassifiedLines=rows.filter(row=>row.operation!==salesOperation(row.rawNatureCode??row.natureCode,row.description)||row.natureCode!==normalizeNatureCode(row.natureCode)).length;
   const originalIssuer = normalizeUf(sales.job.issuerUf), savedIssuer = normalizeUf(original.sales.difal?.issuerUf);
   check(!originalIssuer || !savedIssuer || originalIssuer === savedIssuer, 'As UFs congeladas do emitente são conflitantes.');
   const issuerUf = originalIssuer || savedIssuer;
@@ -164,7 +167,7 @@ export async function rebuildSimulationSource(snapshot: Doc): Promise<Source & {
   const salesBalanceChangeCents=exactSignedCents(recalculatedSalesTotalCents-(original.analysisPeriod?original.sales.selectedTotalCents:sales.totals.totalCents));
   const warnings=[
     'Recálculo sobre as linhas originais: natureza, valores e enquadramento da consulta foram preservados. Nenhum CNPJ foi consultado novamente.',
-    'Receita inclui somente operações de venda e serviços 9000, menos devoluções de venda do relatório de compras. Compras incluem somente operações de compra e serviços 8000. Os quatro primeiros dígitos da natureza da coluna L dos relatórios são classificados pela coluna D (OPERAÇÃO) do catálogo; valores seguem Q - Y + AA - AB.',
+    'Receita inclui operações de venda, serviços 9000 e locação 9005002 sem ISS, menos devoluções de venda do relatório de compras. Compras incluem somente operações de compra e serviços 8000. Os quatro primeiros dígitos da natureza da coluna L dos relatórios são classificados pela coluna D (OPERAÇÃO) do catálogo; valores seguem Q - Y + AA - AB.',
     'Totais originais dos relatórios e bases selecionadas do cenário estão separados na conferência por natureza.',
     ...financialSourceWarnings(monthlyReports!)
   ];

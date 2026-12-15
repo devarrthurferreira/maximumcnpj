@@ -463,7 +463,11 @@ export async function refreshSimulation(actor: LookupActor, simulationId: string
   // A matching engine label alone is insufficient: an older DIFAL source can
   // retain a positive amount. Verify the frozen calculation locally on the fast
   // path, without loading the financial rows or consulting an external provider.
-  if((!analysis || analysis.currentSimulation.id===original._id) && currentSourceVersions(original) &&
+  // A pre-fix 9005 group may hide a complete 9005002. Only the original
+  // sales rows can distinguish it from other suffixes on explicit refresh.
+  const recheckRentals=original.source?.operationAudit?.natures?.some((row:any)=>
+    row.side==='SALES'&&row.natureCode==='9005'&&row.operation==='NAO_CLASSIFICADA');
+  if(!recheckRentals && (!analysis || analysis.currentSimulation.id===original._id) && currentSourceVersions(original) &&
       planReprocessing(original,original.source,scope().workspaceId).alreadyCurrent){
     await currentAnalysisForRefresh(original,[original._id]);
     return {simulation:original,updated:false,originalId:original._id};

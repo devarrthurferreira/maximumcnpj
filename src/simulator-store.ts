@@ -1,5 +1,5 @@
 import { getGeneration } from './generation-store.ts';
-import { reconciledPurchaseSummary as purchaseSummary } from './purchase-store.ts';
+import { reconciledPurchaseData } from './purchase-store.ts';
 import { PURCHASE_MODE, SALES_MODE, exactCents, exactSignedCents, type ReportPeriod } from './purchase-domain.ts';
 import { AppError, need } from './security.ts';
 import {monthlyProjection, monthlyDifal, MONTHLY_FIELDS} from '../public/simulator-monthly.js';
@@ -9,7 +9,7 @@ import { sameReportCompetences } from './report-competence.ts';
 import {JAN_SEP_POLICY,buildAnalysisPeriod,selectAnalysisPeriod} from '../public/analysis-period.js';
 import {aggregateCommercialComposition} from './simulation-commercial-composition.ts';
 
-type FinancialSummary = Awaited<ReturnType<typeof purchaseSummary>>;
+type FinancialSummary = Awaited<ReturnType<typeof reconciledPurchaseData>>['summary'];
 const FINANCIAL_WARNING_PREFIX='Conferência financeira · ';
 const formatCents=(value:number)=>(value/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 /** Financial inequalities are review notes, never a reason to discard a reconciled source. */
@@ -25,6 +25,10 @@ export function financialSourceWarnings(reports:readonly OperationMonthlyReport[
     if(review&&(review.internal.lines||review.interstate.lines))notes.push(`UF do fornecedor ausente em ${review.internal.lines+review.interstate.lines} compra(s). Estimativa por CFOP para ICMS e antecipação quando aplicáveis. Confira a coluna J.`);
     if(review?.unresolved.lines)notes.push(`${review.unresolved.lines} compra(s) sem dados suficientes para estimar ICMS. Custos preservados. Confira as UFs dos estabelecimentos.`);
     const returnNatures: NatureAudit[]=row.operationAudit?.natures||[];
+    const rental=returnNatures.find(nature=>nature.side==='SALES'&&nature.natureCode==='9005'&&nature.operation==='SERVICO_VENDA');
+    if(rental)notes.push(`Locação 9005002 de ${formatCents(rental.salesCents)} incluída na receita de serviços sem ISS.`);
+    if(returnNatures.some(nature=>nature.side==='SALES'&&nature.natureCode==='9005'&&nature.operation==='NAO_CLASSIFICADA'))
+      notes.push('Confira as saídas 9005 não classificadas. Se o arquivo salvo perdeu o sufixo de 9005002, reimporte as vendas com a natureza completa.');
     const assetSales=returnNatures.find(nature=>nature.side==='SALES'&&nature.natureCode==='5551'&&nature.operation==='OUTRAS');
     if(assetSales)notes.push(`Venda de ativo imobilizado (CFOP 5551, 5551.001 ou 5551.002) de ${formatCents(assetSales.excludedCents)} fora da receita de vendas e serviços. O valor permanece no relatório de saídas.`);
     const purchaseReturns=exactCents(returnNatures
@@ -57,10 +61,11 @@ export async function generationSimulator(id: string, clientId: string, options:
     'Conclua a leitura e a consulta de compras e vendas desta empresa para abrir o simulador.', 409, 'SIMULATOR_INCOMPLETE');
   need(company.purchase.calculationVersion === 'NET_V2' && company.sales.calculationVersion === 'NET_V2',
     'Reimporte compras e vendas com a fórmula Q - Y + AA - AB antes de abrir o simulador. O relatório antigo usa outra base.', 409, 'SIMULATOR_VERSION');
-  const [purchases, sales] = await Promise.all([
-    purchaseSummary(company.purchaseJobId, true, PURCHASE_MODE),
-    purchaseSummary(company.salesJobId, true, SALES_MODE)
+  const [entries, exits] = await Promise.all([
+    reconciledPurchaseData(company.purchaseJobId, true, PURCHASE_MODE),
+    reconciledPurchaseData(company.salesJobId, true, SALES_MODE)
   ]);
+  const purchases=entries.summary, sales=exits.summary;
   for (const [summary, linkedId] of [[purchases, company.purchaseJobId], [sales, company.salesJobId]] as const) {
     need(summary.job._id === linkedId && summary.job.clientId === clientId && summary.job.generationId === id &&
       summary.calculationVersion === 'NET_V2' && summary.job.completedAt,
@@ -70,7 +75,7 @@ export async function generationSimulator(id: string, clientId: string, options:
     try{return buildAnalysisPeriod(purchases.period,sales.period,{includeSingleReportMonths:true});}
     catch(error){throw new AppError(409,'ANALYSIS_PERIOD',error instanceof Error?error.message:'Confira o ano e a cobertura de janeiro a setembro dos relatórios.');}
   })():null;
-  const importedMonthlyReports = await monthlyReportSource(purchases, sales, undefined, undefined, {...options,reviewPurchases:!options.legacyComparison});
+  const importedMonthlyReports = await monthlyReportSource(purchases, sales, undefined, undefined, {...options,reviewPurchases:!options.legacyComparison},[entries, exits]);
   need(importedMonthlyReports, 'Os relatórios não conservam as competências da coluna H. Reimporte compras e vendas para aplicar as naturezas por mês; o histórico permanece disponível.',409,'SIMULATION_MONTHS');
   const importedOperationAudit=aggregateOperationAudit(importedMonthlyReports);
   need(importedOperationAudit.reportSalesCents===sales.totals.totalCents&&importedOperationAudit.reportPurchasesCents===purchases.totals.totalCents,
@@ -116,7 +121,7 @@ export async function generationSimulator(id: string, clientId: string, options:
   }
   if (classification.purchases.nonCnpjCount) warnings.push(analysisPeriod?'A composição de compras separa CPF e outros documentos. O motor preserva o agrupamento gerencial de documentos não consultáveis, com os subtotais identificados para conferência.':'As compras de CPF e outros documentos não consultáveis estão em Compras de empresas fora do Simples, com subtotal disponível para conferência.');
   if (classification.sales.otherDocumentsCount) warnings.push('As vendas com CNO, documentos inválidos ou ausentes estão em Vendas Não Optantes SN. Vendas identificadas como CPF têm campo próprio.');
-  warnings.push('Receita: somente operações de venda do catálogo na coluna D, menos devoluções de venda identificadas no relatório de compras. Compras: somente operações de compra e serviços de natureza 8000. A classificação usa os quatro primeiros dígitos; a base monetária permanece Q - Y + AA - AB.');
+  warnings.push('Receita: vendas e serviços do catálogo e locação 9005002, menos devoluções de venda identificadas no relatório de compras. Compras: somente operações de compra e serviços de natureza 8000. A classificação usa os quatro primeiros dígitos; a base monetária permanece Q - Y + AA - AB.');
   if (operationAudit.salesReturnsCents) warnings.push('As devoluções de venda do relatório de compras foram abatidas da receita na competência da coluna H, preservando o enquadramento consultado de cada documento.');
   if (operationAudit.excludedSalesCents || operationAudit.excludedPurchaseCents) warnings.push('Operações fora das naturezas elegíveis foram excluídas das bases do cenário e permanecem detalhadas na conferência por natureza, junto aos totais originais dos relatórios.');
   if (operationAudit.unknownSalesLines || operationAudit.unknownPurchaseLines) warnings.push(`${operationAudit.unknownSalesLines + operationAudit.unknownPurchaseLines} linhas possuem natureza não cadastrada. Esses valores não entraram nas bases; revise as naturezas indicadas na conferência.`);

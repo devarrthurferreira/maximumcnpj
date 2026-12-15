@@ -122,6 +122,49 @@ test('Recálculo reconstrói serviços, devoluções e DIFAL sobre linhas congel
       tampered.source.importedOperationAudit!.natures.find(row=>row.natureCode==='5551')!.salesCents++;
       await assert.rejects(rebuildSimulationSource(tampered),(error:any)=>error.code==='REPROCESS_SOURCE');
     });
+    await t.test('recupera 9005002 nas vendas originais sem alterar a classificação arquivada',async()=>{
+      const generationId=(await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId],requiredReports:['PURCHASES','SALES']}))._id;
+      const p=(await attachGenerationPurchase(actor,generationId,{importId:randomUUID(),clientId,fileName:'entradas.csv',expectedRows:1,issuerUf:'MG'})).job;
+      await uploadLookup(actor,p._id,{offset:0,rows:[line(9000,'12345678900','1102')]});
+      await finalizeLookup(actor,p._id);
+      const s=(await attachGenerationSale(actor,generationId,{importId:randomUUID(),clientId,fileName:'saidas.csv',expectedRows:2,issuerUf:'MG'})).job;
+      await uploadLookup(actor,s._id,{offset:0,rows:[
+        line(3373202,'12345678900','9000'),{...line(13518596,'12345678900','9005'),rawNatureCode:'9005002'}
+      ]});
+      await finalizeLookup(actor,s._id);
+      const fresh=await generationSimulator(generationId,clientId,{periodPolicy:JAN_SEP_POLICY});
+      assert.equal(fresh.fields.serviceRevenueCents,16891798);
+      assert.equal(fresh.monthlyReports[0].issExemptRentalCents,13518596);
+      assert.equal(fresh.sales.servicesTotalCents,16891798);
+      const lines=await collection('purchaseLines'),query=scope({jobId:s._id,index:1});
+      await lines.updateOne(query,{$set:{issExemptRental:false,operation:'OUTRAS',natureOperation:'NAO_CLASSIFICADA'}});
+      const archived=await lines.findOne(query);
+      const salesSummary=await purchaseSummary(s._id,true,SALES_MODE);
+      assert.equal(salesSummary.revenueReconciliation.revenueAfterReturnsCents,16891798);
+      assert.equal(salesSummary.servicesTotalCents,3373202,'O saldo original da importação V1 é imutável');
+      const current=await generationSimulator(generationId,clientId,{periodPolicy:JAN_SEP_POLICY});
+      const months=await monthlyReportSource(await purchaseSummary(p._id),salesSummary,undefined,'MG',
+        {periodPolicy:JAN_SEP_POLICY,legacyRentalSales:true});
+      assert.ok(months);
+      const source=selectAnalysisSourceMonths({...current,monthlyReports:months,importedOperationAudit:aggregateOperationAudit(months)},['2026-08']);
+      assert.equal(source.sales.selectedTotalCents,3373202);
+      const snapshot={_id:randomUUID(),appVersion:'0.76.0',generationId,clientId,company:source.company,source,
+        analysisPeriod:source.analysisPeriod,reportMonths:1,reportPeriod:source.period};
+      const before=structuredClone(snapshot),rebuilt=await rebuildSimulationSource(snapshot);
+      assert.deepEqual(snapshot,before);
+      assert.deepEqual(await lines.findOne(query),archived);
+      assert.equal(rebuilt.sales.selectedTotalCents,16891798);
+      assert.equal(rebuilt.reprocessingSource.salesBalanceChangeCents,13518596);
+      assert.equal(rebuilt.reprocessingSource.reclassifiedLines,1);
+      assert.deepEqual(rebuilt.monthlyReports,fresh.monthlyReports);
+      assert.deepEqual(rebuilt.commercialComposition,fresh.commercialComposition);
+      const next=await rebuildSimulationSource({...snapshot,source:rebuilt});
+      assert.equal(next.reprocessingSource.salesBalanceChangeCents,0);
+      assert.equal(next.sales.selectedTotalCents,16891798);
+      const tampered=structuredClone(snapshot);
+      tampered.source.importedOperationAudit!.natures.find(row=>row.natureCode==='9005')!.excludedCents++;
+      await assert.rejects(rebuildSimulationSource(tampered),(error:any)=>error.code==='REPROCESS_SOURCE');
+    });
     await t.test('reconstrói receita negativa e alertas sem alterar os relatórios ou consultar novamente',async()=>{
       const negativeGeneration=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId]});
       const negativePurchases=(await attachGenerationPurchase(actor,negativeGeneration._id,{importId:randomUUID(),clientId,fileName:'compras-devolucoes-sinteticas.csv',expectedRows:2,issuerUf:'MG'})).job;

@@ -22,16 +22,22 @@ operations.set('9000','SERVICO_VENDA');
 export function normalizeOperationNature(value: unknown): string {
   return String(value ?? '').replace(/\D/g,'').slice(0,4);
 }
-/** Strict ISS exclusion for pure movable-property rental nature codes. Never exclude sibling 9000 service codes. */
+/** Unlike the 9000 service family, 9005 alone does not identify a rental. */
+export function isRental9005002(value: unknown): boolean {
+  return /^(?:9005002|9005\.002|9\.005\.002)$/.test(String(value ?? '').trim());
+}
+/** Strict ISS exclusion for pure movable-property rental nature codes. Never exclude sibling service codes. */
 export function isIssExemptRentalNature(value: unknown): boolean {
-  return /^90005(?:\.(?:001|002))?$/.test(String(value ?? '').trim());
+  return isRental9005002(value) || /^90005(?:\.(?:001|002))?$/.test(String(value ?? '').trim());
 }
 export function classifyOperationNature(value: unknown): CatalogOperation {
+  if (isRental9005002(value)) return 'SERVICO_VENDA';
   return operations.get(normalizeOperationNature(value)) ?? 'NAO_CLASSIFICADA';
 }
 /** Preserve the import catalogue for validation. Only the managerial sales base excludes these asset sales.
  * The legacy path is used solely to verify evidence captured before this exclusion. */
-export function classifySalesNature(value: unknown, legacyAssetSales = false): CatalogOperation {
+export function classifySalesNature(value: unknown, legacyAssetSales = false, legacyRentalSales = false): CatalogOperation {
+  if (legacyRentalSales && isRental9005002(value)) return 'NAO_CLASSIFICADA';
   if (!legacyAssetSales && /^5\.?551(?:\.?00[12])?$/.test(String(value ?? '').trim())) return 'OUTRAS';
   return classifyOperationNature(value);
 }

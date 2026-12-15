@@ -14,12 +14,13 @@ function clock(t){
   return timers;
 }
 
-test('somente POST de leitura recebe 285 s; consultas, preparação e PATCH mantêm 55 s',async t=>{
+test('transporte aplica os prazos de leitura de PDF, conferência fiscal e consultas leves',async t=>{
   const timers=clock(t),calls=[];
   t.mock.method(globalThis,'fetch',async(path,options)=>{calls.push({path,options});return Response.json({confirmed:true});});
   for(const [path,method,expected] of [[reading,'POST',285000],[reading,'post',285000],[reading,'GET',55000],
     ['/api/v4/simples-documents','POST',55000],[document+'/process-urls','POST',55000],
-    [document+'/status','GET',55000],['/api/v4/analyses/'+clientId+'/fiscal','PATCH',55000],['/api/simples-other','POST',55000]]){
+    [document+'/status','GET',55000],['/api/v4/analyses/'+clientId+'/fiscal','PATCH',310000],
+    ['/api/v4/analyses/'+clientId+'/accounting','PATCH',55000],['/api/simples-other','POST',55000]]){
     const body=method==='GET'?undefined:{documentId};
     assert.deepEqual(await analysisRequest(path,{method,body}),{confirmed:true});
     assert.equal(timers.at(-1).delay,expected,path+' '+method);
@@ -27,7 +28,7 @@ test('somente POST de leitura recebe 285 s; consultas, preparação e PATCH mant
     assert.equal(calls.at(-1).options.credentials,'same-origin');
     assert.equal(calls.at(-1).options.body,body===undefined?undefined:JSON.stringify(body));
   }
-  assert.equal(calls.length,8,'O transporte não repete mutações nem consultas globalmente.');
+  assert.equal(calls.length,9,'O transporte não repete mutações nem consultas globalmente.');
 });
 
 test('falha não JSON da função mostra contexto, código seguro e nenhuma URL ou HTML',async t=>{
@@ -126,4 +127,21 @@ test('identificadores de diagnóstico aceitam somente UUID ou identificador rest
   for(const invalid of [null,{},'', '<svg/onload=1>', 'https://example.test/key', 'Bearer secret', 'x'.repeat(300), 'iad1::x\nsecret']){
     assert.equal(safeAnalysisRequestId(invalid),null);
   }
+});
+
+test('falha de rede da DRE identifica a etapa sem repetir gravações ou expor corpo bruto',async t=>{
+  const path='/api/v4/analyses/'+clientId;
+  const fetch=t.mock.method(globalThis,'fetch',async()=>{throw new TypeError('Failed to fetch private-data');});
+  for(const [suffix,method,expected] of [['?includeSource=1','GET',/carregar a análise/],['/prepare-dre','POST',/conclusão do Contábil/],['/generate?summary=1','POST',/última DRE salva/]]){
+    await assert.rejects(analysisRequest(path+suffix,{method}),error=>{
+      assert.equal(error.code,'NETWORK_ERROR');
+      assert.match(error.message,expected);assert.doesNotMatch(error.message,/private-data/);return true;
+    });
+  }
+  fetch.mock.mockImplementation(async()=>new Response('FUNCTION_INVOCATION_TIMEOUT private-data',{status:504,headers:{'X-Request-Id':requestId}}));
+  await assert.rejects(analysisRequest(path+'/generate?summary=1',{method:'POST'}),error=>{
+    assert.equal(error.status,504);assert.equal(error.requestId,requestId);assert.equal(error.retryable,false);
+    assert.match(error.message,/última DRE salva/);assert.doesNotMatch(error.message,/private-data/);return true;
+  });
+  assert.equal(fetch.mock.callCount(),4);
 });

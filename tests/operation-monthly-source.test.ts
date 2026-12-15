@@ -295,3 +295,57 @@ test('mantém os critérios de optante, CPF e serviços e destaca o que não pud
   assert.deepEqual(valid.month,valid.original);
   assert(!valid.warnings.some((code:string)=>code.startsWith('icms-purchase-')));
 });
+
+test('9005002 recupera a receita original sem elevar o ISS nos quatro regimes',()=>{
+  const purchases=report([row('1102',0)]);
+  const service=row('9000',3373202,{rawNatureCode:'9000.001',issExemptRental:false});
+  const rental=row('9005',13518596,{rawNatureCode:'9005002',operation:'OUTRAS',natureOperation:'NAO_CLASSIFICADA',issExemptRental:false});
+  const options={periodPolicy:JAN_SEP_POLICY};
+  const mixed=report([service,rental]),before=structuredClone(mixed);
+  const legacy=selectOperationMonths(purchases,mixed,'MG','MG',{...options,legacyRentalSales:true})![0];
+  assert.equal(legacy.fields.serviceRevenueCents,3373202);
+  assert.equal(legacy.operationAudit.excludedSalesCents,13518596);
+  assert.equal(legacy.commercialComposition!.revenue.totalCents,3373202);
+  const [month]=selectOperationMonths(purchases,mixed,'MG','MG',options)!;
+  assert.deepEqual(mixed,before);
+  assert.equal(month.fields.serviceRevenueCents,16891798);
+  assert.equal(month.issExemptRentalCents,13518596);
+  assert.equal(month.operationAudit.excludedSalesCents,0);
+  assert.equal(month.operationAudit.reportSalesCents,16891798);
+  assert.equal(month.operationAudit.serviceSalesCents,16891798);
+  assert.equal(month.icmsOperations.sales.totalBaseCents,0);
+  assert.equal(month.commercialComposition!.revenue.totalCents,16891798);
+  assert.equal(buildSimulationRbt12Schedule(null,[month]).rows[0].rbt12Cents,16891798);
+  const fresh=selectOperationMonths(purchases,report([service,row('9005',13518596,{rawNatureCode:'9005.002',issExemptRental:true})]),'MG','MG',options)![0];
+  assert.deepEqual(fresh,month);
+  const onlyRental=selectOperationMonths(purchases,report([row('9005002',13518596)]),'MG','MG',options)![0];
+  for(const icmsOutside of [false,true]){
+    const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:100000,icmsOutside,
+      values:{salesRevenue:0,serviceRevenue:0,simplePurchases:0,regularPurchases:0,salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0}};
+    const run=(reportMonth:typeof month)=>calculateMonthlySimulation(draft,[reportMonth],[baselineMonth(reportMonth)],'synthetic-rental').result;
+    const result=run(month),control=run(legacy),pureRental=run(onlyRental);
+    assert.equal(result.annualRevenue,168917.98);
+    assert.equal(result.monthlyResults[0].engineInput.issExemptRentalRevenue,135185.96);
+    assert.deepEqual(result.regimes.map(item=>item.id),['pure','hybrid','presumed','actual']);
+    for(const [index,regime] of result.regimes.entries()){
+      assert.equal(regime.available,true);
+      assert.equal(regime.dre.services,168917.98);
+      assert.equal(regime.dre.revenue,168917.98);
+      assert.equal(regime.dre.iss,control.regimes[index].dre.iss);
+      assert.equal(pureRental.regimes[index].dre.iss,0);
+      if(regime.id!=='pure')assert.ok(regime.dre.cbsDebit<control.regimes[index].dre.cbsDebit);
+    }
+  }
+});
+
+test('código 9005 incompleto e vizinhos não autorizam isenção por texto ou marcador',()=>{
+  const purchases=report([row('1102',0),row('9005',100,{rawNatureCode:'9005002',issExemptRental:false})]);
+  const sales=report([row('9005',100,{description:'LOCAÇÃO'}),row('9005',200,{rawNatureCode:'9005.003'})]);
+  const [month]=selectOperationMonths(purchases,sales,'MG')!;
+  assert.equal(month.fields.serviceRevenueCents,0);
+  assert.equal(month.issExemptRentalCents,0);
+  assert.equal(month.operationAudit.excludedSalesCents,300);
+  assert.equal(month.operationAudit.excludedPurchaseCents,100);
+  assert.throws(()=>selectOperationMonths(purchases,report([row('9005',100,{issExemptRental:true})]),'MG'),/locação/);
+  assert.throws(()=>selectOperationMonths(purchases,report([row('9000',100,{rawNatureCode:'9005002'})]),'MG'),/diverge/);
+});

@@ -25,7 +25,10 @@ test('DRE e OCR têm rotas dedicadas antes da função Node principal',()=>{
  assert.deepEqual(config.rewrites,[
    {source:'/api/reports',destination:'/api/reports'},{source:'/api/simples',destination:'/api/simples'},
    {source:'/api/v4/analyses/:id([a-f0-9-]{36})',destination:'/api/dre'},
-   {source:'/api/v4/analyses/:id([a-f0-9-]{36})/:operation(generate|prepare-dre)',destination:'/api/dre'},
+   {source:'/api/v4/analyses/:id([a-f0-9-]{36})/:operation(generate|prepare-dre|fiscal)',destination:'/api/dre'},
+   {source:'/api/v4/analyses/:id([a-f0-9-]{36})/fiscal/import',destination:'/api/dre'},
+   {source:'/api/v4/analyses/cleanup-versions',destination:'/api/dre'},
+   {source:'/api/v4/simulations',destination:'/api/dre'},
    {source:'/api/v4/simulations/:id([a-f0-9-]{36})/refresh',destination:'/api/dre'},
    {source:'/api/v4/simulations/reprocess',destination:'/api/dre'},
    {source:'/api/:path*',destination:'/api'}]);
@@ -46,6 +49,8 @@ test('a emissão e o recálculo têm prazo compatível com a hospedagem e as tra
   const id='12345678-1234-1234-1234-123456789abc', analysis='/api/v4/analyses/'+id;
   for (const [path,method] of [[analysis,'GET'],[analysis+'?includeSource=1','GET'],
     [analysis+'/generate?summary=1','POST'],[analysis+'/prepare-dre','POST'],
+    [analysis+'/fiscal?summary=1','PATCH'],[analysis+'/fiscal/import','POST'],
+    ['/api/v4/analyses/cleanup-versions','POST'],['/api/v4/simulations','POST'],
     ['/api/v4/simulations/'+id+'/refresh','POST'],['/api/v4/simulations/reprocess','POST']]) {
     assert.equal(requestTimeoutMs(path,method),DRE_REQUEST_MS);
   }

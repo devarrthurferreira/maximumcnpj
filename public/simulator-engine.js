@@ -793,7 +793,7 @@ export function calculateTax(rawInput) {
     const regularMonthlyIss = serviceIssOutsideDas(input, taxableTaxExclusiveServices);
     const regularAnnualIss = roundedCents(regularMonthlyIss) * MONTHS / 100;
     const pureAnnualIss = roundedCents(mul(decimal(taxableServiceMonthly),decimal(input.rates.iss))) * MONTHS / 100;
-    if(rentalMonthly>0)add('iss.rentalExempt','ISS e locações','Locações de bens móveis sem ISS','Naturezas 90005, 90005.001 e 90005.002: ISS não incidente; no Simples, Anexo III deduzida a parcela do ISS (Resolução CGSN 140/2018).',rentalMonthly*MONTHS);
+    if(rentalMonthly>0)add('iss.rentalExempt','ISS e locações','Locações de bens móveis sem ISS','Naturezas 90005, 90005.001, 90005.002 e 9005002: ISS não incidente; no Simples, Anexo III deduzida a parcela do ISS (Resolução CGSN 140/2018).',rentalMonthly*MONTHS);
     const regularPayroll = roundedCents(mul(decimal(input.salaries),decimal(input.rates.payroll))) * MONTHS / 100;
     const simplePayroll = roundedCents(decimal(input.extraPayroll)) * MONTHS / 100;
     add('payroll.regular', 'Tributos e encargos', 'Encargos anuais LP/LR', `${currency(annual.salaries)} de salários × ${percent(input.rates.payroll)}`, regularPayroll);

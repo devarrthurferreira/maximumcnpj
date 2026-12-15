@@ -175,12 +175,12 @@ test('Abrir a DRE de Simples com DIFAL histórico conserva a versão salva e os 
   const original=await api(page.request,baseURL!,'GET','/api/v4/simulations/'+legacy._id),sources=await freezeSources(analysisWorkspace,analysis,legacy);
   const requests:string[]=[];page.on('request',request=>{if(request.url().endsWith('/refresh'))requests.push(request.method());});
   await page.goto('/analyses.html?id='+analysis.id);
-  const opening=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/v4/simulations/'+legacy._id+'/refresh');
+  const opening=page.waitForResponse(response=>response.url().endsWith('/api/v4/simulations/'+legacy._id+'?current=1'));
   await page.locator('#analysis-generation a[href*="current=1"]').click();
   const response=await opening;expect(response.ok(),await response.text()).toBe(true);
   const reviewed=await response.json();
-  expect(reviewed.openStatus).toBe('SAVED');expect(reviewed.updated).toBe(false);
-  expect(reviewed.simulation).toEqual(original);
+  expect(response.request().method()).toBe('GET');
+  expect(reviewed).toEqual({...original,verifiedPublicationId:legacy._id});
   await expect(page.locator('#simulation-snapshot')).toBeVisible();
   const taxAmounts=page.locator('#tax-demonstrativo > .dre-tax-table [data-dre-row="difal"] td .dre-amount');
   const captured=original.result.regimes.map((regime:any)=>(-regime.dre.difal).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' '));
@@ -192,7 +192,7 @@ test('Abrir a DRE de Simples com DIFAL histórico conserva a versão salva e os 
   await page.goto('/simulator.html?simulation='+legacy._id+'&historical=1');
   await expect(page.locator('[data-simulation-revision="historical"]')).toContainText('Versão histórica');
   await expect(taxAmounts).toHaveText(captured);
-  expect(requests).toEqual(['POST']);
+  expect(requests).toEqual([]);
   expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+legacy._id)).toEqual(original);
   expect(await freezeSources(analysisWorkspace,analysis,legacy)).toEqual(sources);
   expect(errors).toEqual([]);
@@ -220,19 +220,22 @@ async function generateByApi(request:APIRequestContext,baseURL:string,analysis:a
   return api(request,baseURL,'POST','/api/v4/analyses/'+analysis.id+'/generate',{requestId:randomUUID(),expectedRevision:analysis.revision});
 }
 function expectDifal(snapshot:any,enabled:boolean){
-  expect(snapshot.result.regimes.map((row:any)=>row.id)).toEqual(['pure','hybrid']);
+  const comparison=['pure','hybrid','presumed','actual'];
+  expect(snapshot.result.regimes.map((row:any)=>row.id)).toEqual(comparison);
   expect(snapshot.result.annualRevenue).toBe(3000);
   for(const regime of snapshot.result.regimes){
     expect(regime.available).toBe(true);
     expect(Math.round(regime.dre.difal*100)).toBe(0);
-    expect(Math.round(regime.dre.icmsAnticipation*100)).toBe(enabled?-8_784:0);
+    expect(Math.round(regime.dre.icmsAnticipation*100)).toBe(enabled&&selection.selected.includes(regime.id)?-8_784:0);
   }
-  expect(snapshot.result.monthlyResults.map((month:any)=>month.result.regimes.map((row:any)=>[
-    Math.round(row.dre.difal*100),Math.round(row.dre.icmsAnticipation*100)
-  ]))).toEqual([
-    ...(enabled?[[[0,-3_660],[0,-3_660]],[[0,-5_124],[0,-5_124]]]:[[[0,0],[0,0]],[[0,0],[0,0]]]),
-    ...Array.from({length:7},()=>[[0,0],[0,0]])
-  ]);
+  expect(snapshot.result.monthlyResults).toHaveLength(9);
+  for(const [index,month] of snapshot.result.monthlyResults.entries()){
+    const anticipation=enabled?([-3_660,-5_124][index]??0):0;
+    expect(month.result.regimes.map((row:any)=>row.id)).toEqual(comparison);
+    expect(month.result.regimes.map((row:any)=>[
+      Math.round(row.dre.difal*100),Math.round(row.dre.icmsAnticipation*100)
+    ])).toEqual([[0,anticipation],[0,anticipation],[0,0],[0,0]]);
+  }
 }
 async function fullDre(page:Page){
   const host=page.locator('#dre-demonstrativo');
@@ -243,10 +246,10 @@ async function expectZeroDre(page:Page){
   const taxes=page.locator('#tax-demonstrativo');
   for(const key of ['difal','icmsAnticipation']){
     const cells=taxes.locator('[data-dre-row="'+key+'"] td');
-    await expect(cells).toHaveCount(2);for(const cell of await cells.all())await expect(cell).toHaveText('R$ 0,00');
+    await expect(cells).toHaveCount(4);for(const cell of await cells.all())await expect(cell).toHaveText('R$ 0,00');
   }
   const monthly=await readDreMonthlyCsv(page);
-  for(const regime of ['Simples Puro','Simples Híbrido'])for(const label of ['DIFAL','Antecipação de ICMS'])
+  for(const regime of ['Simples Puro','Simples Híbrido','Lucro Presumido','Lucro Real'])for(const label of ['DIFAL','Antecipação de ICMS'])
     expect(dreMonthlyValues(monthly,regime,label,'Impostos')).toEqual(Array(10).fill('0,00'));
   await expectConsolidatedDre(page);
 }
@@ -307,7 +310,7 @@ test('DIFAL exige Sim ou Não e a escolha persiste na DRE, CSV e nova sessão se
   expect(excluded._id).not.toBe(included._id);expect(excluded.parentSimulationId).toBe(included._id);
   for(const regime of excluded.result.regimes){
     const previous=included.result.regimes.find((row:any)=>row.id===regime.id);
-    expect(Math.round((regime.dre.netProfit-previous.dre.netProfit)*100)).toBe(8_784);
+    expect(Math.round((regime.dre.netProfit-previous.dre.netProfit)*100)).toBe(selection.selected.includes(regime.id)?8_784:0);
   }
   await expectZeroDre(page);
   const downloading=page.waitForEvent('download');await page.locator('#export-dre-csv').click();
@@ -315,11 +318,12 @@ test('DIFAL exige Sim ou Não e a escolha persiste na DRE, CSV e nova sessão se
   const stream=await download.createReadStream();let csv='';for await(const chunk of stream!)csv+=chunk;
   const rows=csvParse(csv,';');
   for(const label of ['DIFAL','Antecipação de ICMS']){
-    const annual=rows.filter(row=>row[2]===label);expect(annual).toHaveLength(1);expect(annual[0].slice(5,7)).toEqual(['0,00','0,00']);
-    const monthly=rows.filter(row=>row[3]===label);expect(monthly).toHaveLength(2);
+    const annual=rows.filter(row=>row[2]===label);expect(annual).toHaveLength(1);expect(annual[0].slice(5,9)).toEqual(Array(4).fill('0,00'));
+    const monthly=rows.filter(row=>row[3]===label);expect(monthly).toHaveLength(4);
     for(const row of monthly){expect(row.slice(6,15)).toEqual(Array(9).fill('0,00'));expect(row[15]).toBe('0,00');}
   }
-  expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+included._id)).toEqual(included);
+  expect((await page.request.get('/api/v4/simulations/'+included._id)).status()).toBe(404);
+  expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+excluded._id)).toEqual(excluded);
   expect(await freezeSources(analysisWorkspace,analysis,included)).toEqual(sources);
   expect(excluded.source).toEqual(included.source);
   await page.screenshot({path:info.outputPath('analysis-difal-excluded-dre.png'),fullPage:true});
@@ -356,7 +360,8 @@ test('Excluir análise exige confirmação e permissão, preserva documentos e p
   expect(simulationIds[0]).not.toBe(simulationIds[1]);expect(second.simulation.parentSimulationId).toBe(simulationIds[0]);
   const sources=await freezeSources(analysisWorkspace,analysis,second.simulation);
   expect(sources.jobs).toHaveLength(2);expect(sources.lines).toHaveLength(18);
-  expect((await api(page.request,baseURL!,'GET','/api/v4/analyses/'+id+'/versions')).items.map((row:any)=>row._id).sort()).toEqual([...simulationIds].sort());
+  expect((await api(page.request,baseURL!,'GET','/api/v4/analyses/'+id+'/versions')).items.map((row:any)=>row._id)).toEqual([second.simulation._id]);
+  expect((await page.request.get('/api/v4/simulations/'+simulationIds[0])).status()).toBe(404);
 
   const readOnly=await browser.newContext({baseURL});
   try{
@@ -382,7 +387,7 @@ test('Excluir análise exige confirmação e permissão, preserva documentos e p
   }
   expect(removals).toEqual([]);
   expect((await api(page.request,baseURL!,'GET','/api/v4/analyses/'+id)).analysis).toEqual(analysis);
-  expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+simulationIds[0])).toEqual(first.simulation);
+  expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+simulationIds[1])).toEqual(second.simulation);
   await opener.click();
   const staleRevision=analysis.revision,concurrent=await browser.newContext({baseURL});
   try{
@@ -397,7 +402,7 @@ test('Excluir análise exige confirmação e permissão, preserva documentos e p
   await expect(page.locator('#analysis-delete-cancel')).toBeFocused();
   expect(removals).toEqual([{path:'/api/v4/analyses/'+id,body:{expectedRevision:staleRevision,confirmed:true}}]);
   expect((await api(page.request,baseURL!,'GET','/api/v4/analyses/'+id)).analysis).toEqual(analysis);
-  expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+simulationIds[0])).toEqual(first.simulation);
+  expect((await page.request.get('/api/v4/simulations/'+simulationIds[0])).status()).toBe(404);
   expect(await api(page.request,baseURL!,'GET','/api/v4/simulations/'+simulationIds[1])).toEqual(second.simulation);
   expect(await freezeSources(analysisWorkspace,analysis,second.simulation)).toEqual(sources);
   // A conflict cannot silently adopt the new revision or retry deletion.

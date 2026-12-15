@@ -196,3 +196,13 @@ test('abrir a última DRE pode seguir outra versão já publicada sem solicitar 
   await expect(page).toHaveURL(new RegExp(pair.corrected._id+'&current=1&analysis='+analysisId));
   expect(writes(api.requests)).toHaveLength(1);expect(api.errors).toEqual([]);
 });
+
+test('GET da publicação confirmada abre a DRE sem baixar novamente o mesmo resultado',async({page})=>{
+  const pair=snapshots();
+  pair.corrected.verifiedPublicationId=pair.corrected._id;
+  const api=await mockApi(page,pair);
+  await page.goto(savedUrl(pair.corrected._id,'current'));
+  await expectStatement(page,pair.corrected);
+  expect(api.requests.filter(r=>r.path.startsWith('/api/v4/')).map(r=>r.path)).toEqual(['/api/v4/simulations/'+pair.corrected._id+'?current=1']);
+  expect(api.errors).toEqual([]);
+});

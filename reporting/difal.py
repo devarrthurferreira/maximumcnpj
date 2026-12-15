@@ -44,7 +44,7 @@ def sales_operation(nature_code, description, version=DIFAL_VERSION):
         # Column D of the supplied nature catalog controls the operation. Product
         # descriptions neither include an unknown code nor exclude a catalog sale.
         return {'VENDA': 'VENDA', 'SERVICO_VENDA': 'SERVICO',
-                'DEVOLUCAO_COMPRA': 'DEVOLUCAO'}.get(classify_operation_nature(code), 'OUTRAS')
+                'DEVOLUCAO_COMPRA': 'DEVOLUCAO'}.get(classify_operation_nature(nature_code), 'OUTRAS')
     if code == '9000':
         return 'SERVICO'
     if code in OTHER_CFOPS:
