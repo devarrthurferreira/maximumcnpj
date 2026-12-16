@@ -170,6 +170,9 @@ def render_final_pdf(model, letterhead):
     if assessment.get('method') == JAN_SEP_METHOD and any(r['id'] in ('presumed', 'actual') for r in regimes):
         captions.append(styled_text('IRPJ e CSLL usam o acumulado das competências disponíveis de janeiro a setembro. '
                                     'Esta simulação gerencial não substitui a apuração fiscal trimestral.', 7.2, color=MUTED))
+    if 'presumed-partial-history' in warning_codes and any(r['id'] == 'presumed' for r in regimes):
+        captions.append(styled_text('Lucro Presumido estimado. O limite considera apenas o saldo comprovado dos '
+                                    'trimestres anteriores. Confira os meses ausentes.', 7.2, True, BURGUNDY))
     real = next((r['dre'] for r in regimes if r['id'] == 'actual' and r.get('available') is True), None)
     if real and real.get('revenue', 0) > 0 and all(real.get(key) == 0 for key in (
             'salaries', 'benefits', 'payroll', 'administrative', 'rent', 'cards')):

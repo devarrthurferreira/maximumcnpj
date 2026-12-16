@@ -499,6 +499,29 @@ def _verify_jan_sep_bases(periods, regime_id, rates, bases, provision):
     return len(months) == 9
 
 
+def _verify_partial_limits(periods):
+    """Cross-check the provisional limit without treating a missing balance as confirmed."""
+    limit, carry, previous, gap = Fraction(1250000), Fraction(0), 0, False
+    for period in periods:
+        if previous + 1 != period['quarter']:
+            gap, carry = True, Fraction(0)
+        revenue = sum(Fraction(str(row['salesRevenue'])) + Fraction(str(row['serviceRevenue'])) for row in period['inputs'])
+        lc, allowance = period['lc224'], limit + carry
+        if gap and revenue > limit:
+            estimate = lc.get('estimate')
+            _income_require(isinstance(estimate, dict) and estimate.get('method') == 'JAN_SEP_MINIMUM_CARRY_V1'
+                            and lc.get('priorHistoryComplete') is False and not period['closure']['available']
+                            and all(key in lc and lc[key] is None for key in ('carryIn', 'carryOut', 'allowance'))
+                            and irpj_close(estimate.get('minimumCarry'), float(carry))
+                            and irpj_close(estimate.get('minimumAllowance'), float(allowance))
+                            and _income_fraction(lc.get('exactExcessRevenue')) == max(0, revenue - allowance))
+        else:
+            _income_require('estimate' not in lc)
+        previous = period['quarter']
+        gap = gap or not period['complete']
+        carry = max(0, allowance - max(0, revenue)) if period['complete'] else Fraction(0)
+
+
 def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, rates, basis,
                        real_annual_loss_zero=False, lc239=False, jan_sep=False):
     _income_require(isinstance(assessment, dict))
@@ -517,6 +540,8 @@ def _income_assessment(assessment, regime_id, scenario_year, inputs_by_month, ra
     _income_require(isinstance(bases, dict))
     provision = _income_amounts(assessment.get('provision'))
     if jan_sep:
+        if lc239 and regime_id == 'presumed':
+            _verify_partial_limits(periods)
         complete = _verify_jan_sep_bases(periods, regime_id, rates, bases, provision)
         all_closed = complete
     else:
@@ -1390,7 +1415,8 @@ class DreModel:
                                         'rbt12-source', 'estimated-rbt12', 'difal-estimate', 'difal-partial',
                                         'icms-anticipation', 'icms-anticipation-partial'):
                 continue
-            if 'presumed' not in selected and code in ('presumed-eligibility', 'presumed-limit-reference', 'presumption-increase'):
+            if 'presumed' not in selected and code in ('presumed-eligibility', 'presumed-limit-reference',
+                                                       'presumption-increase', 'presumed-partial-history'):
                 continue
             value = (warning.get('message') or warning.get('text') or warning.get('label') or
                      '. '.join(str(warning.get(key) or '') for key in ('title', 'detail')).strip('. ')) if isinstance(warning, dict) else warning

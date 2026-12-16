@@ -267,6 +267,33 @@ class DrePdfTests(unittest.TestCase):
             with pymupdf.open(stream=render(fixture(variant)), filetype='pdf') as pdf:
                 self.assertNotIn('Despesas operacionais zeradas', normalized(pdf[0].get_text()))
 
+    def test_presumed_partial_history_note_only_follows_visible_estimate(self):
+        from dre_irpj_quarter_test import quarter_fixture
+        from dre_model_test import model
+        saved = quarter_fixture(months=[4, 5, 6, 7, 8, 9], sales=[450000] * 3 + [300000] * 3, rents=[])
+        saved['partialData'] = {'status': 'INCOMPLETE', 'missingSectors': ['accounting'],
+                                'warning': 'Contábil pendente. Despesas zeradas apenas para esta simulação.'}
+        warning = next(w for w in saved['result']['warnings'] if w['code'] == 'presumed-partial-history')
+        validate_dre_snapshot(saved)
+        presumed = next(r for r in saved['result']['regimes'] if r['id'] == 'presumed')
+        self.assertTrue(presumed['available'])
+        caption = 'Lucro Presumido estimado. O limite considera apenas o saldo comprovado dos trimestres anteriores.'
+        for ids in (['pure', 'hybrid', 'presumed', 'actual'], ['presumed'], ['actual']):
+            with self.subTest(ids=ids):
+                content = render(saved, regime_ids=ids)
+                self.verify_document(content)
+                self.assertEqual(any(warning['title'] in note for note in model(saved, regimeIds=ids).warnings()),
+                                 'presumed' in ids)
+                with pymupdf.open(stream=content, filetype='pdf') as document:
+                    taxes = normalized(document[0].get_text())
+                    self.assertIn('DRE sem Contábil', taxes)
+                    self.assertEqual(taxes.count(caption), int('presumed' in ids))
+                    if 'presumed' in ids:
+                        self.assertIn(amount(presumed['totalTaxes']), taxes)
+                        self.assertIn(amount(presumed['dre']['netProfit']), normalized(document[1].get_text()))
+        with pymupdf.open(stream=render(fixture()), filetype='pdf') as document:
+            self.assertNotIn(caption, normalized(document[0].get_text()))
+
     def test_unconfirmed_fiscal_preserves_warning_without_claiming_fiscal_values_are_missing(self):
         for sectors in (['fiscal'], ['fiscal', 'accounting']):
             saved = fixture()

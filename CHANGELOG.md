@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.77.2] - 2026-12-16
+
+- Mantém a comparação gerencial do Lucro Presumido com histórico trimestral parcial. Registra o limite estimado e valida o saldo mínimo demonstrável na tela e nos relatórios, sem confirmar o fechamento fiscal.
+- Mostra a cobertura da DRE, a primeira competência pendente e o motivo. Identifica estimativas na tela, na impressão, no PDF e no CSV. Mantém os demais regimes e as versões anteriores.
+
 ## [0.77.1] - 2026-12-15
 
 - Detalha a prévia da Diretoria por empresa e explica os casos protegidos. Mantém os critérios de limpeza e a mesma verificação da seleção.

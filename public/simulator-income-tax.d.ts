@@ -16,6 +16,7 @@ export type IncomeTaxLc224 = {
   upliftRates?:{irpj:number;csllByMonth:Array<{month:number;rate:number}>;csllEffective:number|null};
   irpjActivityBase?:number;csllActivityBase?:number;applicable:boolean;scenarioYear:number;quarterLimit:number;annualLimit:number;priorHistoryComplete:boolean;
   carryIn:number|null;allowance:number|null;excessRevenue:number|null;exactExcessRevenue?:ExactAmount|null;carryOut:number|null;
+  estimate?:{method:'JAN_SEP_MINIMUM_CARRY_V1';minimumCarry:number;minimumAllowance:number};
   annualAdjustmentApplied:boolean;originalExcessRevenue?:number|null;
 };
 export type IncomeTaxPeriod = {

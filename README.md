@@ -1,4 +1,12 @@
-# Maximum CNPJ · v0.77.1
+# Maximum CNPJ · v0.77.2
+
+## Lucro Presumido com histórico parcial
+
+Na comparação gerencial de janeiro a setembro, um trimestre acima de R$ 1.250.000 com histórico anterior incompleto agora exibe uma estimativa de IRPJ e CSLL. Ao limite próprio soma-se somente o saldo mínimo demonstrável pelos trimestres completos consecutivos depois da última lacuna. Se houver mais saldo, o acréscimo estimado pode ser maior que o devido. Meses ausentes continuam fora do cálculo. O saldo real permanece desconhecido e o fechamento fica pendente.
+
+A tela identifica as competências de fora e o primeiro motivo de um cálculo pendente. A estimativa aparece sinalizada também na impressão, no PDF e no CSV. Confira a cobertura do Fiscal e use **Atualizar e salvar DRE** para recalcular uma análise já emitida. A implantação preserva as DREs publicadas. O método trimestral separado continua exigindo os dados anteriores quando o saldo puder alterar o cálculo.
+
+## v0.77.1
 
 Em **Outros acessos**, a prévia de **Limpar versões antigas** identifica o código da empresa, a quantidade de versões e a data da publicação que será mantida. Mostra o motivo quando a limpeza precisa preservar todas as versões. Cancelar a confirmação mantém o detalhamento na tela sem excluir DREs. A ação administrativa abrange toda a carteira, inclusive quando há filtros na lista.
 

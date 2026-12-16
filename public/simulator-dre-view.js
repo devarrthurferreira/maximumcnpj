@@ -163,7 +163,7 @@ function incomeTaxNote(presentation,columns){
 function managerialReference(presentation,sourceMonth=null,print=false){
   const reference=dreManagerialRbt12(presentation,sourceMonth);
   if(!reference)return '';
-  const period=value=>esc(String(value).split('-').reverse().join('/'));
+  const period=value=>esc(sourcePeriod(value));
   const amount=row=>row.firstBand?'1ª faixa do anexo':Number.isSafeInteger(row.rbt12Cents)?money(row.rbt12Cents/100):'Pendente';
   if(print){
     const detail=reference.rows.filter(row=>row.status!=='CONFIRMED').map(row=>
@@ -330,14 +330,39 @@ function commercialAdjustments(presentation,composition,columns){
   });
   return adjusted?'<p class="dre-commercial-adjustments" role="note">A composição acima pertence aos documentos. Os ajustes manuais estão refletidos na DRE e não redistribuem os valores entre clientes ou fornecedores.</p>':'';
 }
-function statementControls(presentation,{visibleRegimeIds}){
-  const selected=new Set(visibleRegimeIds),last=selected.size===1;
+const sourcePeriod=value=>String(value).split('-').reverse().join('/');
+function pendingRegimes(shown,print=false){
+  return dreRegimeStatuses(shown).filter(regime=>!regime.available).map(regime=>{
+    const first=regime.months.find(group=>!group.available);
+    const month=first?.months[0],reason=first?.status||regime.status;
+    const title=regime.name+(month?' · Primeira pendência em '+sourcePeriod(month):' · Cálculo pendente');
+    const detail=print&&reason.length>180?'Confira os motivos por competência na análise.':reason;
+    if(print)return `<strong>${esc(title)}</strong> ${esc(detail)}`;
+    return `<p class="sim-difal-warning" data-dre-pending-regime="${esc(regime.id)}" role="status"><strong>${esc(title)}</strong><br>${esc(detail)}</p>`;
+  }).join(print?' · ':'');
+}
+function presumedHistoryWarning(shown,print=false){
+  const warning=shown.report?.warnings?.find(item=>item.code==='presumed-partial-history');
+  if(!warning||!shown.regimes.some(regime=>regime.id==='presumed'))return '';
+  if(print)return '<strong data-presumed-partial-history>Lucro Presumido · Estimativa gerencial. O limite trimestral não inclui saldo anterior desconhecido.</strong>';
+  return `<p class="sim-difal-warning" data-presumed-partial-history role="status"><strong>${esc(warning.title)}</strong><br>${esc(warning.detail)}</p>`;
+}
+function statementControls(presentation,shown){
+  const selected=new Set(shown.regimes.map(regime=>regime.id)),last=selected.size===1;
+  const coverage=dreReportCoverage(shown);
+  const months=Number.isInteger(coverage.count)?` · ${coverage.count} de 9 competências`:'';
+  const omitted=coverage.omittedMonths?.length?` Meses fora do cálculo · ${coverage.omittedMonths.map(sourcePeriod).join(', ')}.`:'';
+  const completed=shown.regimes.filter(regime=>regime.available===true).length;
+  const count=presentation.regimes.length,unavailable=selected.size-completed;
+  const summary=unavailable?
+    `${selected.size} de ${count} ${count===1?'coluna':'colunas'} · ${completed} ${completed===1?'cálculo concluído':'cálculos concluídos'} e ${unavailable} ${unavailable===1?'pendente':'pendentes'}`:
+    `${selected.size} de ${count} ${count===1?'regime gerado':'regimes gerados'}`;
   return `<div class="dre-statement-controls"><fieldset class="dre-regime-visibility" aria-describedby="dre-regime-visibility-help"><legend>Regimes dos impostos e da DRE</legend><p id="dre-regime-visibility-help">Marque os regimes que deseja comparar nos impostos e na DRE. Mantenha pelo menos um visível.</p><div class="dre-regime-options">${DRE_REGIME_OPTIONS.map(option=>{
-    const generated=presentation.regimes.find(regime=>regime.id===option.id),checked=selected.has(option.id),pending=generated&&!regimeAvailable(generated);
+    const generated=presentation.regimes.find(regime=>regime.id===option.id),checked=selected.has(option.id),pending=checked&&generated&&!regimeAvailable(generated);
     const disabled=!generated||(checked&&last);
     const state=!generated?'Não gerado nesta versão':pending?'Cálculo pendente':checked?'Visível':'Oculto';
     return `<label class="dre-regime-option${checked?' is-selected':''}${!generated?' is-missing':''}${pending?' is-pending':''}"><input type="checkbox" data-dre-visible-regime="${option.id}" value="${option.id}"${checked?' checked':''}${disabled?' disabled':''}${checked&&last?' title="Mantenha pelo menos um regime visível"':''}><span><strong>${option.name}</strong><small>${state}</small></span></label>`;
-  }).join('')}</div></fieldset><p id="dre-display-status" class="dre-display-status" role="status" aria-live="polite">Exibindo ${selected.size} de ${presentation.regimes.length} ${presentation.regimes.length===1?'regime gerado':'regimes gerados'} · Consolidado de janeiro a setembro.</p></div>`;
+  }).join('')}</div></fieldset><p id="dre-display-status" class="dre-display-status" role="status" aria-live="polite">Exibindo ${summary} · Consolidado de janeiro a setembro${months}.${esc(omitted)}</p></div>`;
 }
 function statementRate(presentation,sourceMonth=null){
   const captured=presentation.taxStatement?.taxRates??presentation.statement?.taxRates;
@@ -362,13 +387,12 @@ function finalPrintDocument(presentation,company,year){
   const columns=presentation.regimes.map(annualColumn);
   const letterhead='<img class="dre-print-letterhead" src="/img/maximum-letterhead.png" alt="" aria-hidden="true">';
   const header=`<header class="dre-final-identification"><h1>Simulador Reforma Tributária</h1><h2>${esc(company.name||'Empresa')}</h2><p>${company.code?'Código '+esc(company.code)+' · ':''}${company.cnpj?'CNPJ '+esc(company.cnpj)+' · ':''}Jan–Set / ${esc(presentation.analysisPeriod.sourceYear)} · Cenário ${esc(year)}</p></header>`;
-  const pending=presentation.regimes.filter(regime=>regime.available!==true).map(regime=>regime.name+': '+(regime.status?.length>180?'Cálculo pendente em uma ou mais competências. Confira os motivos por mês na análise.':regime.status||'Cálculo pendente')).join(' · ');
   const partialWarning=presentation.report?.warnings?.find(item=>item.code==='analysis-partial-sectors');
   return `<section id="dre-print-document" class="sim-dre dre-complete dre-print-document dre-final-print">
     <section class="dre-final-page">
       ${letterhead}${header}<h2>Impostos e indicadores</h2>${statementRate(presentation)}
       ${table({presentation,columns,showPercent:false,rows:presentation.taxStatement.rows,rowContext:'taxes',indicatorLabel:'Impostos'})}
-      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${incomeTaxNote(presentation,columns)} ${actualExpensesWarning(presentation,columns,true)} ${columns.some(column=>column.id==='hybrid')?esc(presentation.taxStatement.hybridBasisNote):''} ${esc(dreReportCoverage(presentation).label)} ${managerialReference(presentation,null,true)} ${esc(pending)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
+      <p class="dre-final-note">${esc(presentation.taxStatement.note)} ${incomeTaxNote(presentation,columns)} ${actualExpensesWarning(presentation,columns,true)} ${columns.some(column=>column.id==='hybrid')?esc(presentation.taxStatement.hybridBasisNote):''} ${esc(dreReportCoverage(presentation).label)} ${managerialReference(presentation,null,true)} ${pendingRegimes(presentation,true)} ${presumedHistoryWarning(presentation,true)} ${partialWarning?`<span data-partial-dre-warning>${esc(partialWarning.title)}: ${esc(partialWarning.detail)}</span>`:''}</p>
       <aside class="dre-revenue-formation">
         <h3>Observações sobre a formação da receita</h3>
         <p>Nos cenários em que a CBS e o IBS são apurados por fora, a simulação mantém o preço final cobrado do cliente. Para encontrar o valor do produto antes desses tributos, utiliza as alíquotas efetivas de venda, já consideradas as reduções do cenário. Essa composição pode alterar as margens e o resultado da DRE.</p>
@@ -388,7 +412,7 @@ function renderJanSepDre({presentation,calendar,year,showPercent=false,reportPer
   const visible=resolveDreVisibleRegimeIds(presentation,visibleRegimeIds),shown=filterDreVisibleRegimes(presentation,visible);
   const columns=shown.regimes.map(annualColumn);
   const composition=shown.commercialComposition,baseLabel=`Jan–Set / ${presentation.analysisPeriod.sourceYear}`;
-  const controls=`${statementControls(presentation,{visibleRegimeIds:visible})}<div class="dre-toolbar dre-report-toolbar">${percentControl(showPercent)}${reportOptions('annual',true)}</div>`;
+  const controls=`${statementControls(presentation,shown)}${pendingRegimes(shown)}${presumedHistoryWarning(shown)}<div class="dre-toolbar dre-report-toolbar">${percentControl(showPercent)}${reportOptions('annual',true)}</div>`;
   return `${taxStatement({presentation:shown,columns,showPercent,screen:true,year,controls})}
     <section class="card sim-dre dre-complete dre-visual dre-fixed-complete" id="dre-demonstrativo" data-dre-visible-count="${visible.length}" data-dre-period="annual" style="--dre-visible-count:${visible.length};--dre-table-min-width:${260+visible.length*165}px"><div class="dre-heading"><div><span class="eyebrow">DEMONSTRAÇÃO DO RESULTADO</span><h2>DRE - Consolidado</h2><p>${esc(baseLabel)}</p></div></div>
     <p class="dre-reading-note">Valores em R$. Deduções negativas e créditos positivos. Percentuais sobre a receita bruta (serviços + vendas) do mesmo período. — indica indisponível. Abra ou recolha os títulos para conferir seus itens.</p>

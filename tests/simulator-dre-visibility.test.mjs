@@ -4,6 +4,7 @@ import {drePdfFixture} from './fixtures/dre-pdf.mjs';
 import {buildDrePresentation} from '../public/simulator-dre.js';
 import {resolveDreVisibleRegimeIds,filterDreVisibleRegimes} from '../public/simulator-dre-visibility.js';
 import {renderAnnualDre,renderCompleteMonthlyDre,renderDrePrintDocument} from '../public/simulator-dre-view.js';
+import {buildDreCsv} from '../public/simulator-dre-export.js';
 
 function fixture(variant='complete'){
   const snapshot=drePdfFixture({variant});
@@ -75,5 +76,57 @@ test('impressão respeita regimes visíveis e consolida somente as competências
   assert.match(html,/3 de 9 competências/);
   assert.equal((row(html,'netProfit').match(/<td /g)||[]).length,1);
   assert(row(html,'irpj').includes((-input.snapshot.result.regimes.find(regime=>regime.id==='actual').dre.irpj).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' ')));
+  assert.deepEqual(input,before);
+});
+
+test('Jan–Set explica a primeira pendência capturada e conta somente os cálculos das colunas visíveis',()=>{
+  const {snapshot,calendar,year}=fixture('partial');
+  const presumed=result=>result.regimes.find(regime=>regime.id==='presumed');
+  Object.assign(presumed(snapshot.result),{available:false,status:'Provisão anterior indisponível.'});
+  Object.assign(presumed(snapshot.result.monthlyResults[1].result),{available:false,status:'Confira <vendas> & devoluções.'});
+  Object.assign(presumed(snapshot.result.monthlyResults[2].result),{available:false,status:'Provisão anterior indisponível.'});
+  const presentation=buildDrePresentation({...snapshot,calendar,reportMonths:snapshot.reportMonths});
+  const input={presentation,calendar,year},before=structuredClone(input);freeze(input);
+  const html=renderAnnualDre(input),top=html.slice(0,html.indexOf('data-tax-row='));
+  assert.match(top,/4 de 4 colunas · 3 cálculos concluídos e 1 pendente/);
+  assert.match(top,/3 de 9 competências\. Meses fora do cálculo · 02\/2025, 04\/2025, 05\/2025, 06\/2025, 07\/2025, 08\/2025/);
+  assert.match(top,/data-dre-pending-regime="presumed"[^>]*><strong>Lucro Presumido · Primeira pendência em 03\/2025/);
+  assert.match(top,/Confira &lt;vendas&gt; &amp; devoluções\./);
+  assert.doesNotMatch(top,/Confira <vendas>|Provisão anterior indisponível|data-presumed-partial-history/);
+  assert.match(row(html,'irpj'),/—/);
+  assert.match(renderDrePrintDocument(input),/03\/2025<\/strong> Confira &lt;vendas&gt; &amp; devoluções/);
+  const limited=renderAnnualDre({...input,visibleRegimeIds:['presumed','actual']});
+  assert.match(limited,/2 de 4 colunas · 1 cálculo concluído e 1 pendente/);
+  for(const render of [renderAnnualDre,renderDrePrintDocument]){
+    const hidden=render({...input,visibleRegimeIds:['actual']});
+    assert.doesNotMatch(hidden,/data-dre-pending-regime|Confira &lt;vendas&gt;|Primeira pendência/);
+  }
+  assert.deepEqual(input,before);
+});
+
+test('uma versão sem motivos mensais preserva o motivo consolidado informado',()=>{
+  const input=fixture(),regime=input.presentation.regimes.find(item=>item.id==='presumed');
+  Object.assign(regime,{available:false,status:'Conferir a origem <anterior>.'});
+  delete regime.monthlyStatuses;
+  const html=renderAnnualDre(input);
+  assert.match(html,/Lucro Presumido · Cálculo pendente<\/strong><br>Conferir a origem &lt;anterior&gt;\./);
+  assert.doesNotMatch(html,/Primeira pendência em|Meses fora do cálculo/);
+});
+
+test('aviso de histórico parcial do Presumido acompanha apenas o regime exibido na tela, na impressão e no CSV',()=>{
+  const input=fixture('partial');
+  input.presentation.report.warnings.push({code:'presumed-partial-history',title:'Lucro Presumido <parcial>',
+    detail:'Histórico incompleto em <março> & abril. Confira as competências.'});
+  const before=structuredClone(input);freeze(input);
+  const visible={...input,visibleRegimeIds:['presumed']},hidden={...input,visibleRegimeIds:['actual']};
+  const html=renderAnnualDre(visible);
+  assert.match(html,/data-presumed-partial-history[^>]*><strong>Lucro Presumido &lt;parcial&gt;.*Histórico incompleto em &lt;março&gt; &amp; abril/);
+  assert.doesNotMatch(html,/data-dre-pending-regime|<março>/);
+  const print=renderDrePrintDocument(visible);
+  assert.match(print,/Estimativa gerencial\. O limite trimestral não inclui saldo anterior desconhecido\./);
+  assert.equal((print.match(/class="dre-final-page"/g)||[]).length,2);
+  assert.match(buildDreCsv(visible),/Histórico incompleto em <março>/);
+  for(const render of [renderAnnualDre,renderDrePrintDocument,buildDreCsv])
+    assert.doesNotMatch(render(hidden),/data-presumed-partial-history|Histórico incompleto em|saldo anterior desconhecido/);
   assert.deepEqual(input,before);
 });

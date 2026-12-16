@@ -285,6 +285,29 @@ function accumulatedAmountsMatch(assessment,id,context){
     provision.csllCents===roundedTax(cs,9);
 }
 
+// Reconcile a provisional limit independently of the income tax engine.
+// An unknown balance must not be persisted as a confirmed carry or closure.
+function partialLimitsMatch(periods){
+  const limit=numberRational(1250000),none=numberRational(0);
+  let carry=none,previous=0,gap=false;
+  for(const period of periods){
+    if(previous+1!==period.quarter){gap=true;carry=none;}
+    const revenue=period.inputs.reduce((total,input)=>addRational(total,
+      addRational(numberRational(input.salesRevenue),numberRational(input.serviceRevenue))),none);
+    const lc=period.lc224,allowance=addRational(limit,carry);
+    if(gap&&subtractRational(revenue,limit).numerator>0n){
+      if(lc.estimate?.method!=='JAN_SEP_MINIMUM_CARRY_V1'||lc.priorHistoryComplete!==false||
+         lc.carryIn!==null||lc.carryOut!==null||lc.allowance!==null||period.closure.available||
+         !close(lc.estimate.minimumCarry,rationalAmount(carry))||!close(lc.estimate.minimumAllowance,rationalAmount(allowance))||
+         !equalRational(rational(lc.exactExcessRevenue),positiveRational(subtractRational(revenue,allowance))))return false;
+    }else if(lc.estimate!==undefined)return false;
+    previous=period.quarter;
+    if(!period.complete)gap=true;
+    carry=period.complete?positiveRational(subtractRational(allowance,positiveRational(revenue))):none;
+  }
+  return true;
+}
+
 function assessmentProof(assessment,id,context,{month=null}={}){
   if(!assessment||typeof assessment.available!=='boolean')return {error:EMPTY};
   if(!assessment.available)return {error:assessment.reason||EMPTY};
@@ -305,6 +328,7 @@ function assessmentProof(assessment,id,context,{month=null}={}){
       period.throughMonth!==Math.max(...context.months.map(value=>Number(value.slice(5))).filter(value=>Math.ceil(value/3)===period.quarter))))return {error:PERIOD};
   }
   for(const period of periods){const error=periodProof(period,id,context);if(error)return {error};}
+  if(id==='presumed'&&context.accumulated&&context.lc239&&!partialLimitsMatch(periods))return {error:INVALID};
   const complete=(!context.accumulated||periods.length===3)&&periods.every(period=>period.complete);
   if(context.lc239&&id==='presumed'&&complete&&periods.length===4&&!annualExcessMatches(periods))return {error:INVALID};
   if(assessment.complete!==complete||assessment.status!==(assessment.closure?.available?'CONFIRMED':'PROVISIONAL')||

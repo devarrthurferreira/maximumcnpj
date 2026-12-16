@@ -69,7 +69,19 @@ function provisionFor(values,irBase,csBase,irIncrease,csIncrease,limit){
 function activityBase(values,salesRate,serviceRate){
   return positive(add(mul(values.presumedSales,decimal(salesRate)),mul(values.presumedServices,decimal(serviceRate))));
 }
-function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideExcess=null,managerialRealLossZero=false){
+// A missing quarter can consume all prior capacity. Only consecutive, complete
+// quarters after that gap establish a lower bound for the managerial comparison.
+function minimumCarryBefore(quarter,previousPeriods){
+  let floor=zero();
+  for(let q=1;q<quarter;q++){
+    const previous=previousPeriods.get(q);
+    if(!previous?.complete||!previous.available){floor=zero();continue;}
+    const {sales,services}=sums(previous.inputs);
+    floor=positive(sub(add(floor,decimal(LC_QUARTER)),positive(add(sales,services))));
+  }
+  return floor;
+}
+function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideExcess=null,managerialRealLossZero=false,janSepCumulative=false){
   const expectedMonths=[quarter*3-2,quarter*3-1,quarter*3],observedMonths=inputs.map(row=>row.month),missingMonths=expectedMonths.filter(month=>!observedMonths.includes(month));
   const complete=missingMonths.length===0,throughMonth=observedMonths.at(-1),sourceMonths=inputs.map(row=>row.sourceMonth);
   const sourceYears=[...new Set(sourceMonths.map(value=>value.slice(0,4)))];
@@ -95,17 +107,25 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
     const priorHistoryComplete=Array.from({length:quarter-1},(_,index)=>previousPeriods.get(index+1)).every(row=>row?.complete&&row.available&&row.lc224?.carryOut!==null);
     const carryIn=quarter===1?zero():priorHistoryComplete?decimal(previousPeriods.get(quarter-1).lc224.carryOut):null;
     const allowance=carryIn===null?null:add(decimal(LC_QUARTER),carryIn);
-    let excess=overrideExcess;
+    let excess=overrideExcess,estimate=null;
     if(excess===null){
       if(allowance!==null)excess=positive(sub(revenue,allowance));
       else if(compare(revenue,decimal(LC_QUARTER))<=0)excess=zero();
+      else if(janSepCumulative){
+        // Never record the unknown carry as zero or close a quarter from this estimate.
+        const minimumCarry=minimumCarryBefore(quarter,previousPeriods);
+        const minimumAllowance=add(decimal(LC_QUARTER),minimumCarry);
+        estimate={method:'JAN_SEP_MINIMUM_CARRY_V1',minimumCarry:amount(minimumCarry),minimumAllowance:amount(minimumAllowance)};
+        excess=positive(sub(revenue,minimumAllowance));
+      }
     }
     lc224={applicable:year>=2026,scenarioYear:year,quarterLimit:LC_QUARTER,annualLimit:LC_ANNUAL,priorHistoryComplete,
       upliftRates:{irpj:PRESUMPTION_INCREASE,csllByMonth:csUplift.csllByMonth,
         csllEffective:csBase.n>0n&&!csUplift.mixedNegative?amount(div(csUplift.weightedBase,csBase)):null},
       carryIn:carryIn===null?null:amount(carryIn),allowance:allowance===null?null:amount(allowance),excessRevenue:excess===null?null:amount(excess),
       exactExcessRevenue:excess===null?null:exact(excess),
-      carryOut:allowance===null?null:amount(positive(sub(allowance,positive(revenue)))),annualAdjustmentApplied:overrideExcess!==null};
+      carryOut:allowance===null?null:amount(positive(sub(allowance,positive(revenue)))),annualAdjustmentApplied:overrideExcess!==null,
+      ...(estimate?{estimate}:{})};
     lc224.irpjActivityBase=amount(irBase);
     lc224.csllActivityBase=amount(csBase);
     period.lc224=lc224;
@@ -123,8 +143,9 @@ function periodFor(regimeId,quarter,inputs,year,rates,previousPeriods,overrideEx
   const reason=complete?(regimeId==='actual'?(managerialRealLossZero?'Comparação gerencial Jan–Set com prejuízo acumulado: IRPJ e CSLL projetados em zero, sem cancelar tributos trimestrais legalmente devidos.':values.preTax.n<=0n?'Sem base tributável positiva no trimestre: IRPJ e CSLL devidos são zero. Uma provisão mensal anterior pode ser estornada.':'Estimativa gerencial trimestral; não inclui ajustes fiscais, estoques ou compensação de prejuízos.'):'Trimestre completo calculado com os dados e as premissas capturados.'):
     `Provisão cumulativa somente das competências conhecidas; faltam ${missingMonths.map(value=>String(value).padStart(2,'0')).join(', ')} para concluir o trimestre. O limite do adicional permanece R$ 60.000.`;
   // In Q4 a missing earlier quarter also prevents the statutory annual review.
-  const closeAvailable=complete&&!(regimeId==='presumed'&&quarter===4&&!lc224.priorHistoryComplete);
-  const closeReason=closeAvailable?reason:complete?'Histórico anual incompleto: ajuste de encerramento da LC 224/2025 indisponível.':reason;
+  const closeAvailable=complete&&!lc224?.estimate&&!(regimeId==='presumed'&&quarter===4&&!lc224.priorHistoryComplete);
+  const closeReason=lc224?.estimate?'Lucro Presumido estimado com histórico parcial. Apenas o saldo mínimo demonstrável foi considerado. Confira os meses ausentes antes do fechamento.':
+    closeAvailable?reason:complete?'Histórico anual incompleto: ajuste de encerramento da LC 224/2025 indisponível.':reason;
   return {...period,available:true,status:closeAvailable?'CONFIRMED':'PROVISIONAL',reason:closeReason,bases,
     exactBases,
     provision,closure:closure(closeAvailable,closeReason,provision),lc224};
@@ -148,6 +169,7 @@ function cumulativeAssessment(periods,previousProvision,scope,rates){
   const inputs=periods.flatMap(period=>period.inputs),complete=inputs.length===9;
   const available=previousProvision!==null&&periods.every(period=>period.available);
   const reason=!available?periods.find(period=>!period.available)?.reason||'Provisão anterior indisponível.':
+    periods.some(period=>period.lc224?.estimate)?`Lucro Presumido estimado com ${inputs.length} de 9 competências. O saldo de limite dos trimestres anteriores é incerto. Confira os meses ausentes.`:
     complete?'Simulação gerencial acumulada de janeiro a setembro.':
       'Simulação gerencial parcial com '+inputs.length+' de 9 competências. Confira a cobertura antes de utilizar o resultado.';
   let bases=null,provision=null;
@@ -257,7 +279,7 @@ export function assessQuarterlyIncomeTaxes({year,months,rates=DEFAULT_PRESUMPTIO
     let annualPeriods=null,previousCumulative=zeroTaxes();
     for(const row of ordered){
       const quarter=Math.ceil(row.month/3),inputs=groups.get(quarter)||[];inputs.push(row);groups.set(quarter,inputs);
-      const period=periodFor(regimeId,quarter,inputs,year,rates,periods,null,realAnnualLossZero&&regimeId==='actual');
+      const period=periodFor(regimeId,quarter,inputs,year,rates,periods,null,realAnnualLossZero&&regimeId==='actual',janSepCumulative);
       periods.set(quarter,period);
       let assessment;
       const review=regimeId==='presumed'&&row.month===12?annualReview(periods,year,rates):null;

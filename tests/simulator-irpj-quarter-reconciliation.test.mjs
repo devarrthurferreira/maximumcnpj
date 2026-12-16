@@ -215,6 +215,21 @@ test('unknown LC224 carry is unavailable; the known Real provision remains indep
   assert.equal(actual.available,true);assert.equal(actual.status,'PROVISIONAL');assert.equal(actual.values.irpjNormalAssessed,1500);
 });
 
+test('Jan–Set parcial só aceita o saldo demonstrado e a estimativa sem fechamento',()=>{
+  const saved=irpjQuarterlyFixture({months:[4,5,6,7],sales:[100000,100000,0,1600000],rents:[]});
+  const checked=reconcileIrpj(saved.result,'presumed');
+  assert.equal(checked.available,true,checked.reason);assert.equal(checked.status,'PROVISIONAL');
+  for(const change of [
+    lc=>{lc.estimate.minimumCarry=0;},lc=>{lc.estimate.minimumAllowance+=.01;},
+    lc=>{lc.carryIn=0;},lc=>{delete lc.estimate;}
+  ]){
+    const copy=structuredClone(saved.result);
+    change(copy.incomeTaxAssessment.regimes.presumed.periods[1].lc224);
+    assert.equal(reconcileIrpj(copy,'presumed').available,false);
+    assert.equal(reconcileIrpj(copy,'actual').available,true);
+  }
+});
+
 test('December explains the captured annual LC224 reversal with the nine-row bridge',()=>{
   const inputs=Array.from({length:12},(_,index)=>month(index+1,index===0?2000000:0));
   const result=capturedAssessment(inputs),dec=reconcileIrpj(result,'presumed',{sourceMonth:'2025-12'}),annual=reconcileIrpj(result,'presumed');

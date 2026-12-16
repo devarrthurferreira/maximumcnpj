@@ -314,6 +314,16 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     group.sourceMonths.push(row.sourceMonth);warningGroups.set(key,group);
   }
   const warnings=[...warningGroups.values()].map(({sourceMonths,...item})=>({...item,detail:`${sourceMonths.join(', ')}: ${item.detail}`}));
+  // Keep the warning even when a later return reverses an estimated movement.
+  const estimatedQuarters=new Set();
+  for(const row of monthlyResults){
+    const period=row.result.incomeTaxAssessment.regimes.presumed?.periods.at(-1);
+    if(period?.available&&period.lc224?.estimate)estimatedQuarters.add(period.quarter+'º');
+  }
+  if(estimatedQuarters.size&&incomeTaxes.incomeTaxAssessment.regimes.presumed?.available){
+    warnings.push({code:'presumed-partial-history',severity:'warning',title:'Lucro Presumido estimado com histórico parcial',
+      detail:`A estimativa de IRPJ e CSLL ${estimatedQuarters.size===1?'do':'dos'} ${[...estimatedQuarters].join(' e ')} ${estimatedQuarters.size===1?'trimestre':'trimestres'} considera R$ 1.250.000 por trimestre e apenas o saldo comprovado dos trimestres anteriores. O acréscimo pode ficar acima do devido. Confira os meses ausentes e atualize a DRE antes do fechamento fiscal.`});
+  }
   if(analysisPeriod?.coverageMode==='ANY_REPORT'){
     const included=new Set(analysisPeriod.includedMonths),p=(analysisPeriod.purchasesMissingMonths||[]).filter(month=>included.has(month)),v=(analysisPeriod.salesMissingMonths||[]).filter(month=>included.has(month));
     if(p.length||v.length)warnings.push({code:'partial-fiscal-coverage',severity:'warning',title:'Competências com cobertura fiscal parcial',detail:`Entradas sem cobertura: ${p.join(', ')||'nenhuma'}; saídas sem cobertura: ${v.join(', ')||'nenhuma'}. O valor zero no lado sem documento é uma premissa provisória. Confira os relatórios; os valores disponíveis foram preservados.`});

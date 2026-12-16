@@ -183,6 +183,18 @@ process.stdout.write(JSON.stringify(saved));
         self.assertEqual([view.value(regime, key, 1) for key in ('irpjBasic', 'irpjAdditional', 'irpj')], [12000, 8000, 20000])
         self.assertEqual(view.irpj(regime)['values']['irpjTotalAssessed'], 3000)
 
+    def test_jan_sep_partial_history_cannot_turn_unknown_balance_into_confirmed_carry(self):
+        saved = quarter_fixture(months=[4, 5, 6, 7], sales=[100000, 100000, 0, 1600000], rents=[])
+        result = saved['result']
+        self.assertTrue(reconcile_irpj(result, 'presumed')['available'])
+        for key, value in [('minimumCarry', 0), ('minimumAllowance', 2300000.01), ('carryIn', 0)]:
+            copy_result = copy.deepcopy(result)
+            limit = copy_result['incomeTaxAssessment']['regimes']['presumed']['periods'][1]['lc224']
+            target = limit if key == 'carryIn' else limit['estimate']
+            target[key] = value
+            self.assert_unavailable(reconcile_irpj(copy_result, 'presumed'))
+            self.assertTrue(reconcile_irpj(copy_result, 'actual')['available'])
+
     def test_partial_quarter_is_known_provision_without_fabricating_a_missing_month(self):
         saved = quarter_fixture(sales=[1000000, 100000], months=[1, 3], rents=[])
         checked = reconcile_irpj(saved['result'], 'presumed')

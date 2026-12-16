@@ -108,6 +108,36 @@ test('unknown prior history is null and blocks a materially uncertain LC224 incr
   assert.equal(taxes(small).periods[0].lc224.carryIn,null);assert.equal(taxes(small).provision.irpjTotalCents,360000);
 });
 
+test('Jan–Set com seis meses estima só o Presumido e mantém o saldo desconhecido e o fechamento em aberto',()=>{
+  const months=[4,5,6,7,8,9].map(n=>month(n,n<7?450000:300000,0,100000));
+  const scenario=assessQuarterlyIncomeTaxes({year:2027,months,janSepCumulative:true});
+  const lp=taxes(scenario),period=lp.periods[0],lc=period.lc224;
+  assert.equal(lp.available,true);assert.equal(lp.complete,false);assert.equal(lp.status,'PROVISIONAL');
+  assert.equal(lp.closure.taxes,null);assert.equal(period.complete,true);assert.equal(period.closure.available,false);
+  assert.equal(lc.priorHistoryComplete,false);assert.deepEqual([lc.carryIn,lc.allowance,lc.carryOut],[null,null,null]);
+  assert.deepEqual(lc.estimate,{method:'JAN_SEP_MINIMUM_CARRY_V1',minimumCarry:0,minimumAllowance:1250000});
+  assert.equal(lc.excessRevenue,100000);assert.equal(period.bases.irpjIncrease,1600);assert.equal(period.bases.csllIncrease,2400);
+  assert.equal(lp.bases.irpjAdditionalLimit,120000);
+  assert.equal(lp.provision.irpjTotalCents,3340000);assert.equal(lp.provision.csllCents,2451600);
+  for(const key of Object.keys(lp.provision))assert.equal(sumMovements(scenario,'presumed',key),lp.provision[key]);
+  assert.deepEqual(taxes(scenario,'actual'),taxes(assessQuarterlyIncomeTaxes({year:2027,months,janSepCumulative:true,regimeIds:['actual']}),'actual'));
+  assert.equal(taxes(assess(months)).available,false);
+  const full=taxes(assessQuarterlyIncomeTaxes({year:2027,months:[month(1),month(2),month(3),...months],janSepCumulative:true}));
+  assert.equal(full.closure.available,true);assert.equal(full.periods[1].lc224.excessRevenue,0);
+  assert.equal(full.periods[1].lc224.estimate,undefined);
+});
+
+test('Jan–Set respeita o saldo mínimo de trimestres completos após a lacuna e mantém os bloqueios de base',()=>{
+  const partial=months=>taxes(assessQuarterlyIncomeTaxes({year:2028,months,janSepCumulative:true}));
+  const retained=partial([month(4,200000),month(5),month(6),month(7,1600000)]).periods[1].lc224;
+  assert.equal(retained.estimate.minimumCarry,1050000);assert.equal(retained.excessRevenue,0);
+  const gap=partial([month(1),month(2),month(3),month(4,200000),month(6),month(7,1600000.01)]).periods[2].lc224;
+  assert.equal(gap.estimate.minimumCarry,0);assert.equal(gap.excessRevenue,350000.01);
+  assert.equal(partial([month(4,1250000)]).periods[0].lc224.estimate,undefined);
+  assert.equal(partial([{...month(4,1600000),presumedAvailable:false}]).available,false);
+  assert.equal(partial([month(4,-100,1600000)]).available,false);
+});
+
 test('LC224 weighted activity coefficients use each quarter rather than the annual mix',()=>{
   const out=assess([month(1,500000),month(2,500000),month(3,0,500000)]),q=taxes(out).periods[0];
   assert.equal(q.lc224.excessRevenue,250000);assert.equal(q.bases.irpjBaseWithoutIncrease,240000);

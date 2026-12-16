@@ -32,6 +32,24 @@ async function captureIrpj(page:Page,table:Locator,panel:Locator,info:TestInfo,n
   }
 }
 
+test('Presumido com histórico parcial exibe a estimativa nas duas tabelas e na exportação',async({page})=>{
+  const saved=irpjQuarterlyFixture({months:[4,5,6,7,8,9],sales:[450000,450000,450000,300000,300000,300000],rents:[]});
+  await open(page,saved);
+  const taxes=page.locator('#tax-demonstrativo');
+  await expect(taxes.locator('#dre-display-status')).toContainText('6 de 9 competências');
+  await expect(taxes.locator('[data-presumed-partial-history]')).toContainText('saldo comprovado');
+  await expect(taxes.locator('[data-dre-pending-regime]')).toHaveCount(0);
+  for(const [key,value] of [['irpj',29862.50],['csll',22605.75]] as const){
+    await expect(taxes.locator(`[data-tax-row="${key}"] td`).nth(2)).toHaveText(money(value));
+    await expect(page.locator(`#dre-demonstrativo [data-dre-row="${key}"] td`).nth(2)).toHaveText(money(-value));
+  }
+  const csv=await downloadText(page,'#export-dre-csv');
+  expect(csv).toContain('saldo comprovado');
+  expect(csv).toContain(';29862,50;');
+  await showDreRegimes(page,['actual']);
+  await expect(taxes.locator('[data-presumed-partial-history]')).toHaveCount(0);
+});
+
 test('Impostos fica fora da DRE consolidada e conserva a memória acumulada Jan–Set e os quatro regimes',async({page},info)=>{
   const saved:any=irpjQuarterlyFixture(),before=JSON.stringify(saved),writes:string[]=[],errors:string[]=[];
   const presentation=buildDrePresentation({...saved,calendar:saved.monthlyDre});

@@ -413,6 +413,70 @@ test('MongoDB DRE parcial: confirmação, fontes ausentes, dados preservados e �
       assert.deepEqual(await simulations.find(scope()).sort({_id:1}).toArray(),savedDres);
       assert.deepEqual(await analyses.find(scope()).sort({_id:1}).toArray(),savedAnalyses);
     });
+    await t.test('DRE sem Contábil de abril a setembro recalcula o Presumido com histórico parcial ao atualizar e salvar',async()=>{
+      process.env.WORKSPACE_ID='partial_presumed_apr_sep';
+      const catalog=await importCatalog(admin,[{code:'99921',name:'Comércio sintético a partir de abril',uf:'MG'}]);
+      item=(await openAnalysis(actor,{clientId:catalog.items[0].id,year:2027,regimeSelection:selection})).analysis;
+      const linked=await importAnalysisGeneration(actor,item.id,{expectedSectorRevision:item.fiscal.revision,expectedConfigRevision:item.config.revision});
+      item=linked.analysis;
+      const months=['2026-04','2026-05','2026-06','2026-07','2026-08','2026-09'];
+      for(const [attach,natureCode] of [[attachGenerationPurchase,'1102'],[attachGenerationSale,'5102']] as const){
+        const {job}=await attach(actor,linked.generationId,{clientId:item.clientId,importId:randomUUID(),fileName:natureCode+'.csv',expectedRows:months.length});
+        await uploadLookup(actor,job._id,{offset:0,rows:months.map((month,index)=>{
+          const totalCents=natureCode==='1102'?15000000:index<3?45000000:25000000;
+          return {document:'12345678900',name:'Pessoa sintética',recipientUf:'MG',serviceDate:month+'-15',natureCode,
+            quantity:'1',totalCents,grossCents:totalCents,discountCents:0,accessoryCents:0,freightCents:0,abatementCents:0};
+        })});
+        await finalizeLookup(actor,job._id);
+        await processLookup(actor,job._id,(async()=>{throw new Error('CPF sintético não consulta provedor.');}) as typeof fetch);
+      }
+      await patch('fiscal',item.fiscal.data);
+      const {config,fiscal,accounting}=structuredClone(item);
+      assert.deepEqual(item.readiness.partial,{allowed:true,missingSectors:['accounting']});
+      await assert.rejects(generate(),code('ANALYSIS_NOT_READY'));
+      const original=await generate(['accounting']);
+      const checkSnapshot=(snapshot:any)=>{
+        assert.deepEqual(snapshot.analysisPeriod.includedMonths,months);
+        assert.deepEqual(snapshot.partialData.missingSectors,['accounting']);
+        const {result}=snapshot;
+        assert.deepEqual(result.regimes.map((r:any)=>[r.id,r.available]),[['pure',true],['hybrid',true],['presumed',true],['actual',true]]);
+        assert.ok(result.warnings.some((w:any)=>w.code==='presumed-partial-history'&&w.severity==='warning'));
+        assert.ok(result.warnings.some((w:any)=>w.code==='analysis-partial-sectors'));
+        const presumed=result.incomeTaxAssessment.regimes.presumed;
+        assert.equal(presumed.status,'PROVISIONAL');
+        assert.equal(presumed.closure.available,false);
+        assert.equal(presumed.closure.taxes,null);
+        const quarter=presumed.periods[0];
+        assert.equal(quarter.quarter,2);
+        assert.equal(quarter.lc224.carryIn,null);
+        assert.equal(quarter.lc224.excessRevenue,100000);
+        assert.equal(quarter.closure.available,false);
+        const dre=result.regimes.find((r:any)=>r.id==='presumed').dre;
+        assert.ok(dre.irpj<0&&dre.csll<0);
+        for(const month of result.monthlyResults)assert.ok(month.result.regimes.every((r:any)=>r.available));
+      };
+      checkSnapshot(original.simulation);
+      // Reproduce a saved pending column on the same revision, without changing the fiscal reports.
+      const simulations=await collection('simulations');
+      const saved=await simulations.updateOne(scope({_id:original.simulation._id,'result.regimes.id':'presumed'}),
+        {$set:{'result.regimes.$.available':false,'result.regimes.$.status':'Histórico dos trimestres anteriores incompleto'}});
+      assert.equal(saved.modifiedCount,1);
+      const refresh=()=>generateAnalysis(actor,item.id,{requestId:randomUUID(),expectedRevision:item.revision,confirmedMissingSectors:['accounting'],refreshRegimes:true});
+      const refreshed=await refresh();
+      assert.notEqual(refreshed.simulation._id,original.simulation._id);
+      const snapshot=await getSimulation(refreshed.simulation._id);
+      checkSnapshot(snapshot);
+      assert.deepEqual(snapshot.result,original.simulation.result);
+      assert.deepEqual(snapshot.monthlyDre,original.simulation.monthlyDre);
+      assert.equal((await refresh()).simulation._id,snapshot._id);
+      const after=(await getAnalysis(item.id)).analysis;
+      assert.deepEqual(after.config,config);
+      assert.deepEqual(after.fiscal.data,fiscal.data);
+      assert.deepEqual(after.accounting.data,accounting.data);
+      assert.equal(after.accounting.status,'DRAFT');
+      assert.equal(after.currentSimulation!.id,snapshot._id);
+      assert.equal(await simulations.countDocuments(scope({clientId:item.clientId})),1);
+    });
   }finally{
     await(await database()).dropDatabase();await closeDatabase();resetLookupIndexes();
     if(oldDb===undefined)delete process.env.MONGODB_DB;else process.env.MONGODB_DB=oldDb;
