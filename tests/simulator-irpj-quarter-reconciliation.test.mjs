@@ -255,11 +255,12 @@ test('December proves the proportional annual reduction against the saved monthl
 test('uniform projection reads each quarterly movement instead of dividing annual tax by twelve',()=>{
   const seed=irpjQuarterlyFixture(),draft={...seed.draft,values:{...seed.draft.values,serviceRevenue:87500,rent:45150}};
   const result=calculateSimulation(draft),calendar=buildMonthlyDre(result,2027),p=buildDrePresentation({result,draft,calendar});
-  assert.equal(reconcileIrpj(result,'presumed').values.irpjTotalAssessed,52417.20);
-  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-02'}).values.irpjCurrentMovement,3820.86);
-  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-03'}).values.irpjCurrentMovement,5462.58);
-  assert.deepEqual(row(p,'irpj').monthlyValues.presumed.slice(0,3),[-3820.86,-3820.86,-5462.58]);
-  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed.slice(0,3),[3820.86,7641.72,13104.30]);
+  // R$ 4.375 de ISS e R$ 7.855,10 de CBS/IBS deixam R$ 79.644,90 para a presunção.
+  assert.equal(reconcileIrpj(result,'presumed').values.irpjTotalAssessed,52459.12);
+  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-02'}).values.irpjCurrentMovement,3822.95);
+  assert.equal(reconcileIrpj(result,'presumed',{sourceMonth:'2027-03'}).values.irpjCurrentMovement,5468.87);
+  assert.deepEqual(row(p,'irpj').monthlyValues.presumed.slice(0,3),[-3822.96,-3822.95,-5468.87]);
+  assert.deepEqual(row(p,'irpjTotalAssessed').monthlyValues.presumed.slice(0,3),[3822.96,7645.91,13114.78]);
   assert.notEqual(row(p,'irpj').monthlyValues.presumed[1],row(p,'irpj').values.presumed/12);
 });
 

@@ -14,9 +14,27 @@ export function revenueBeforeConsumption(input, icms = 0) {
   };
 }
 
-/** ISS outside the DAS in a scenario that charges CBS and IBS separately. */
-export function serviceIssOutsideDas(input, serviceBase = revenueBeforeConsumption(input).services) {
+/** LP/LR use the taxable services shown on the statement. The hybrid supplies its own base. */
+export function serviceIssOutsideDas(input, serviceBase = sub(decimal(input.serviceRevenue),decimal(input.issExemptRentalRevenue??0))) {
   return decimal(roundedCents(mul(serviceBase, decimal(input.rates.iss))) / 100);
+}
+
+/** Reconcile the management statement to the period's ISS. Allocate fractional
+ * cents by largest remainder, with chronological ties, before computing VAT and profit. */
+export function regularIssRounding(taxableCents, rate) {
+  const {n,d}=decimal(rate);
+  const parts=taxableCents.map((base,index)=>{
+    const product=BigInt(base)*n;
+    return {index,remainder:product%d};
+  });
+  const remainder=parts.reduce((total,part)=>total+part.remainder,0n);
+  const count=Number((2n*remainder+d)/(2n*d));
+  const adjustments=taxableCents.map(()=>0);
+  parts.sort((a,b)=>a.remainder===b.remainder?a.index-b.index:a.remainder>b.remainder?-1:1);
+  parts.forEach(({index,remainder},rank)=>{
+    adjustments[index]=Number(rank<count)-Number(2n*remainder>=d);
+  });
+  return adjustments;
 }
 
 export function consumptionRevenue(input, icms, iss) {

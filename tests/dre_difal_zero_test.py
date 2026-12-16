@@ -137,7 +137,7 @@ class DreDifalZeroTests(unittest.TestCase):
             # Debit changes affect net revenue. Credits enter once, at gross profit.
             old, new = old_row['dre'], new_row['dre']
             # The fixture has full output rates and local taxes inside the DAS for Simples.
-            # The hybrid DAS and the external ISS in the regular regimes now exclude embedded VAT.
+            # Only the hybrid DAS uses the divisor. The regular ISS follows taxable services.
             # Each month is posted independently. Historical amounts can still
             # contain fractional cents, so never round the annual aggregate.
             originals = ([next(r['dre'] for r in m['result']['regimes'] if r['id'] == new_row['id'])
@@ -147,7 +147,9 @@ class DreDifalZeroTests(unittest.TestCase):
                 return float(sum((Decimal(str(d[key])) / divisor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
                                  for d in originals))
             expected_das = expected('das', new_row['id'] == 'hybrid')
-            expected_iss = expected('iss', new_row['id'] in ('presumed', 'actual'))
+            expected_iss = (float(sum((Decimal(str(d['services'])) * Decimal('-0.05')).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP) for d in originals))
+                if new_row['id'] in ('presumed', 'actual') else 0)
             self.assertEqual(new['das'], expected_das)
             self.assertEqual(new['iss'], expected_iss)
             revenue_change = (removed + (expected_das - old['das']) + (expected_iss - old['iss'])

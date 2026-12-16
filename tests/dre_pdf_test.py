@@ -171,12 +171,12 @@ class DrePdfTests(unittest.TestCase):
             self.assertIn('CBS/IBS Crédito (C) 0,00 ' + ' '.join(amount(c) for c in applied), dre_text)
             self.assertIn('÷ (1 + alíquota de CBS + alíquota de IBS)', dre_text)
             self.assertNotIn('não utilizado', dre_text)
-            self.assertIn('Lucro bruto -1.176.148,58 -1.112.645,97 -925.348,18 -925.348,18', dre_text)
+            self.assertIn('Lucro bruto -1.176.148,58 -1.112.645,97 -926.515,40 -926.515,40', dre_text)
             self.assertNotIn('CBS/IBS Crédito 0,00', dre_text)
             tax_text = normalized(pdf[0].get_text())
             self.assertIn('No Híbrido, a partilha de ICMS e ISS', tax_text)
             self.assertIn('saldo credor gerencial', tax_text)
-            self.assertIn('CBS/IBS (D - C) 0,00 -7.695,16 -26.127,63 -26.127,63', tax_text)
+            self.assertIn('CBS/IBS (D - C) 0,00 -7.695,16 -26.264,60 -26.264,60', tax_text)
             by_regime = ['0,00']
             for pair in [('hybridCbs', 'hybridIbs'), ('cbs', 'ibs'), ('cbs', 'ibs')]:
                 by_regime.append(amount(sum(credits[tax]['due'] for tax in pair)))
@@ -218,7 +218,7 @@ class DrePdfTests(unittest.TestCase):
             self.assertIn('CBS/IBS (D - C) 0,00 0,00 0,00 0,00', taxes)
             self.assertIn('CBS/IBS Crédito da emissão original 0,00 198.241,11 198.241,11 198.241,11', dre)
             self.assertNotIn('não utilizado', dre)
-            self.assertIn('Lucro bruto -1.176.148,58 -1.094.684,65 -907.386,86 -907.386,86', dre)
+            self.assertIn('Lucro bruto -1.176.148,58 -1.094.684,65 -908.554,08 -908.554,08', dre)
             self.assertIn('Nesta emissão anterior', dre)
         self.assertEqual(saved, before)
         del saved['result']['regimes'][0]['dre']['ibsGenerated']
@@ -230,8 +230,10 @@ class DrePdfTests(unittest.TestCase):
         with pymupdf.open(stream=render(saved), filetype='pdf') as pdf:
             self.assertEqual(len(pdf), 2)
             taxes, dre = [normalized(page.get_text()) for page in pdf]
-            self.assertIn('CBS/IBS (D - C) 0,00 127.514,66 109.082,19 109.082,19', taxes)
-            self.assertIn('CBS/IBS Débito 0,00 -172.584,63 -154.152,16 -154.152,16', dre)
+            self.assertIn('ISS fora do DAS 0,00 0,00 13.725,00 13.725,00', taxes)
+            self.assertIn('ISS 0,00 0,00 -13.725,00 -13.725,00', dre)
+            self.assertIn('CBS/IBS (D - C) 0,00 127.514,66 108.945,22 108.945,22', taxes)
+            self.assertIn('CBS/IBS Débito 0,00 -172.584,63 -154.015,19 -154.015,19', dre)
             self.assertIn('CBS/IBS Crédito (C) 0,00 ' + ' '.join(['45.069,97'] * 3), dre)
             self.assertIn('Outras despesas ' + ' '.join(['-123.080,00'] * 4), dre)
             self.assertIn('Total de outras despesas -391.730,00 -391.730,00 -450.527,00 -450.527,00', dre)

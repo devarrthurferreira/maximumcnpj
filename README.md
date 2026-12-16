@@ -1,4 +1,14 @@
-# Maximum CNPJ · v0.77.2
+# Maximum CNPJ · v0.77.3
+
+## ISS no Lucro Presumido e no Lucro Real
+
+O simulador aplica a alíquota do ISS à receita de serviços da DRE, descontadas as locações sem incidência. Vendas e receitas financeiras ficam fora da base. A redução escolhida para CBS e IBS não altera o ISS. Com R$ 11.050,00 em serviços tributáveis e alíquota de 5%, o ISS é R$ 552,50. No cálculo dos débitos de CBS e IBS, com taxa conjunta de 10,5%, a base de serviços fica em R$ 11.050,00 ÷ 1,105 − R$ 552,50 = R$ 9.447,50. O Simples Puro e o Híbrido conservam suas regras próprias.
+
+Na comparação gerencial Jan–Set, a soma dos meses deve coincidir com a alíquota aplicada ao total tributável do período. Quando há diferença de arredondamento, o sistema distribui os centavos pelas maiores frações, por ordem de competência em caso de empate. A memória de cálculo registra o ajuste. O método trimestral separado mantém o arredondamento mensal independente.
+
+As DREs já publicadas conservam os valores da emissão. Para recalcular, confira os serviços, as locações e os ajustes no Fiscal e use **Atualizar e salvar DRE**. Guarde uma cópia antes de confirmar se precisar da versão anterior. A publicação substitui os resultados anteriores da empresa.
+
+## v0.77.2
 
 ## Lucro Presumido com histórico parcial
 

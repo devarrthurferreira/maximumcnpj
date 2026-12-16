@@ -438,10 +438,10 @@ test('LC224 usa composição trimestral e reconcilia a redução anual em dezemb
   if(mixed){selected[0].fields.serviceRevenueCents=selected[0].fields.salesCpfCents;selected[0].fields.salesCpfCents=0;}
   const janSep=selected.slice(0,9),{result}=calculateMonthlySimulation({...draft,rbt12:3300000},janSep,janSep.map(row=>baselineMonth(row)),'sales');
   const value=id=>result.memory.find(item=>item.id===`presumed.${id}`).value;
-  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?37795.34823:16966.29868);close(value('csIncrease'),mixed?23492.713340833333:14845.511345);
-  close(result.regimes[2].dre.irpj,mixed?-134305.30:-74761.38);close(result.regimes[2].dre.csll,mixed?-66156.76:-49136.81);
-  const januaryIss = Math.round(1000000 / 1.105 * .05 * 100) / 100;
-  close(result.regimes[2].dre.netProfit,mixed?4800000-382682.37-3679.62-684000-januaryIss-134305.30-66156.76:4800000-370447.07-3561.97-864000-74761.38-49136.81);
+  close(value('excessRevenue'),1150000);close(value('irIncrease'),mixed?37810.64691:16966.29868);close(value('csIncrease'),mixed?23500.362680833332:14845.511345);
+  close(result.regimes[2].dre.irpj,mixed?-134349.03:-74761.38);close(result.regimes[2].dre.csll,mixed?-66171.81:-49136.81);
+  const januaryIss = 1000000 * .05;
+  close(result.regimes[2].dre.netProfit,mixed?4800000-382188.25-3674.87-684000-januaryIss-134349.03-66171.81:4800000-370447.07-3561.97-864000-74761.38-49136.81);
   assert(result.warnings.some(item=>item.code==='presumption-increase'&&/trimestre/.test(item.detail)));
   const annual=calculateMonthlySimulation({...draft,rbt12:3300000},selected,selected.map(row=>baselineMonth(row)),'sales').result;
   const revised=annual.monthlyResults[11].result.incomeTaxAssessment.regimes.presumed;
@@ -555,12 +555,15 @@ test('CBS/IBS fecha por competência, redução e tributo em operações mistas,
    const [pure,hybrid,presumed,actual]=frame.regimes;
    assert(frame.regimes.every(regime=>regime.available));
    assert.equal(pure.dre.cbsDebit+pure.dre.ibsDebit+pure.dre.cbsUsed+pure.dre.ibsUsed,0);
+   const iss=frame===result||frame===result.monthlyResults[0].result?221:0;
+   close(presumed.dre.iss,-iss);
+   close(actual.dre.iss,-iss);
    for(const field of ['cbsDebit','ibsDebit','cbsUsed','ibsUsed']){
     assert.equal(cents(presumed.dre[field]),cents(actual.dre[field]));
-    if(icmsOutside||field.endsWith('Used'))assert.equal(cents(hybrid.dre[field]),cents(presumed.dre[field]));
+    if((icmsOutside&&hybrid.dre.iss===presumed.dre.iss)||field.endsWith('Used'))assert.equal(cents(hybrid.dre[field]),cents(presumed.dre[field]));
    }
    for(const [tax,key] of [['cbs','hybridCbs'],['ibs','hybridIbs']]){
-    if(icmsOutside)assert.deepEqual(frame.credits[key],frame.credits[tax]);
+    if(icmsOutside&&hybrid.dre.iss===presumed.dre.iss)assert.deepEqual(frame.credits[key],frame.credits[tax]);
     close(frame.credits[key].potential,frame.credits[tax].potential);
     for(const [regime,credit] of [[hybrid,frame.credits[key]],[presumed,frame.credits[tax]],[actual,frame.credits[tax]]]){
      const {debit,used,potential,due}=credit;
@@ -586,11 +589,52 @@ test('CBS/IBS fecha por competência, redução e tributo em operações mistas,
    const first=result.monthlyResults[0].result;
    const value=id=>first.memory.find(item=>item.id===id).value;
    // RBT12 de R$ 500 mil. A locação não compõe a base do ISS.
-   close(value('regular.cbsIbsIss'),200);
-   close(value('regular.cbsIbsBase'),13000);
+   close(value('regular.cbsIbsIss'),221);
+   close(value('regular.cbsIbsBase'),12979);
    close(value('hybrid.cbsIbsIcms'),icmsOutside?1989:225.39);
    close(value('hybrid.cbsIbsIss'),icmsOutside?200:129.64);
    close(value('hybrid.cbsIbsBase'),icmsOutside?13000:14666.39);
   }
+ }
+});
+
+test('ISS gerencial concilia o percentual do período, sem incluir vendas ou locações',()=>{
+ const range={startMonth:'2025-01',endMonth:'2025-03',months:3};
+ const period=buildAnalysisPeriod(range,range);
+ // Serviços tributáveis de R$ 0,00, R$ 1.000,09 e R$ 2.000,08.
+ // A soma das parcelas avulsas daria 150,00. O maior resto de centavo é o de fevereiro.
+ const rows=[make(1,500000,0,0,0),{...make(2,0,0,150009,0),issExemptRentalCents:50000},make(3,0,0,220000,0)];
+ const inputs=rows.map(row=>baselineMonth(row));
+ inputs[2].values.serviceRevenue=2000.08;
+ for(const cbsIbsPercent of [100,40,0]){
+  const {result,projection}=calculateMonthlySimulation({...draft,cbsIbsPercent},rows,inputs,'sales',null,period);
+  assert.equal(result.regularIssPolicyVersion,'ISS_TAXABLE_SERVICES_V1');
+  assert.equal(result.memory.find(entry=>entry.id==='regular.cbsIbsIss').value,150.01);
+  const calendar=buildMonthlyDre(result,2027);
+  const presentation=buildDrePresentation({result,projection,calendar,source:{monthlyReports:rows}});
+  const iss=presentation.statement.sections.flatMap(section=>section.rows).find(row=>row.key==='iss');
+  for(const id of ['presumed','actual']){
+   const dre=result.regimes.find(regime=>regime.id===id).dre;
+   assert.equal(dre.iss,-150.01);
+   assert.equal(iss.values[id],-150.01);
+   assert.deepEqual(iss.monthlyValues[id],[0,-50.01,-100]);
+   const months=result.monthlyResults.map(row=>row.result.regimes.find(regime=>regime.id===id).dre);
+   for(const key of ['iss','cbsDebit','ibsDebit','netRevenue','preTax','irpj','csll','netProfit']){
+    close(dre[key],months.reduce((sum,m)=>sum+m[key],0));
+   }
+  }
+  assert.match(buildDreCsv({presentation,period:'monthly',year:2027}),/-150,01/);
+  assert.equal(iss.values.hybrid,0);
+  assert.equal(iss.values.pure,0);
+ }
+});
+
+test('dois meios centavos de ISS fecham em um único centavo no consolidado',()=>{
+ const range={startMonth:'2025-01',endMonth:'2025-03',months:3};
+ const rows=[make(1,0,0,100010,0),make(2,0,0,200010,0),make(3,0,0,0,0)];
+ const {result}=calculateMonthlySimulation(draft,rows,rows.map(row=>baselineMonth(row)),'sales',null,buildAnalysisPeriod(range,range));
+ for(const id of ['presumed','actual']){
+  assert.equal(result.regimes.find(regime=>regime.id===id).dre.iss,-150.01);
+  assert.deepEqual(result.monthlyResults.map(row=>row.result.regimes.find(regime=>regime.id===id).dre.iss),[-50.01,-100,0]);
  }
 });

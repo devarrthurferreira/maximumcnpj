@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateTax, DEFAULT_RATES, EXAMPLE_INPUT, TAX_BANDS, MODEL_VERSION, taxInputSchema, createEmptyDraft, draftToInput, calculateSimulation, defaultDifalPolicy, parseDifalPolicy, upgradeDifalPolicy, resolveDifalApplication } from '../public/simulator-engine.js';
 import {projectDifal} from '../public/simulator-projection.js';
+import {incomeTaxPreTaxExact,incomeTaxRoundCents} from '../public/simulator-income-tax.js';
 
 test('wizard keeps absent revenue and expense fields blank until explicitly completed', () => {
   const draft = createEmptyDraft();
@@ -102,7 +103,7 @@ test('uma nova simulação respeita a CBS personalizada e a partilha do Simples 
   const before = structuredClone(input), result = calculateTax(input);
   const pureProfit = 11948.66 * 12;
   close(result.regimes[0].annualProfit, pureProfit);
-  close(result.credits.cbs.debit, 3211.56 * 12); // Base mensal R$ 35.253,18 × CBS personalizada de 9,11%.
+  close(result.credits.cbs.debit, 3198.76 * 12); // Base mensal R$ 35.112,62 × CBS personalizada de 9,11%.
   close(result.credits.icms.debit, 1500 * 12);
   close(result.credits.icms.potential, 22464);
   close(result.credits.icms.due, 0);
@@ -282,19 +283,21 @@ test('venda de R$ 100 mil usa o ICMS do próprio regime antes de retirar CBS e I
   }
 });
 
-test('ISS de serviços é apurado após retirar CBS e IBS e descontado uma só vez da base do débito', () => {
+test('ISS do Presumido e do Real incide sobre os serviços e é descontado uma só vez da base de CBS e IBS', () => {
   const input = zero();
   Object.assign(input, {serviceRevenue:11050, rbt12:180000});
   for (const icmsOutside of [true, false]) {
     const result = calculateTax({...input, icmsOutside});
     const [pure, hybrid, presumed, actual] = result.regimes;
-    // Serviços de R$ 11.050 ÷ 1,105 = R$ 10.000. ISS regular de 5% e partilha do Híbrido de 2,01%.
+    // ISS regular de R$ 11.050 × 5%. A base de CBS e IBS é R$ 11.050 ÷ 1,105 − R$ 552,50.
     for (const regime of [presumed, actual]) {
-      close(-regime.dre.iss / 12, 500);
-      close(-regime.dre.cbsDebit / 12, 988);
-      close(-regime.dre.ibsDebit / 12, 9.50);
+      close(-regime.dre.iss / 12, 552.50);
+      close(-regime.dre.cbsDebit / 12, 982.54);
+      close(-regime.dre.ibsDebit / 12, 9.45);
     }
-    close(memory(result, 'regular.cbsIbsServicesBase') / 12, 9500);
+    close(memory(result, 'regular.cbsIbsIss') / 12, 552.50);
+    close(memory(result, 'regular.cbsIbsServicesBase') / 12, 9447.50);
+    // O Híbrido continua usando os R$ 10.000 da sua base com ou sem partilha.
     close(memory(result, 'hybrid.cbsIbsIss') / 12, icmsOutside ? 500 : 201);
     close(memory(result, 'hybrid.cbsIbsServicesBase') / 12, icmsOutside ? 9500 : 9799);
     close(-hybrid.dre.iss / 12, icmsOutside ? 500 : 0);
@@ -304,10 +307,26 @@ test('ISS de serviços é apurado após retirar CBS e IBS e descontado uma só v
   }
 });
 
+test('ISS configurado usa apenas serviços tributáveis e arredonda meio centavo também na base do Real',()=>{
+  const input=zero();
+  Object.assign(input,{serviceRevenue:8000.50,issExemptRentalRevenue:1500});
+  input.rates.iss=.03;
+  // R$ 6.500,50 × 3% = R$ 195,015. A locação permanece na receita.
+  for(const id of ['presumed','actual']){
+    const result=calculateTax({...input,regimeSelection:{version:'REGIME_SELECTION_V1',selected:[id]}});
+    close(result.regimes[0].dre.iss/12,-195.02);
+    close(memory(result,'regular.cbsIbsIss')/12,195.02);
+    assert.doesNotMatch(result.memory.find(item=>item.id==='regular.cbsIbsIss').formula,/÷/);
+  }
+  // Sem ISS informado pelo chamador, o cálculo exato deve recuperar a mesma parcela.
+  const base=incomeTaxPreTaxExact(input,null,{cbs:500,ibs:5});
+  assert.equal(incomeTaxRoundCents(base),730048);
+});
+
 test('as presunções incidem sobre as receitas por atividade após os débitos de saída, com a redução de CBS/IBS escolhida', () => {
   const input = zero();
   Object.assign(input, {salesRevenue:10000, serviceRevenue:2000, rbt12:144000});
-  for (const [cbs, ibs, sales, services] of [[.0448, .0004, 9645.39, 1917.83], [0, 0, 10000, 2000]]) {
+  for (const [cbs, ibs, sales, services] of [[.0448, .0004, 9645.39, 1918.03], [0, 0, 10000, 2000]]) {
     Object.assign(input.rates, {cbs, ibs});
     const result = calculateTax(input);
     const jan = result.incomeTaxAssessment.monthlyAssessments['2027-01'].regimes;
@@ -456,10 +475,10 @@ test('negative merchandise balance remains signed through quarterly presumed bas
   }
   assert.equal(memory(result,'simples.salesDas'),0);
   assert.equal(memory(result,'simples.serviceDas'),memory(positiveServices,'simples.serviceDas'));
-  // O débito total de R$ 85,52 pertence aos serviços. A devolução mantém seus R$ 1.000,00 de sinal negativo.
-  close(memory(result,'presumed.irBase'), (-1000 * .08 + 1914.48 * .32) * 12);
-  close(memory(result,'presumed.csBase'), (-1000 * .12 + 1914.48 * .32) * 12);
-  close(result.credits.cbs.debit, 84.71 * 12);
+  // O débito total de R$ 84,52 pertence aos serviços. A devolução mantém seus R$ 1.000,00 de sinal negativo.
+  close(memory(result,'presumed.irBase'), (-1000 * .08 + 1915.48 * .32) * 12);
+  close(memory(result,'presumed.csBase'), (-1000 * .12 + 1915.48 * .32) * 12);
+  close(result.credits.cbs.debit, 83.72 * 12);
   assert(result.warnings.some(row=>row.code==='negative-sales'));
   assert(!result.warnings.some(row=>row.code==='negative-revenue'));
 });
@@ -832,8 +851,8 @@ test('Lucro Presumido signals eligibility and warns above 78 million without dec
 test('presumed profit bases use separate service and sales coefficients plus the relative excess rule', () => {
   const input = example(); input.serviceRevenue = 300000; input.salesRevenue = 200000;
   const result = calculateTax(input);
-  const normalIr = (184416.30 * .08 + 272918.55 * .32) * 12;
-  const normalCs = (184416.30 * .12 + 272918.55 * .32) * 12;
+  const normalIr = (184416.29 * .08 + 273068.21 * .32) * 12;
+  const normalCs = (184416.29 * .12 + 273068.21 * .32) * 12;
   const totalIr = normalIr + 1000000 * (normalIr / 6000000) * .2;
   const csExcessShare = 250000 * (normalCs / 6000000);
   const csFirstQuarter = normalCs / 4 + csExcessShare * (.1 + .1 + .2) / 3;
@@ -1112,7 +1131,7 @@ test('natureza de locação mantém receita mas retira somente sua parcela de IS
         assert.equal(reg(id).dre.revenue,before(id).dre.revenue,'locação permanece na receita');
         assert.ok(reg(id).dre.iss>=before(id).dre.iss-0.01,'ISS nunca aumenta na locação');
       }
-      const taxableServices=(base.serviceRevenue-exempt)/(1+base.rates.cbs+base.rates.ibs);
+      const taxableServices=base.serviceRevenue-exempt;
       const expectedIss=-monthlyPosting(taxableServices*base.rates.iss)*12;
       close(reg('presumed').dre.iss,expectedIss);
       close(reg('actual').dre.iss,expectedIss);

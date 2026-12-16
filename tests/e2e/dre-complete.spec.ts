@@ -26,9 +26,9 @@ async function downloadText(page:any,selector:string){const pending=page.waitFor
 
 test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',async({page},info)=>{
   const saved=fixture(),rate=.104,rateLabel='10,4%';
-  // Monthly regular base: (12,500 − 1,800 ICMS) / 1.105 − (2,500 / 1.105 × 5%) = 9,570.14.
+  // Monthly regular base: (12,500 − 1,800 ICMS) / 1.105 − (2,500 × 5%) = 9,558.26.
   // In the hybrid DAS, ICMS is 136 / 1.105 and ISS is 50.25 / 1.105, giving a base of 11,155.36.
-  const debit=995.29*12,hybridDebit=1160.16*12;
+  const debit=994.06*12,hybridDebit=1160.16*12;
   // Round separately: 1,000 ÷ 1.0152 × 1.5% and (3,500 − 630) ÷ 1.105 × 10.4%.
   const credit=(14.78+270.12)*12;
   expect(saved.engineInput.rates.cbs).toBe(rate);expect(saved.engineInput.credits.regular.cbsRate).toBe(rate);
@@ -42,6 +42,9 @@ test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',a
   for(let visit=0;visit<2;visit++){
     if(visit)await page.reload();
     await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsDebit"] td').nth(3)).toContainText(money(-debit));
+    for(const column of [2,3]){
+      await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="iss"] td').nth(column)).toContainText(money(-125*12));
+    }
     await expect(page.locator('[data-dre-row="cbsGenerated"],[data-dre-row="cbs.balance"]')).toHaveCount(0);
     await expect(page.locator('.dre-complete > .dre-table-wrap [data-dre-row="cbsUsed"] td').nth(3)).toContainText(money(credit));
     await page.locator('[data-simulation-detail="memory"] > summary').click();
@@ -53,6 +56,7 @@ test('CBS de 10,4% concilia as bases de cada regime na tela, CSV e impressão',a
   const csv=(await downloadText(page,'#export-dre-csv')).text,lines=csv.split('\r\n');
   const cells=(label:string,scope='DRE')=>lines.find(line=>line.startsWith(`"${scope}";`)&&line.includes(label))!.split(';').slice(5,9);
   expect(cells('Débito de CBS')).toEqual(['0,00',...[-hybridDebit,-debit,-debit].map(value=>value.toFixed(2).replace('.',','))]);
+  expect(cells('ISS fora do DAS')).toEqual(['0,00','0,00','-1500,00','-1500,00']);
   expect(cells('Crédito de CBS nas compras')).toEqual(['0,00',...Array(3).fill(credit.toFixed(2).replace('.',','))]);
   expect(csv).not.toMatch(/Saldo credor potencial de (CBS|IBS)|Crédito não utilizado/i);
   expect(lines.find(line=>line.startsWith('"Memória";')&&line.includes('CBS de saída'))!.split(';')[4]).toBe('10,40');

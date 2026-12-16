@@ -153,9 +153,9 @@ process.stdout.write(JSON.stringify(saved));
         self.assertTrue(checked['available'], checked['reason'])
         period = result['incomeTaxAssessment']['regimes']['presumed']['periods'][0]
         activities = [(row['presumedSalesRevenue'], row['presumedServiceRevenue']) for row in period['inputs']]
-        self.assertEqual(activities, [(922.08, 909.73), (-300, 938.23)])
-        self.assertEqual(checked['values']['irpjTaxBase'], 641.1136)
-        self.assertEqual(period['provision']['csllCents'], 5994)
+        self.assertEqual(activities, [(922.09, 910.22), (-300, 938.74)])
+        self.assertEqual(checked['values']['irpjTaxBase'], 641.4344)
+        self.assertEqual(period['provision']['csllCents'], 5997)
         for corruption in ('debit', 'allocation', 'netEvidence', 'oldBasis'):
             altered = copy.deepcopy(result)
             first = altered['monthlyResults'][0]['result']

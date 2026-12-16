@@ -17,7 +17,7 @@ import {buildDreCsv,buildDreExportPayload} from './simulator-dre-export.js';
 import {buildDrePdfRequest,fetchDrePdf} from './simulator-dre-download.js';
 import {mountNavigation} from './navigation.js';
 import {renderSimulationCharts} from './simulation-charts.js';
-import {createEmptyDraft, calculateSimulation, defaultDifalPolicy, parseDifalPolicy, upgradeDifalPolicy, resolveDifalApplication, OUTGOING_DIFAL_MESSAGE, CALCULATOR_SOURCE_COMMIT, TAX_SOURCES, CBS_IBS_OPTIONS} from './simulator-engine.js';
+import {createEmptyDraft, calculateSimulation, defaultDifalPolicy, parseDifalPolicy, upgradeDifalPolicy, resolveDifalApplication, OUTGOING_DIFAL_MESSAGE, CALCULATOR_SOURCE_COMMIT, TAX_SOURCES, CBS_IBS_OPTIONS, REGULAR_ISS_POLICY_VERSION} from './simulator-engine.js';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
 import {selectAvailableRbt12Months} from './simulator-period-selection.js';
 import {financialWarningDetail,renderFinancialAlerts,visibleSourceWarnings} from './financial-alerts-view.js';
@@ -1151,6 +1151,14 @@ function showSnapshot(snapshot) {
   const accountingOnly=S.source.sourceKind==='ACCOUNTING_ONLY';
   $('#simulator-app').innerHTML=`<div id="simulator-intro">${hero(true)}</div>${renderPartialDataNotice(snapshot)}<div id="simulation-result"></div>${capturedFields(snapshot)}${accountingOnly?'':`<h2 class="sim-evidence-title">Conferência dos relatórios de origem</h2>${difalOptions(snapshot)}<div id="simulator-projection"></div><div id="simulator-revenue-reconciliation"></div><div id="simulator-difal"></div><div id="simulator-anticipation"></div>${renderSection22(snapshot.rbt12Extraction)}<div id="rbt12-schedule">${renderRbt12Schedule(snapshot.rbt12Schedule||snapshot.result?.rbt12Schedule)}</div>${sourceCard()}`}<div id="simulation-notices"></div>`;
   updateProjection();updateDifalSource();updateAnticipationSource();updateDifalOptions();renderNotices();renderResult();
+  if(documentUuid(snapshot.analysisId)&&currentSnapshotModel(snapshot)&&
+      snapshot.result.regularIssPolicyVersion!==REGULAR_ISS_POLICY_VERSION&&
+      snapshot.result.regimes.some(row=>['presumed','actual'].includes(row.id)&&row.dre?.iss<0)){
+    const notice=document.createElement('section');
+    notice.className='card sim-version-notice';
+    notice.innerHTML=`<p role="status"><strong>ISS calculado pela regra anterior.</strong> Esta DRE conserva os valores da emissão. No Lucro Presumido e no Lucro Real, a nova regra aplica a alíquota diretamente aos serviços tributáveis. Para substituir a publicação, confira a análise e selecione “Atualizar e salvar DRE”.</p><a class="sim-back" href="/analyses.html?${new URLSearchParams({id:snapshot.analysisId})}">Conferir análise da empresa →</a>`;
+    $('#simulator-intro').after(notice);
+  }
   if(documentUuid(snapshot.analysisId)&&snapshot.result?.analysisPeriod?.missingMonths?.length){
     const notice=document.createElement('section');notice.className='card sim-version-notice';notice.innerHTML=`<p><strong>Competências desta versão salva.</strong> Para recuperar meses que não foram incluídos pelas regras anteriores, gere novamente com os relatórios atuais da empresa. O histórico não é preenchido artificialmente.</p><a class="sim-back" href="/analyses.html?${new URLSearchParams({id:snapshot.analysisId})}">Atualizar competências na análise →</a>`;$('#simulator-intro').after(notice);
   }

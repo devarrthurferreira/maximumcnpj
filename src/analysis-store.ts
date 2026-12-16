@@ -17,7 +17,7 @@ import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,buildAnalysisPeriod,selectAnalysisP
 import type {AnalysisPeriod} from '../public/analysis-period.js';
 import {resolveRegimeSelection,requiresSimplesReference,comparisonRegimeSelection,issuanceRegimeSelection} from '../public/regime-selection.js';
 import {upgradeDifalPolicy} from '../public/simulator-engine.js';
-import {rentalIssRefreshPending,rentalIssVersionForSource} from './rental-iss-refresh.ts';
+import {rentalIssRefreshPending,rentalIssVersionForSource,regularIssVersionForSource} from './rental-iss-refresh.ts';
 import type {DifalPolicy} from '../public/simulator-engine.js';
 import {ANALYSIS_VERSION,ANALYSIS_GROUPS,ACCOUNTING_FIELDS,analysisObject,analysisId,analysisRevision,
   analysisYear,analysisSelection,analysisDifalPolicy,defaultFiscalData,effectiveAnalysisDifalPolicy,parseFiscalData,parseAccountingData,accountingForYear} from './analysis-contract.ts';
@@ -32,7 +32,7 @@ import type {AnalysisDeletionReceipt} from './analysis-deletion.ts';
 type Author={id:string;name:string};
 type Sector<T>={revision:number;status:'DRAFT'|'COMPLETE';data:T;completedAt:Date|null;updatedAt:Date;updatedBy:Author;
   confirmation?:{fingerprint:string;generationId:string;purchaseJobId:string;salesJobId:string;extractionId:string|null;months:string[];configRevision:number;analysisPeriod?:AnalysisPeriod}|null};
-type Current={id:string;analysisRevision:number|null;createdAt:Date;modelVersion:string|null;legacy:boolean;sourceFingerprint?:string|null;fiscalDataUsed?:boolean;sourceMonths?:string[];rentalIssPolicyVersion?:string;issuancePolicy?:string;calculationKey?:string;};
+type Current={id:string;analysisRevision:number|null;createdAt:Date;modelVersion:string|null;legacy:boolean;sourceFingerprint?:string|null;fiscalDataUsed?:boolean;sourceMonths?:string[];rentalIssPolicyVersion?:string;regularIssPolicyVersion?:string;issuancePolicy?:string;calculationKey?:string;};
 type Analysis=Doc & {clientId:string;company:{name:string;code:string|null;cnpj?:string|null};version:string;activated:boolean;revision:number;
   config:AnalysisConfig;fiscal:Sector<FiscalData>;accounting:Sector<AccountingData>;currentSimulation:Current|null;
   legacy:boolean;legacyReference?:{simulationId:string;monthlyInputsPreserved:boolean};createdAt:Date;createdBy:Author;updatedAt:Date;
@@ -202,9 +202,13 @@ async function presentation(item:Analysis,options:AnalysisReadOptions={},prepare
     (comparisonRegimeSelection(item.config.regimeSelection).selected.length<4||
       !!checked?.source.monthlyReports.some(row=>row.purchaseReview&&ready.months.includes(row.sourceMonth)));
   const rentalPolicyStale=!options.summary&&rentalIssRefreshPending(current,checked?.source);
+  const regularIssPolicy=!options.summary&&current&&checked
+    ?regularIssVersionForSource(checked.source.monthlyReports.filter(row=>ready.months.includes(row.sourceMonth)),item.fiscal.data.monthlyOverrides)
+    :null;
+  const regularIssStale=!!regularIssPolicy&&current?.regularIssPolicyVersion!==regularIssPolicy;
   const canCompleteAccounting=item.accounting.status==='DRAFT'&&ready.issues.every(issue=>issue.sector!=='accounting'||issue.code==='ACCOUNTING_NOT_CONFIRMED')&&
     (!!ready.analysisPeriod?.sourceYear||!!accountingOnlyPeriod(item.accounting.data));
-  const analysis={...rest,accounting:{...item.accounting,data:accountingForYear(item.accounting.data,ready.analysisPeriod?.sourceYear)},id,periodPolicy:JAN_SEP_POLICY,readiness:{...ready,canCompleteAccounting},currentSimulation:current?{...current,stale:coverageChanged || comparisonStale || rentalPolicyStale || current.legacy || current.modelVersion!==JAN_SEP_MODEL_VERSION || current.analysisRevision!==item.revision ||
+  const analysis={...rest,accounting:{...item.accounting,data:accountingForYear(item.accounting.data,ready.analysisPeriod?.sourceYear)},id,periodPolicy:JAN_SEP_POLICY,readiness:{...ready,canCompleteAccounting},currentSimulation:current?{...current,stale:coverageChanged || comparisonStale || rentalPolicyStale || regularIssStale || current.legacy || current.modelVersion!==JAN_SEP_MODEL_VERSION || current.analysisRevision!==item.revision ||
     (!options.summary&&(current.fiscalDataUsed===true)!==(ready.partial.fiscalDataUsed===true))||
     (!options.summary&&(!ready.partial.missingSectors.includes('fiscal')||ready.partial.fiscalDataUsed===true)&&
       (!checked || checked.fingerprint!==(current.sourceFingerprint??item.fiscal.confirmation?.fingerprint)))}:null};
@@ -248,6 +252,7 @@ function currentOf(snapshot:any,revision:number|null,legacy:boolean):Current{
     sourceFingerprint:snapshot.analysisEvidence?.fiscal?.sourceFingerprint||null,fiscalDataUsed:snapshot.partialData?.fiscalDataUsed===true,
     ...(snapshot.calculationKey?{calculationKey:snapshot.calculationKey}:{}),
     ...(snapshot.issuancePolicy?{issuancePolicy:snapshot.issuancePolicy}:{}),
+    ...(snapshot.result?.regularIssPolicyVersion?{regularIssPolicyVersion:snapshot.result.regularIssPolicyVersion}:{}),
     ...(snapshot.result?.rentalIssPolicyVersion?{rentalIssPolicyVersion:snapshot.result.rentalIssPolicyVersion}:{}),
     ...(Array.isArray(snapshot.analysisPeriod?.includedMonths)?{sourceMonths:[...snapshot.analysisPeriod.includedMonths]}:{})};
 }
@@ -583,11 +588,12 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     const source=accountingOnly?accountingOnlySource(item,prepared.analysisPeriod!):selectAnalysisSourceMonths(prepared.checked!.source,prepared.months),sourceFingerprint=prepared.checked?.fingerprint||null;
     // A source/options change can invalidate confirmation without incrementing the editable analysis revision.
     const rentalIssPolicy=rentalIssVersionForSource(source);
+    const regularIssPolicy=accountingOnly?null:regularIssVersionForSource(source.monthlyReports,item.fiscal.data.monthlyOverrides);
     const revisedComparison=!options.completeReplacementOf&&(source.monthlyReports.some(m=>m.purchaseReview)||
       comparisonRegimeSelection(item.config.regimeSelection).selected.length<4);
     // Leave unaffected companies' deterministic IDs unchanged, including existing published DREs.
     const calculationKey=deterministicId(JSON.stringify(['generate',item._id,item.revision,JAN_SEP_MODEL_VERSION,sourceFingerprint,missingSectors,fiscalDataUsed,source.analysisPeriod?.includedMonths,
-      ...(rentalIssPolicy?[rentalIssPolicy]:[]),...(revisedComparison?[ISSUANCE_POLICY]:[])]));
+      ...(rentalIssPolicy?[rentalIssPolicy]:[]),...(regularIssPolicy?[regularIssPolicy]:[]),...(revisedComparison?[ISSUANCE_POLICY]:[])]));
     if(!accountingOnly&&!missingSectors.includes('accounting')){
       const expenses=accountingForYear(item.accounting.data,source.analysisPeriod?.sourceYear).months;
       const unfilled=source.monthlyReports!.filter(row=>!expenses.some(expense=>expense.sourceMonth===row.sourceMonth&&ACCOUNTING_FIELDS.every(key=>expense[key]!==null))).map(row=>row.sourceMonth);

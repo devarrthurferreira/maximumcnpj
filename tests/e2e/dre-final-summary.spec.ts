@@ -49,7 +49,7 @@ test('o crédito das compras é comum aos três regimes mesmo com D − C negati
   await page.goto('/simulator.html?simulation='+saved._id);
   await expectConsolidatedDre(page);
   const values=['R$ 0,00','R$ 180.279,79','R$ 180.279,79','R$ 180.279,79'];
-  const balances=['R$ 0,00','-R$ 7.695,16','-R$ 26.127,63','-R$ 26.127,63'];
+  const balances=['R$ 0,00','-R$ 7.695,16','-R$ 26.264,60','-R$ 26.264,60'];
   const omitted='[data-dre-row="cbsIbsBalance"],[data-dre-row="consumptionBalance"],[data-dre-row="consumptionGenerated"]';
   await page.locator('.dre-tax-details > summary').click();
   await expect(page.locator(omitted)).toHaveCount(0);
@@ -93,9 +93,11 @@ test('DRE e impressão usam devoluções no débito de ICMS e compras no crédit
   await tax.locator('.dre-tax-details > summary').click();
   const detail=tax.locator('[data-icms-reconciliation="dre"]');
   const byRegime=(hybrid:string,regular:string)=>['R$ 0,00','R$ '+hybrid,'R$ '+regular,'R$ '+regular];
-  await expect(tax.locator('[data-dre-row="consumptionDebit"] td')).toHaveText(byRegime('172.584,63','154.152,16'));
+  await expect(tax.locator('[data-dre-row="consumptionDebit"] td')).toHaveText(byRegime('172.584,63','154.015,19'));
   await expect(tax.locator('[data-dre-row="consumptionUsed"] td')).toHaveText(byRegime('45.069,97','45.069,97'));
-  await expect(tax.locator('[data-tax-row="cbsIbsNet"] td')).toHaveText(byRegime('127.514,66','109.082,19'));
+  await expect(tax.locator('[data-tax-row="cbsIbsNet"] td')).toHaveText(byRegime('127.514,66','108.945,22'));
+  await expect(tax.locator('[data-tax-row="iss"] td')).toHaveText(byRegime('0,00','13.725,00'));
+  await expect(dre.locator('[data-dre-row="iss"] td')).toHaveText(['R$ 0,00','R$ 0,00','-R$ 13.725,00','-R$ 13.725,00']);
   await expect(detail.locator('[data-dre-row="icms.debit"] td').nth(2)).toHaveText(money(credits.debit));
   await expect(detail.locator('[data-dre-row="icms.returnDebitReduction"] td').nth(2)).toHaveText(money(-get('icms.returnDebitReduction')));
   await expect(detail.locator('[data-dre-row="icms.purchaseCredit"] td').nth(2)).toHaveText(money(credits.potential));
@@ -226,10 +228,26 @@ test('a linha Simples do Híbrido mostra o DAS sobre a receita dividida no demon
   await expect(page.locator(das).nth(0)).toHaveText('-R$ 779,10');
   // (11.130 × 3,38% + 5.565 × 5,064%) ÷ 1,105.
   await expect(page.locator(das).nth(1)).toHaveText('-R$ 595,48');
-  const net=['R$ 0,00','R$ 1.562,75','R$ 1.369,59','R$ 1.369,59'];
+  const net=['R$ 0,00','R$ 1.562,75','R$ 1.366,82','R$ 1.366,82'];
   await expect(page.locator('#tax-demonstrativo [data-tax-row="cbsIbsNet"] td')).toHaveText(net);
   await page.evaluate(()=>{window.print=()=>{};});
   await page.locator('#print-dre').click();
   await expect(page.locator('#dre-print-document .dre-final-page').last().locator('[data-dre-row="das"] td').nth(1)).toHaveText('-R$ 595,48');
   await expect(page.locator('#dre-print-document [data-tax-row="cbsIbsNet"] td')).toHaveText(net);
+});
+
+test('uma emissão anterior com ISS mantém seus valores e avisa sobre a nova base sem gravar',async({page})=>{
+  const saved=drePdfFixture();
+  saved.analysisId='96969696-9696-4696-8696-969696969606';
+  delete saved.result.regularIssPolicyVersion;
+  const writes:string[]=[];
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{user:{_id:'synthetic',role:'operator',name:'Conferência sintética'}}}));
+  await page.route('**/api/v4/simulations/'+saved._id,route=>route.fulfill({json:saved}));
+  page.on('request',req=>{if(req.url().includes('/api/')&&req.method()!=='GET')writes.push(req.url());});
+  await page.goto('/simulator.html?simulation='+saved._id);
+  await expectConsolidatedDre(page);
+  const notice=page.locator('.sim-version-notice').filter({hasText:'ISS calculado pela regra anterior'});
+  await expect(notice).toBeVisible();
+  await expect(notice.locator('a')).toHaveAttribute('href','/analyses.html?id='+saved.analysisId);
+  expect(writes).toEqual([]);
 });

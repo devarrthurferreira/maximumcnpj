@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.77.3] - 2026-12-16
+
+- Corrige o ISS do Lucro Presumido e do Lucro Real sobre os serviços tributáveis da DRE. Mantém as regras do Simples e a exclusão de locações sem ISS.
+- Concilia os centavos de ISS no comparativo gerencial Jan–Set antes de calcular os débitos de CBS e IBS, os resultados e as provisões. Atualiza a memória de cálculo e os testes de tela, CSV e PDF.
+- Identifica a nova regra nas análises com serviços tributáveis. As versões salvas permanecem disponíveis com os valores de origem até a publicação de uma nova DRE.
+
 ## [0.77.2] - 2026-12-16
 
 - Mantém a comparação gerencial do Lucro Presumido com histórico trimestral parcial. Registra o limite estimado e valida o saldo mínimo demonstrável na tela e nos relatórios, sem confirmar o fechamento fiscal.

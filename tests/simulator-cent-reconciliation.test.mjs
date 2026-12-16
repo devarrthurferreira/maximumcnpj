@@ -69,11 +69,13 @@ test('o total de impostos e o EBITDA fecham com as parcelas de ISS e INSS lança
     'synthetic-precision',null,buildAnalysisPeriod(period,period));
   const saved=calculate();
   const presumed=saved.result.regimes.find(row=>row.id==='presumed');
-  assert.equal(presumed.dre.iss,-904.98);
+  assert.equal(presumed.dre.iss,-1000);
+  assert.equal(presumed.dre.cbsDebit,-9496);
+  assert.equal(presumed.dre.ibsDebit,-91.31);
   assert.equal(presumed.dre.payroll,-2919.01);
-  assert.equal(presumed.dre.ebitda,70657.92);
-  assert.equal(presumed.totalTaxes,32341.78);
-  assert.equal(saved.result.incomeTaxAssessment.regimes.actual.bases.irpjBase,70657.92);
+  assert.equal(presumed.dre.ebitda,70572.88);
+  assert.equal(presumed.totalTaxes,32427.59);
+  assert.equal(saved.result.incomeTaxAssessment.regimes.actual.bases.irpjBase,70572.88);
   checkStatement(saved);
   // In the manual-rate fallback, round ICMS debit and credit separately.
   delete report.icmsOperations;

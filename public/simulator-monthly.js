@@ -1,6 +1,7 @@
 import {assessQuarterlyIncomeTaxes,JAN_SEP_INCOME_TAX_METHOD,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
 import {REPORT_GROUPS} from './simulator-projection.js';
-import {calculateSimulation, draftToInput, postedTaxes, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION, RENTAL_ISS_POLICY_VERSION} from './simulator-engine.js';
+import {calculateSimulation, draftToInput, DEFAULT_RATES, REGULAR_ISS_POLICY_VERSION, postedTaxes, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION, RENTAL_ISS_POLICY_VERSION} from './simulator-engine.js';
+import {regularIssRounding} from './simulator-cbs-ibs.js';
 import {sumPosted} from './simulator-decimal.js';
 import {parseIcmsOperations} from './simulator-icms.js';
 import {resolveRegimeSelection,requiresSimplesReference} from './regime-selection.js';
@@ -196,15 +197,22 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   check(Number.isSafeInteger(revenueCents)&&Number.isSafeInteger(positiveRevenueCents),'Receita do período acima do limite seguro.');
   const revenueContext={version:REVENUE_CONTEXT_VERSION,method:'ACTUAL_REPORT_MONTHS',revenueCents,sourceMonths:reports.map(row=>row.sourceMonth),
     ...(positiveRevenueCents===revenueCents?{}:{positiveRevenueCents})};
-  const monthlyResults=prepared.map(({row,index,groups,values})=>{
+  const taxableServices=prepared.map(({row,values})=>{
     const rentalCents=row.issExemptRentalCents??0;
     check(Number.isSafeInteger(rentalCents)&&rentalCents>=0&&rentalCents<=row.fields.serviceRevenueCents,'Receita de locação sem ISS inválida no relatório.');
     check(asCents(values.serviceRevenue)>=rentalCents,'A receita de serviços ajustada não pode ficar abaixo da locação sem ISS importada.');
+    return asCents(values.serviceRevenue)-rentalCents;
+  });
+  // Only the Jan–Sep management statement reconciles ISS to the consolidated base.
+  // The separate quarterly method continues to post each month independently.
+  const issRounding=analysisPeriod?regularIssRounding(taxableServices,DEFAULT_RATES.iss):null;
+  const monthlyResults=prepared.map(({row,index,groups,values})=>{
+    const rentalCents=row.issExemptRentalCents??0;
     const d={...draft,...(rentalCents?{issExemptRentalRevenue:rentalCents/100}:{}),...(rbt12Schedule?{rbt12:rbt12Schedule.rows[index].rbt12Cents===null?null:rbt12Schedule.rows[index].rbt12Cents/100}:{}),values},difal={version:'DIFAL_DRE_V1',monthlyCents:0,annualCents:0,
       sourceAmountCents:0,reportMonths:1,pendingLines:0};
     const anticipation=row.anticipation?{version:'ICMS_ANTICIPATION_DRE_V1',monthlyCents:row.anticipation.amountCents,annualCents:row.anticipation.amountCents*12,
       sourceAmountCents:row.anticipation.amountCents,sourceBaseCents:row.anticipation.baseCents,reportMonths:1,pendingLines:row.anticipation.pendingLines}:null;
-    const raw=calculateSimulation(d,difal,anticipation,revenueContext,row.icmsOperations??null),engineInput=draftToInput(d,difal,anticipation,revenueContext,row.icmsOperations??null);
+    const raw=calculateSimulation(d,difal,anticipation,revenueContext,row.icmsOperations??null,issRounding?.[index]??0),engineInput=draftToInput(d,difal,anticipation,revenueContext,row.icmsOperations??null);
     const review=row.purchaseReview;
     if(review){
       const amount=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -289,6 +297,10 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
       const label=item.label.replace(/médio mensal|mensal|anual|da competência/g,'do período');
       if(pending.length)return {...item,label,unit:'text',value:'Conferência necessária',availability:'UNAVAILABLE',
         formula:`O total não está confirmado. ${pending.map(({sourceMonth,result,entry})=>`${sourceMonth}: ${entry?.availability==='UNAVAILABLE'?(entry.formula||result.simplesDiagnostic?.message||'Conferência necessária. '):'Memória de cálculo ausente ou não numérica.'}`).join(' ')}`};
+      if(analysisPeriod&&(item.id==='regular.cbsIbsIss'||/^dre\.(presumed|actual)\.iss$/.test(item.id))){
+        const formula='(Receita de serviços do período − locações sem ISS) × alíquota de ISS. Diferenças de centavos são conciliadas nas competências com as maiores frações de centavo.';
+        return {...item,label,formula:(item.id.startsWith('dre.')?'Dedução de ISS. ':'')+formula,value:sumPosted(entries.map(({entry})=>entry.value))};
+      }
       const aggregation='Soma dos valores calculados separadamente em cada competência importada.';
       const formula=item.id.startsWith('hybrid.das')?'Soma das bases de cada competência. '+item.formula:
         isConsumptionBaseMemory(item.id)||/^group\.[^.]+\.netBase$/.test(item.id)?aggregation+' '+item.formula:aggregation;
@@ -356,7 +368,9 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   memory.push({id:'simples.diagnostic',section:'Simples Nacional',label:'Condição do cálculo no período',formula:'Cada competência mantém sua RBT12 e seu motivo; disponibilidade não confirma enquadramento fiscal.',value:diagnoses.map(item=>`${item.sourceMonth}: ${item.message}`).join(' '),unit:'text'},
     {id:'simples.action',section:'Simples Nacional',label:'Conferência necessária',formula:simplesDiagnostic.statusCode,value:simplesDiagnostic.action,unit:'text'});
   }
-  const result={...first,...(monthlyResults.some(row=>(row.engineInput.issExemptRentalRevenue??0)>0)?{rentalIssPolicyVersion:RENTAL_ISS_POLICY_VERSION}:{}),...(rbt12Schedule?{rbt12Source:rbt12Schedule.source||'SIMPLES_SECTION_22'}:{}),incomeTaxAssessment:incomeTaxes.incomeTaxAssessment,version:analysisPeriod?JAN_SEP_MODEL_VERSION:MONTHLY_MODEL_VERSION,method:MONTHLY_VERSION,...(analysisPeriod?{analysisPeriod}:{}),annualRevenue,...(simplesDiagnostic?{simplesDiagnostic}:{}),regimes,credits,memory,warnings,monthlyResults,...(rbt12Schedule?{rbt12Schedule}:{}),
+  const result={...first,
+    ...(monthlyResults.some(row=>row.result.regularIssPolicyVersion)?{regularIssPolicyVersion:REGULAR_ISS_POLICY_VERSION}:{}),
+    ...(monthlyResults.some(row=>(row.engineInput.issExemptRentalRevenue??0)>0)?{rentalIssPolicyVersion:RENTAL_ISS_POLICY_VERSION}:{}),...(rbt12Schedule?{rbt12Source:rbt12Schedule.source||'SIMPLES_SECTION_22'}:{}),incomeTaxAssessment:incomeTaxes.incomeTaxAssessment,version:analysisPeriod?JAN_SEP_MODEL_VERSION:MONTHLY_MODEL_VERSION,method:MONTHLY_VERSION,...(analysisPeriod?{analysisPeriod}:{}),annualRevenue,...(simplesDiagnostic?{simplesDiagnostic}:{}),regimes,credits,memory,warnings,monthlyResults,...(rbt12Schedule?{rbt12Schedule}:{}),
     bestRegimeId:ranked[0]?.id||null,difference:ranked.length?ranked[0].annualProfit-ranked.at(-1).annualProfit:0};
   applyIncomeTaxAssessment(result,incomeTaxes.incomeTaxAssessment,false);
   projection.scenario={unit:'CENTS',annual:{revenueCents:sum(monthlyResults.map(row=>asCents(row.values.salesRevenue,true)+asCents(row.values.serviceRevenue)))},months:monthlyResults.map(({sourceMonth,groups,values})=>({sourceMonth,groups,values}))};

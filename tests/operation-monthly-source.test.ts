@@ -5,8 +5,8 @@ import {baselineMonth,calculateMonthlySimulation,monthlyProjection} from '../pub
 import {JAN_SEP_POLICY} from '../public/analysis-period.js';
 import {buildSimulationRbt12Schedule} from '../public/simulator-rbt12.js';
 import {OPERATION_CATALOG_VERSION} from '../src/operation-catalog.ts';
-import {rentalIssRefreshPending,rentalIssVersionForSource} from '../src/rental-iss-refresh.ts';
-import {RENTAL_ISS_POLICY_VERSION} from '../public/simulator-engine.js';
+import {rentalIssRefreshPending,rentalIssVersionForSource,regularIssVersionForSource} from '../src/rental-iss-refresh.ts';
+import {REGULAR_ISS_POLICY_VERSION,RENTAL_ISS_POLICY_VERSION} from '../public/simulator-engine.js';
 
 const row=(natureCode:string,totalCents:number,extra:Record<string,unknown>={})=>({natureCode,totalCents,serviceDate:'2026-01-15',
   document:'12345678900',documentKind:'CPF',cnpj:'',valid:false,recipientUf:'SP',description:'Descrição não classifica operação',...extra});
@@ -348,4 +348,19 @@ test('código 9005 incompleto e vizinhos não autorizam isenção por texto ou m
   assert.equal(month.operationAudit.excludedPurchaseCents,100);
   assert.throws(()=>selectOperationMonths(purchases,report([row('9005',100,{issExemptRental:true})]),'MG'),/locação/);
   assert.throws(()=>selectOperationMonths(purchases,report([row('9000',100,{rawNatureCode:'9005002'})]),'MG'),/diverge/);
+});
+
+
+test('versão do ISS regular considera somente serviços tributáveis depois dos ajustes do Fiscal',()=>{
+  const month={sourceMonth:'2026-02',fields:{serviceRevenueCents:10100},issExemptRentalCents:10000};
+  const rental={...month,fields:{serviceRevenueCents:10000}};
+  const sales={...month,fields:{serviceRevenueCents:0},issExemptRentalCents:0};
+  const override=(serviceRevenue:number)=>[{sourceMonth:month.sourceMonth,serviceRevenue}];
+  assert.equal(regularIssVersionForSource([month]),REGULAR_ISS_POLICY_VERSION);
+  assert.equal(regularIssVersionForSource([rental]),null);
+  assert.equal(regularIssVersionForSource([sales]),null);
+  assert.equal(regularIssVersionForSource([month],override(100)),null);
+  assert.equal(regularIssVersionForSource([rental],override(100.01)),REGULAR_ISS_POLICY_VERSION);
+  assert.equal(regularIssVersionForSource([sales],override(0.01)),REGULAR_ISS_POLICY_VERSION);
+  assert.equal(regularIssVersionForSource([{...month,issExemptRentalCents:0}],override(0)),null);
 });
