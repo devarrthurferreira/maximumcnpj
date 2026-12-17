@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {database, collection, scope, closeDatabase} from '../src/store.ts';
 import {resetLookupIndexes} from '../src/lookup-db.ts';
-import {importCatalog} from '../src/lookup-catalog.ts';
+import {importCatalog, setServiceRecipients} from '../src/lookup-catalog.ts';
+import {applyServiceRecipientDeclaration} from '../src/sales-revenue-kpis.ts';
 import {createGeneration, attachGenerationPurchase, attachGenerationSale} from '../src/generation-store.ts';
 import {uploadLookup, finalizeLookup} from '../src/lookup-jobs.ts';
 import {purchaseSummary, purchaseExport, generationRevenue, revenueExport, reconciledPurchaseData} from '../src/purchase-store.ts';
@@ -173,6 +174,30 @@ test('a DRE vigente de serviços fornece o total por competência e preserva o s
     assert.equal((await generationRevenue(gen._id,clientId)).publishedServiceRevenue?.totalCents,100001);
     const csv=(await revenueExport(sale._id,SALES_MODE)).content;
     assert(csv.includes('"Receita de serviços da DRE publicada";1000,01'));assert(csv.includes('"2026-08";321,12'));
+    const other=(await importCatalog(actor,[{code:'997',name:'Outra empresa sintética',uf:'MG'}])).items[0].id;
+    await assert.rejects(setServiceRecipients({...actor,role:'viewer'},clientId,{group:'CPF'}),(err:any)=>err.code==='FORBIDDEN');
+    await setServiceRecipients(actor,other,{group:'CPF'});
+    assert.deepEqual((await closing()).revenueKpis,actual.revenueKpis);
+    await setServiceRecipients(actor,clientId,{group:'CPF'});
+    const confirmed=await closing(), kpis=confirmed.revenueKpis!;
+    assert.deepEqual(confirmed.customers,actual.customers);
+    assert.deepEqual(confirmed.publishedServiceRevenue,{...actual.publishedServiceRevenue,recipientGroup:'CPF'});
+    assert.equal(kpis.totalCents,100001);assert.equal(kpis.declaredServiceRecipient,'CPF');
+    assert.deepEqual(kpis.groups.map(g=>[g.key,g.totalCents,g.percent]),[['OPTANTE',0,0],['NAO_OPTANTE',0,0],['CPF',100001,100]]);
+    assert.deepEqual(kpis.monthly.map(m=>m.groups.find(g=>g.key==='CPF')!.totalCents),[32112,67889]);
+    assert.equal((await generationRevenue(gen._id,clientId)).publishedServiceRevenue?.recipientGroup,'CPF');
+    const updatedCsv=(await revenueExport(sale._id,SALES_MODE)).content;
+    assert(updatedCsv.includes('Pessoas físicas (CPF) · 100,00%'));assert(!updatedCsv.includes('Tomadores sem identificação'));
+    // Mixed services retain the amounts already attributed to customers in the documents.
+    const groups=[
+      {key:'OPTANTE',newTotalCents:400,returnsCents:20,totalCents:380,adjustmentCents:0,percent:38},
+      {key:'CPF',newTotalCents:220,returnsCents:0,totalCents:220,adjustmentCents:0,percent:22},
+      {key:'UNIDENTIFIED',newTotalCents:0,returnsCents:0,totalCents:400,adjustmentCents:400,percent:40}];
+    const totals={groups,newTotalCents:620,returnsCents:20,totalCents:1000,adjustmentCents:400};
+    const mixed=await applyServiceRecipientDeclaration(clientId,{...totals,basis:'PUBLISHED_DRE',simulationId:id,monthly:[{...totals,sourceMonth:months[0]}]});
+    assert.deepEqual(mixed.groups,[groups[0],{...groups[1],totalCents:620,adjustmentCents:400,percent:62}]);
+    await setServiceRecipients(actor,clientId,{group:'UNIDENTIFIED'});
+    assert.deepEqual((await closing()).revenueKpis,actual.revenueKpis);
     await statements.updateOne(scope({_id:id}),{$set:{'monthlyDre.regimes.1.rows.1.months':[321.11,678.90]}});
     assert.equal((await closing()).publishedServiceRevenue,undefined);
     await statements.replaceOne(scope({_id:id}),saved as any);

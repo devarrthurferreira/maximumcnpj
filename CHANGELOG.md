@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.12] - 2026-12-17
+
+- O resumo de vendas permite classificar a receita de serviços pendente de identificação em pessoas físicas mediante confirmação no cadastro da empresa. A classificação é aplicada às competências da DRE publicada e aparece nos cartões, na impressão, no PDF e no CSV.
+
 ## [0.77.11] - 2026-12-17
 
 - Os cartões do resumo de vendas exibem a participação sobre a receita conciliada e identificam o período do arquivo das contagens, linhas e subtotais por enquadramento.

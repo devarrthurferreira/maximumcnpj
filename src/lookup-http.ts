@@ -10,7 +10,7 @@ import { routeAnalyses } from './analysis-http.ts';
 import { PURCHASE_MODE, SALES_MODE, isFinancialMode } from './purchase-domain.ts';
 import { ensureLookupIndexes, getJob } from './lookup-db.ts';
 import type { LookupActor } from './lookup-db.ts';
-import { listCatalog, importCatalog } from './lookup-catalog.ts';
+import { listCatalog, importCatalog, setServiceRecipients } from './lookup-catalog.ts';
 import { createLookup,uploadLookup,finalizeLookup,processLookup,cancelLookup,repeatLookup,recheckLookup } from './lookup-jobs.ts';
 import { lookupProgress } from './lookup-engine.ts';
 import { routeSimplesDocuments } from './blob-documents.ts';
@@ -93,6 +93,8 @@ export async function routeV4(actor:LookupActor,method:string,url:URL,input:any)
   const path=url.pathname.replace('/api/v4',''),p=integer(url.searchParams.get('page')||1,1,100000),client=url.searchParams.get('clientId')||'';
   if(path==='/clients'&&method==='GET')return listCatalog();
   if(path==='/clients/import'&&method==='POST')return importCatalog(actor,input.rows);
+  const recipients = path.match(/^\/clients\/([a-f0-9-]{36})\/service-recipients$/);
+  if (recipients && method==='PATCH') return setServiceRecipients(actor,recipients[1],input);
   if(path==='/dashboard'&&method==='GET')return dashboard(client,url.searchParams.get('summary')==='1');
   if(path==='/dashboard/classification'&&method==='GET')return dashboardClassification(client);
   if(path==='/activity'&&method==='GET')return activityHistory({clientId:client,page:p,search:url.searchParams.get('search')||'',kind:url.searchParams.get('kind')||''});

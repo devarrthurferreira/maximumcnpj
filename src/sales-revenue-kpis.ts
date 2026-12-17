@@ -100,3 +100,19 @@ export async function salesRevenueKpis(closing:RevenueReconciliation, docs:Docum
   return period('DOCUMENT_REVENUE',docs.map(m=>({sourceMonth:m.sourceMonth,...closeGroups(m.groups.map(g=>
     groupAmount(g.key,g.newTotalCents,g.returnsCents,exactSignedCents(g.newTotalCents-g.returnsCents))))})));
 }
+
+/** Attribute only the service remainder that could not be assigned from the documents. */
+export async function applyServiceRecipientDeclaration(clientId:string, kpis:SalesRevenueKpis):Promise<SalesRevenueKpis> {
+  if (kpis.basis!=='PUBLISHED_DRE' || !kpis.groups.some(g=>g.key==='UNIDENTIFIED')) return kpis;
+  const company = await (await collection('clients')).findOne(scope({_id:clientId, 'serviceRecipientDeclaration.group':'CPF'}), {projection:{_id:1}});
+  if (!company) return kpis;
+  const monthly = kpis.monthly.map(month => {
+    const remainder = month.groups.find(g=>g.key==='UNIDENTIFIED');
+    if (!remainder) return month;
+    const groups = month.groups.filter(g=>g.key!=='UNIDENTIFIED').map(group => group.key==='CPF'
+      ? groupAmount('CPF',group.newTotalCents,group.returnsCents,exactSignedCents(group.totalCents+remainder.totalCents))
+      : group);
+    return {sourceMonth:month.sourceMonth, ...closeGroups(groups)};
+  });
+  return {...period(kpis.basis,monthly,kpis.simulationId), declaredServiceRecipient:'CPF'};
+}

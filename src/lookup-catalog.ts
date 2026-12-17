@@ -25,3 +25,16 @@ export async function importCatalog(actor:LookupActor,rows:any){
   return {items,success:items.filter(v=>v.ok).length,failed:items.filter(v=>!v.ok).length};
 }
 export async function listCatalog(){return {items:await (await collection('clients')).find(scope()).sort({active:-1,code:1,name:1}).limit(2000).toArray()};}
+
+export async function setServiceRecipients(actor:LookupActor, clientId:string, input:unknown) {
+  admin(actor);
+  const group = input && typeof input === 'object' && 'group' in input ? input.group : null;
+  need(group === 'CPF' || group === 'UNIDENTIFIED', 'Informe a classificação dos tomadores de serviços.');
+  const changes = group === 'CPF'
+    ? {$set:{serviceRecipientDeclaration:{group, confirmedBy:actor._id, confirmedAt:new Date()}}}
+    : {$unset:{serviceRecipientDeclaration:'' as const}};
+  const result = await (await collection('clients')).updateOne(scope({_id:clientId}), changes);
+  need(result.matchedCount === 1, 'Empresa não encontrada.', 404, 'NOT_FOUND');
+  await audit(actor._id, 'catalog.serviceRecipients.'+group, clientId);
+  return {clientId, group};
+}

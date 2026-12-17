@@ -1,6 +1,6 @@
 {
   "name": "maximum-cnpj",
-  "version": "0.77.11",
+  "version": "0.77.12",
   "private": true,
   "type": "module",
   "description": "Consultas CNPJ, histórico por empresa e relatórios Python com Node.js e MongoDB",

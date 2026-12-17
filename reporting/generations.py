@@ -382,8 +382,10 @@ def generation_revenue_story(meta, width, styles, scope):
                            f'({kpis["monthly"][0]["sourceMonth"]} a {kpis["monthly"][-1]["sourceMonth"]}).', 'small'))
         if statement:
             company = section['company']
+            recipients = ('Pessoas físicas (CPF) · 100,00%. Classificação dos tomadores confirmada para esta empresa.'
+                          if statement.get('recipientGroup') == 'CPF' else 'Os tomadores não estão identificados nos documentos.')
             story.append(p(f'{company["code"]} · {company["name"]} | Receita de serviços da DRE publicada: '
-                           f'{money(statement["totalCents"])}. Os tomadores não estão identificados nos documentos. '
+                           f'{money(statement["totalCents"])}. {recipients} '
                            'O quadro de naturezas acima mostra os documentos importados.', 'small'))
     story.append(p('VENDA, serviços de prefixo 9000 e locação 9005002 formam a receita bruta elegível. Somente DEVOLUCAO_VENDA no relatório '
                    'de compras reduz essa receita, na competência da coluna H, uma única vez. Devoluções de compra e '

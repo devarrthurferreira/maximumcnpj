@@ -3,7 +3,7 @@ import type {reconciledPurchaseData} from './purchase-store.ts';
 import {need} from './security.ts';
 import {assertGenerationNotDeleted} from './generation-deletion.ts';
 import {PURCHASE_MODE, SALES_MODE, reportPeriod, exactCents, exactSignedCents, financialReportingStatus, reconciledSignedPercentages, type FinancialMode} from './purchase-domain.ts';
-import {salesRevenueKpis} from './sales-revenue-kpis.ts';
+import {salesRevenueKpis, applyServiceRecipientDeclaration} from './sales-revenue-kpis.ts';
 import {sameReportCompetences} from './report-competence.ts';
 import {classifyOperationNature, classifySalesNature, normalizeOperationNature} from './operation-catalog.ts';
 import {reconcileRevenueMonths, unavailableRevenueReconciliation, type RevenueMetadata, type RevenueReconciliation, CUSTOMER_REVENUE_LABELS, type SalesAudiencePeriod} from '../public/revenue-reconciliation.js';
@@ -160,10 +160,12 @@ async function revenueFromPair(purchases:ReportData, sales:ReportData, ids:Reven
     audienceMonths.reduce((sum, item) => exactSignedCents(sum + item.totalCents), 0) === totals.totalCents,
     'O Novo total das saídas e as devoluções por cliente divergem dos documentos.', 409, 'REVENUE_INCONSISTENT');
   const docs = monthly.map(row => ({sourceMonth:row.sourceMonth, groups:[...revenueGroups.get(row.sourceMonth)!.values()]}));
-  const revenueKpis = await salesRevenueKpis(closing, docs);
-  const pureServices = revenueKpis.basis === 'PUBLISHED_DRE' && revenueKpis.totalCents > 0 &&
-    revenueKpis.monthly.every(m => m.newTotalCents === 0 && m.groups.every(g => g.key === 'UNIDENTIFIED' || g.totalCents === 0));
+  const originalKpis = await salesRevenueKpis(closing, docs);
+  const pureServices = originalKpis.basis === 'PUBLISHED_DRE' && originalKpis.totalCents > 0 &&
+    originalKpis.monthly.every(m => m.newTotalCents === 0 && m.groups.every(g => g.key === 'UNIDENTIFIED' || g.totalCents === 0));
+  const revenueKpis = await applyServiceRecipientDeclaration(sales.summary.job.clientId,originalKpis);
   const publishedServiceRevenue = pureServices ? {simulationId:revenueKpis.simulationId!, totalCents:revenueKpis.totalCents,
+    ...(revenueKpis.declaredServiceRecipient ? {recipientGroup:revenueKpis.declaredServiceRecipient} : {}),
     onlyNature8000:salesRows.length > 0 && salesRows.every(row => normalizeOperationNature(row.natureCode) === '8000'),
     monthly:revenueKpis.monthly.map(({sourceMonth,totalCents}) => ({sourceMonth,totalCents}))} : undefined;
   return {...closing, customers:{basis:'NEW_TOTAL_MINUS_SALES_RETURNS_V1', ...totals, monthly:audienceMonths},

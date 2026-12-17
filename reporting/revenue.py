@@ -296,6 +296,26 @@ def _statement_kpis(snapshot, docs):
     return _kpi_period(monthly, snapshot['_id'])
 
 
+def _apply_service_recipient_declaration(db, workspace, client_id, kpis):
+    if kpis['basis'] != 'PUBLISHED_DRE' or not any(g['key'] == 'UNIDENTIFIED' for g in kpis['groups']):
+        return kpis
+    company = db.clients.find_one({'workspaceId': workspace, '_id': client_id,
+                                   'serviceRecipientDeclaration.group': 'CPF'}, {'_id': 1})
+    if company is None:
+        return kpis
+    monthly = []
+    for month in kpis['monthly']:
+        remainder = next((row for row in month['groups'] if row['key'] == 'UNIDENTIFIED'), None)
+        if remainder is None:
+            monthly.append(month)
+            continue
+        groups = [_kpi_group(g['key'], g['newTotalCents'], g['returnsCents'],
+                             g['totalCents'] + (remainder['totalCents'] if g['key'] == 'CPF' else 0))
+                  for g in month['groups'] if g['key'] != 'UNIDENTIFIED']
+        monthly.append({'sourceMonth': month['sourceMonth'], **_kpi_amounts(groups)})
+    return {**_kpi_period(monthly, kpis['simulationId']), 'declaredServiceRecipient': 'CPF'}
+
+
 def revenue_from_pair(purchases, sales, metadata, db=None, workspace=None):
     if purchases is None or sales is None:
         return unavailable_revenue('O fechamento exige compras e vendas selecionadas na mesma geração.', metadata)
@@ -332,10 +352,13 @@ def revenue_from_pair(purchases, sales, metadata, db=None, workspace=None):
     if not kpis:
         kpis = _kpi_period([{'sourceMonth': m['sourceMonth'], **_kpi_amounts([_kpi_group(
             g['key'], g['newTotalCents'], g['returnsCents'], g['newTotalCents'] - g['returnsCents']) for g in m['groups']])} for m in docs])
+    pure_services = kpis['basis'] == 'PUBLISHED_DRE' and kpis['totalCents'] > 0 and all(m['newTotalCents'] == 0 and all(
+        g['key'] == 'UNIDENTIFIED' or g['totalCents'] == 0 for g in m['groups']) for m in kpis['monthly'])
+    kpis = _apply_service_recipient_declaration(db, workspace, closing['clientId'], kpis)
     closing['revenueKpis'] = kpis
-    if kpis['basis'] == 'PUBLISHED_DRE' and kpis['totalCents'] > 0 and all(m['newTotalCents'] == 0 and all(
-            g['key'] == 'UNIDENTIFIED' or g['totalCents'] == 0 for g in m['groups']) for m in kpis['monthly']):
+    if pure_services:
         closing['publishedServiceRevenue'] = {'simulationId': kpis['simulationId'], 'totalCents': kpis['totalCents'],
+            **({'recipientGroup': 'CPF'} if kpis.get('declaredServiceRecipient') == 'CPF' else {}),
             'onlyNature8000': bool(sales['lineCount'] and s['onlyNature8000']), 'monthly': [
                 {'sourceMonth': m['sourceMonth'], 'totalCents': m['totalCents']} for m in kpis['monthly']]}
     return closing

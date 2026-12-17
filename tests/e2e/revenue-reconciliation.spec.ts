@@ -132,21 +132,28 @@ test('o resumo usa o Novo total integral e abate as devoluções no grupo e no m
   await expect(panel.getByRole('button',{name:'Baixar fechamento CSV'})).toHaveCount(1);
 });
 
-test('receita de serviços publicada aparece aberta na tela com o total, meses e origem',async({page})=>{
+for (const declared of [false,true]) test('receita de serviços publicada mostra os meses e o grupo '+(declared?'CPF confirmado':'sem identificação'),async({page})=>{
   const total={newTotalCents:8000,returnsCents:0,totalCents:8000};
   const groups=[{key:'CPF',...total,percent:100}];
   const base={...closing(0),grossSalesCents:0,serviceSalesCents:0,grossRevenueCents:0,revenueAfterReturnsCents:0,
     customers:{basis:'NEW_TOTAL_MINUS_SALES_RETURNS_V1',...total,groups,monthly:[{sourceMonth:'2026-08',...total,groups}]}};
-  const statement={simulationId:salesJobId,totalCents:100001,onlyNature8000:true,
+  const statement={simulationId:salesJobId,totalCents:100001,onlyNature8000:true,...(declared?{recipientGroup:'CPF'}:{}),
     monthly:[{sourceMonth:'2026-08',totalCents:32112},{sourceMonth:'2026-09',totalCents:67889}]};
-  await mount(page,{sales:true,revenue:{...base,period:{startMonth:'2026-08',endMonth:'2026-09',months:2},publishedServiceRevenue:statement}});
+  const kpis={basis:'PUBLISHED_DRE',monthly:statement.monthly,groups:[{key:declared?'CPF':'UNIDENTIFIED',totalCents:100001,percent:100}]};
+  await mount(page,{sales:true,revenue:{...base,period:{startMonth:'2026-08',endMonth:'2026-09',months:2},publishedServiceRevenue:statement,revenueKpis:kpis}});
   await page.goto(`/purchases.html?type=SALES&client=${clientId}&job=${salesJobId}`);
   const panel=page.locator('[data-sales-audience]'), published=panel.locator('[data-published-service-revenue]');
   await expect(published.locator('[data-published-revenue-total]')).toContainText('1.000,01');
   await expect(published.getByRole('row',{name:/08\/2026/})).toContainText('321,12');
   await expect(published.getByRole('row',{name:/09\/2026/})).toContainText('678,89');
   await expect(published.getByRole('link',{name:'Abrir DRE publicada'})).toHaveAttribute('href','/simulator.html?simulation='+salesJobId);
-  await expect(published).toContainText('Tomadores sem identificação na origem');
+  await expect(published).toContainText(declared?'Pessoas físicas (CPF) · 100,00%':'Tomadores sem identificação na origem');
+  const card=page.locator(declared?'[data-sales-kpi="CPF"]':'[data-sales-kpi="UNIDENTIFIED"]');
+  await expect(card.locator('strong')).toContainText('1.000,01');
+  if(declared){
+    await expect(page.locator('[data-sales-kpi="UNIDENTIFIED"]')).toHaveCount(0);
+    await expect(published).not.toContainText('Tomadores sem identificação');
+  }
   await expect(panel.locator('.sales-source-note')).toContainText('80,00');
   await page.setViewportSize({width:320,height:900});
   await expect(published.locator('tfoot')).toBeVisible();

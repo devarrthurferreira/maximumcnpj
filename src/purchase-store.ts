@@ -564,6 +564,7 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
             group.percent === null ? '' : group.percent.toFixed(2).replace('.',',')].join(';'));
         }
         moneyRow('Total dos indicadores de receita',[kpis.newTotalCents,-kpis.returnsCents,kpis.adjustmentCents,kpis.totalCents]);
+        if (kpis.declaredServiceRecipient === 'CPF' && !closing.publishedServiceRevenue) textRow(['Classificação dos serviços sem identificação individual','Pessoas físicas (CPF) por confirmação para esta empresa']);
         textRow(['Competência','Novo total de vendas e serviços','(-) Devoluções','Ajustes da DRE','Receita considerada']);
         for (const month of kpis.monthly) moneyRow(month.sourceMonth,[month.newTotalCents,-month.returnsCents,month.adjustmentCents,month.totalCents]);
         textRow([]);
@@ -571,7 +572,8 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
       const statement = closing.publishedServiceRevenue;
       if (statement) {
         moneyRow('Receita de serviços da DRE publicada', [statement.totalCents]);
-        textRow(['Identificação dos tomadores', '100,00% sem identificação na origem']);
+        textRow(['Identificação dos tomadores', statement.recipientGroup === 'CPF'
+          ? 'Pessoas físicas (CPF) · 100,00% · classificação confirmada para esta empresa' : '100,00% sem identificação na origem']);
         textRow(['DRE publicada', statement.simulationId]);
         textRow(['Competência', 'Receita de serviços da DRE (R$)']);
         for (const month of statement.monthly) moneyRow(month.sourceMonth, [month.totalCents]);

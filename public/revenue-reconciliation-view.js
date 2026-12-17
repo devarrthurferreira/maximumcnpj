@@ -35,10 +35,13 @@ export function renderPublishedServiceRevenue(closing) {
   if (!statement) return '';
   const period = [statement.monthly[0].sourceMonth, statement.monthly.at(-1).sourceMonth].map(monthLabel).join(' a ');
   const rows = statement.monthly.map(row => `<tr><th scope="row">${esc(monthLabel(row.sourceMonth))}</th><td class="numeric">${money(row.totalCents)}</td></tr>`).join('');
+  const recipients = statement.recipientGroup === 'CPF'
+    ? '<strong>Pessoas físicas (CPF) · 100,00%.</strong> Classificação dos tomadores confirmada para esta empresa.'
+    : '<strong>Tomadores sem identificação na origem · 100,00%.</strong> A DRE informa a receita por mês. Os documentos disponíveis não identificam os tomadores desses serviços.';
   return `<section class="published-service-revenue" data-published-service-revenue aria-label="Receita de serviços da DRE publicada">
     <header><div><h3>Receita de serviços da DRE publicada</h3><p>${esc(period)}</p></div>
     <strong data-published-revenue-total>${money(statement.totalCents)}</strong></header>
-    <p><strong>Tomadores sem identificação na origem · 100,00%.</strong> A DRE informa a receita por mês. Os documentos disponíveis não identificam os tomadores desses serviços.</p>
+    <p>${recipients}</p>
     <table aria-label="Receita de serviços por competência"><thead><tr><th>Competência</th><th class="numeric">Receita de serviços</th></tr></thead>
     <tbody>${rows}</tbody><tfoot><tr><th scope="row">Total do período</th><td class="numeric">${money(statement.totalCents)}</td></tr></tfoot></table>
     <a href="/simulator.html?simulation=${encodeURIComponent(statement.simulationId)}">Abrir DRE publicada</a></section>`;
@@ -60,6 +63,7 @@ export function renderSalesRevenue(closing) {
     <header><div><h3>${published?'Receita bruta da DRE publicada':'Receita de vendas e serviços nos documentos'}</h3><p>${esc(kpiPeriod(k))}</p></div>
     <strong data-sales-kpi-total>${money(k.totalCents)}</strong></header>
     <p>O arquivo completo cobre ${esc([closing.period.startMonth,closing.period.endMonth].map(monthLabel).join(' a '))}. A tabela considera vendas e serviços, devoluções de venda e os ajustes do período indicado.</p>
+    ${k.declaredServiceRecipient==='CPF'?'<p>A receita de serviços sem identificação individual foi atribuída a pessoas físicas (CPF) por confirmação para esta empresa.</p>':''}
     <div class="purchase-table"><table aria-label="Receita por grupo de clientes"><thead><tr><th>Grupo</th>${headers}</tr></thead>
     <tbody>${k.groups.map(g=>row(kpiLabel(g.key),g)).join('')}</tbody><tfoot>${row('Total',k)}</tfoot></table></div>
     <details class="revenue-reconciliation-details"><summary>Conferir a receita por competência</summary><div class="purchase-table"><table>
@@ -86,12 +90,13 @@ function fileGroupCounts(report, key) {
 export function renderSalesKpiCards(kpis,interactive=false,report=null) {
   const published=kpis.basis==='PUBLISHED_DRE';
   return `<div class="purchase-cards purchase-cards-sales" data-sales-kpi-cards aria-label="Indicadores de receita por grupo">${kpis.groups.map(g=>{
-    const canFilter=interactive && g.key!=='UNIDENTIFIED';
+    const declaredServices=g.key==='CPF' && report?.revenueReconciliation?.publishedServiceRevenue?.recipientGroup==='CPF';
+    const canFilter=interactive && g.key!=='UNIDENTIFIED' && !declaredServices;
     const tag=canFilter?'button':'article';
     return `<${tag} class="purchase-group" data-sales-kpi="${esc(g.key)}"${canFilter?` data-status="${esc(g.key)}" aria-pressed="false" title="Consultar documentos deste grupo no arquivo"`:''}>
       <span>${esc(kpiLabel(g.key))}</span><strong>${money(g.totalCents)}</strong>
       <span class="purchase-bar" aria-hidden="true"><span style="width:${Math.min(100,Math.max(0,g.percent??0))}%"></span></span>
-      <small>${customerPercent(g.percent)} da receita ${published?'da DRE':'dos documentos'}<br>${esc(kpiPeriod(kpis))}</small>${fileGroupCounts(report,g.key)}</${tag}>`;
+      <small>${customerPercent(g.percent)} da receita ${published?'da DRE':'dos documentos'}<br>${esc(kpiPeriod(kpis))}</small>${declaredServices?'<small>Tomadores classificados como pessoas físicas por confirmação para esta empresa.</small>':''}${fileGroupCounts(report,g.key)}</${tag}>`;
   }).join('')}</div>`;
 }
 

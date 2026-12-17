@@ -1,4 +1,4 @@
-# Maximum CNPJ · v0.77.11
+# Maximum CNPJ · v0.77.12
 
 ## Para quem sua empresa vende?
 
@@ -6,7 +6,7 @@ Os indicadores de Optantes, Não optantes e CPFs usam a receita da DRE publicada
 
 Cada cartão identifica o período usado para a participação na receita e o período do arquivo completo usado na contagem de documentos e linhas. Os subtotais de enquadramentos não confirmados e dos demais documentos pertencem ao arquivo indicado.
 
-Quando os documentos não apresentam receita classificada e a DRE vigente tem receita integralmente de serviços, o quadro destaca a receita publicada e as competências. Os valores de serviços, a receita total e a soma dos meses precisam coincidir em todos os regimes disponíveis da mesma DRE. Os tomadores ficam sem identificação e o saldo do arquivo de saídas aparece para conferência.
+Quando os documentos não apresentam receita classificada e a DRE vigente tem receita integralmente de serviços, o quadro destaca a receita publicada e as competências. Os valores de serviços, a receita total e a soma dos meses precisam coincidir em todos os regimes disponíveis da mesma DRE. Os tomadores sem identificação individual podem ser incluídos no grupo CPF por confirmação específica da empresa no cadastro. O administrador registra a declaração em `PATCH /api/v4/clients/{id}/service-recipients` com o grupo `CPF` e pode retirá-la com `UNIDENTIFIED`. A tela, o PDF e o CSV calculam a participação a partir dos valores mensais. O saldo do arquivo de saídas aparece para conferência.
 
 ## v0.77.6
 

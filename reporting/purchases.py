@@ -786,6 +786,8 @@ def customer_revenue_story(closing, width, styles):
         months = kpis['monthly']
         story += [p(f'{kpi_title}: {money(kpis["totalCents"])}', 'heading'),
                   p(f'Competências de {months[0]["sourceMonth"]} a {months[-1]["sourceMonth"]}. Participação sobre a receita do período.', 'small')]
+        if kpis.get('declaredServiceRecipient') == 'CPF':
+            story.append(p('A receita de serviços sem identificação individual foi atribuída a pessoas físicas (CPF) por confirmação para esta empresa.', 'small'))
         headers = ['Novo total de vendas e serviços', '(-) Devoluções', 'Ajustes da DRE', 'Receita considerada']
         def kpi_values(row):
             return [money(row['newTotalCents']), money(-row['returnsCents']), money(row['adjustmentCents']), money(row['totalCents'])]
@@ -820,9 +822,11 @@ def published_service_story(statement, width, styles):
         year, number = month['sourceMonth'].split('-')
         rows.append([f'{number}/{year}', money(month['totalCents'])])
     rows.append(['Total do período', money(statement['totalCents'])])
-    return [p(f'Receita de serviços da DRE publicada: {money(statement["totalCents"])}', 'heading'),
-            p('Tomadores sem identificação na origem · 100,00%. A DRE informa a receita por mês. '
-              'Os documentos disponíveis não identificam os tomadores desses serviços.', 'small'),
+    recipients = ('Pessoas físicas (CPF) · 100,00%. Classificação dos tomadores confirmada para esta empresa.'
+                  if statement.get('recipientGroup') == 'CPF' else
+                  'Tomadores sem identificação na origem · 100,00%. A DRE informa a receita por mês. '
+                  'Os documentos disponíveis não identificam os tomadores desses serviços.')
+    return [p(f'Receita de serviços da DRE publicada: {money(statement["totalCents"])}', 'heading'), p(recipients, 'small'),
             purchase_table(rows, (.48, .52), width, styles, True, padding=4), Spacer(1, 5)]
 
 

@@ -251,7 +251,7 @@ class RevenueMongoTests(unittest.TestCase):
         cls.conn.close()
 
     def setUp(self):
-        for name in ('generations', 'lookupJobs', 'purchaseLines', 'simulations', 'analyses'):
+        for name in ('generations', 'lookupJobs', 'purchaseLines', 'simulations', 'analyses', 'clients'):
             self.db[name].delete_many({})
         generation, snapshots = revenue_fixture()
         self.db.generations.insert_one(generation)
@@ -291,6 +291,22 @@ class RevenueMongoTests(unittest.TestCase):
                 content = ' '.join(' '.join(page.get_text().split()) for page in doc)
                 self.assertIn('Receita de serviços da DRE publicada: R$ 1.000,01', content)
                 self.assertIn('R$ 321,12', content)
+        self.db.clients.insert_one({'_id': str(uuid.uuid4()), 'workspaceId': WORKSPACE, 'serviceRecipientDeclaration': {'group': 'CPF'}})
+        self.assertEqual(self.metadata()['revenueReconciliation']['revenueKpis'], closing['revenueKpis'])
+        self.db.clients.insert_one({'_id': CLIENT, 'workspaceId': WORKSPACE, 'serviceRecipientDeclaration': {'group': 'CPF'}})
+        classified = self.metadata()
+        current = classified['revenueReconciliation']
+        self.assertEqual(current['customers'], closing['customers'])
+        self.assertEqual(current['publishedServiceRevenue'], {**closing['publishedServiceRevenue'], 'recipientGroup': 'CPF'})
+        self.assertEqual([(g['key'], g['totalCents'], g['percent']) for g in current['revenueKpis']['groups']],
+                         [('OPTANTE', 0, 0), ('NAO_OPTANTE', 0, 0), ('CPF', 100001, 100)])
+        self.assertEqual([next(g['totalCents'] for g in m['groups'] if g['key'] == 'CPF')
+                          for m in current['revenueKpis']['monthly']], [32112, 67889])
+        for pdf in (render_purchase_pdf(classified), render_generation_pdf(generation_metadata(self.db, GENERATION, WORKSPACE))):
+            with fitz.open(stream=pdf, filetype='pdf') as doc:
+                content = ' '.join(' '.join(page.get_text().split()) for page in doc)
+                self.assertIn('Pessoas físicas (CPF) · 100,00%', content)
+                self.assertNotIn('Tomadores sem identificação', content)
         self.db.simulations.update_one({'_id': sid}, {'$set': {'monthlyDre.regimes.1.rows.0.months': [321.11, 678.90]}})
         self.assertNotIn('publishedServiceRevenue', self.metadata()['revenueReconciliation'])
 
