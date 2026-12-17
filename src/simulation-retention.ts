@@ -4,7 +4,7 @@ import {REPROCESS_VERSION} from '../public/simulation-reprocess-contract.js';
 import {write} from './lookup-db.ts';
 import type {LookupActor} from './lookup-db.ts';
 
-type RetentionInput={analysisId:string;clientId:string;currentId:string|null;leaseOwner:string;chooseLatest?:boolean;expectedIds?:string[];completeReplacementOf?:string};
+type RetentionInput={analysisId:string;clientId:string;currentId:string|null;leaseOwner:string;chooseLatest?:boolean;expectedIds?:string[];completeReplacementOf?:string;replaceOnlyId?:string|null};
 
 /** Called while the analysis lease is held. Sector data and source imports are never removed. */
 export async function retainLatestAnalysisSimulation(actor:LookupActor,input:RetentionInput){
@@ -44,7 +44,8 @@ export async function retainLatestAnalysisSimulation(actor:LookupActor,input:Ret
   const pendingRevision=input.chooseLatest?{$lt:item.revision}:{$lte:item.revision};
   const obsolete=input.expectedIds?{deletedAt:{$exists:false},analysisPublication:{$ne:'PENDING'}}:{$or:[{analysisPublication:{$ne:'PENDING'}},{analysisId,analysisRevision:pendingRevision}]};
   if(input.completeReplacementOf)need(currentId&&currentId!==input.completeReplacementOf,'A substituição precisa de uma nova DRE publicada.',409,'ANALYSIS_RESULT_CHANGED');
-  const candidates=currentId?await c.find(scope({clientId,_id:input.completeReplacementOf??{$ne:currentId},...obsolete}))
+  const previousId=input.completeReplacementOf??input.replaceOnlyId;
+  const candidates=currentId&&input.replaceOnlyId!==null?await c.find(scope({clientId,_id:previousId??{$ne:currentId},...obsolete}))
     .project({_id:1,analysisId:1,createdAt:1}).toArray():[];
   need(candidates.every(row=>!row.analysisId||row.analysisId===analysisId),
     'Há versões vinculadas a outra análise. A limpeza foi bloqueada.',409,'ANALYSIS_INCONSISTENT');

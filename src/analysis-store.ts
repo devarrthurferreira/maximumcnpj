@@ -1,3 +1,4 @@
+import {matchesOutgoingPublication,type OutgoingVerification} from './outgoing-difal-verification.ts';
 import {DIFAL_VERSION,DIFAL_OPT_IN_VERSION,type DifalSummary} from './difal.ts';
 import {fiscalEvidence,ISSUANCE_POLICY} from './issuance-purchases.ts';
 import {DRE_LEASE_MS} from '../public/dre-request-timing.js';
@@ -17,7 +18,7 @@ import {baselineMonth} from '../public/simulator-monthly.js';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,buildAnalysisPeriod,selectAnalysisPeriod,isAnalysisMonth} from '../public/analysis-period.js';
 import type {AnalysisPeriod} from '../public/analysis-period.js';
 import {resolveRegimeSelection,requiresSimplesReference,comparisonRegimeSelection,issuanceRegimeSelection} from '../public/regime-selection.js';
-import {upgradeDifalPolicy} from '../public/simulator-engine.js';
+import {upgradeDifalPolicy,OUTGOING_DIFAL_RULE} from '../public/simulator-engine.js';
 import {rentalIssRefreshPending,rentalIssVersionForSource,regularIssVersionForSource} from './rental-iss-refresh.ts';
 import type {DifalPolicy} from '../public/simulator-engine.js';
 import {ANALYSIS_VERSION,ANALYSIS_GROUPS,ACCOUNTING_FIELDS,analysisObject,analysisId,analysisRevision,
@@ -33,7 +34,7 @@ import type {AnalysisDeletionReceipt} from './analysis-deletion.ts';
 type Author={id:string;name:string};
 type Sector<T>={revision:number;status:'DRAFT'|'COMPLETE';data:T;completedAt:Date|null;updatedAt:Date;updatedBy:Author;
   confirmation?:{fingerprint:string;generationId:string;purchaseJobId:string;salesJobId:string;extractionId:string|null;months:string[];configRevision:number;analysisPeriod?:AnalysisPeriod}|null};
-type Current={id:string;analysisRevision:number|null;createdAt:Date;modelVersion:string|null;legacy:boolean;sourceFingerprint?:string|null;fiscalDataUsed?:boolean;sourceMonths?:string[];rentalIssPolicyVersion?:string;regularIssPolicyVersion?:string;issuancePolicy?:string;calculationKey?:string;};
+type Current={id:string;analysisRevision:number|null;createdAt:Date;modelVersion:string|null;legacy:boolean;sourceFingerprint?:string|null;fiscalDataUsed?:boolean;sourceMonths?:string[];rentalIssPolicyVersion?:string;regularIssPolicyVersion?:string;issuancePolicy?:string;outgoingDifalRule?:string;calculationKey?:string;};
 type Analysis=Doc & {clientId:string;company:{name:string;code:string|null;cnpj?:string|null};version:string;activated:boolean;revision:number;
   config:AnalysisConfig;fiscal:Sector<FiscalData>;accounting:Sector<AccountingData>;currentSimulation:Current|null;
   legacy:boolean;legacyReference?:{simulationId:string;monthlyInputsPreserved:boolean};createdAt:Date;createdBy:Author;updatedAt:Date;
@@ -218,10 +219,12 @@ async function presentation(item:Analysis,options:AnalysisReadOptions={},prepare
   const regularIssPolicy=!options.summary&&current&&checked
     ?regularIssVersionForSource(checked.source.monthlyReports.filter(row=>ready.months.includes(row.sourceMonth)),item.fiscal.data.monthlyOverrides,checked.source.company.code)
     :null;
+  const policy=item.fiscal.data.difalPolicy;
+  const outgoingStale=policy.version==='DIFAL_SCENARIOS_V2'&&policy.outgoingChoice==='INCLUDE'&&current?.outgoingDifalRule!==OUTGOING_DIFAL_RULE;
   const regularIssStale=!!regularIssPolicy&&current?.regularIssPolicyVersion!==regularIssPolicy;
   const canCompleteAccounting=item.accounting.status==='DRAFT'&&ready.issues.every(issue=>issue.sector!=='accounting'||issue.code==='ACCOUNTING_NOT_CONFIRMED')&&
     (!!ready.analysisPeriod?.sourceYear||!!accountingOnlyPeriod(item.accounting.data));
-  const analysis={...rest,accounting:{...item.accounting,data:accountingForYear(item.accounting.data,ready.analysisPeriod?.sourceYear)},id,periodPolicy:JAN_SEP_POLICY,readiness:{...ready,canCompleteAccounting},currentSimulation:current?{...current,stale:coverageChanged || comparisonStale || rentalPolicyStale || regularIssStale || current.legacy || current.modelVersion!==JAN_SEP_MODEL_VERSION || current.analysisRevision!==item.revision ||
+  const analysis={...rest,accounting:{...item.accounting,data:accountingForYear(item.accounting.data,ready.analysisPeriod?.sourceYear)},id,periodPolicy:JAN_SEP_POLICY,readiness:{...ready,canCompleteAccounting},currentSimulation:current?{...current,stale:outgoingStale || coverageChanged || comparisonStale || rentalPolicyStale || regularIssStale || current.legacy || current.modelVersion!==JAN_SEP_MODEL_VERSION || current.analysisRevision!==item.revision ||
     (!options.summary&&(current.fiscalDataUsed===true)!==(ready.partial.fiscalDataUsed===true))||
     (!options.summary&&(!ready.partial.missingSectors.includes('fiscal')||ready.partial.fiscalDataUsed===true)&&
       (!checked || checked.fingerprint!==(current.sourceFingerprint??item.fiscal.confirmation?.fingerprint)))}:null};
@@ -264,6 +267,7 @@ function currentOf(snapshot:any,revision:number|null,legacy:boolean):Current{
   return {id:snapshot._id,analysisRevision:revision,createdAt:snapshot.createdAt,modelVersion:snapshot.modelVersion||null,legacy,
     sourceFingerprint:snapshot.analysisEvidence?.fiscal?.sourceFingerprint||null,fiscalDataUsed:snapshot.partialData?.fiscalDataUsed===true,
     ...(snapshot.calculationKey?{calculationKey:snapshot.calculationKey}:{}),
+    ...(snapshot.result?.outgoingDifalRule?{outgoingDifalRule:snapshot.result.outgoingDifalRule}:{}),
     ...(snapshot.issuancePolicy?{issuancePolicy:snapshot.issuancePolicy}:{}),
     ...(snapshot.result?.regularIssPolicyVersion?{regularIssPolicyVersion:snapshot.result.regularIssPolicyVersion}:{}),
     ...(snapshot.result?.rentalIssPolicyVersion?{rentalIssPolicyVersion:snapshot.result.rentalIssPolicyVersion}:{}),
@@ -496,6 +500,7 @@ export async function importAnalysisGeneration(actor:LookupActor,id:string,input
     // The outgoing election belongs to the analysis. Source reports keep their V6 contract.
     if(effectivePolicy.outgoingChoice!==undefined){
       delete effectivePolicy.outgoingChoice;
+      delete effectivePolicy.outgoingRegimes;
       for(const regime of ['pure','hybrid'] as const)effectivePolicy.operations[regime].exit=false;
     }
     await preserveRevision(item);
@@ -520,7 +525,7 @@ function calculationInput(item:Analysis,source:Source,simulationId:string,missin
       benefits:expense.benefitsCents!/100,adminExpenses:expense.adminExpensesCents!/100,financialExpenses:(expense.financialExpensesCents??0)/100,financialIncome:(expense.financialIncomeCents??0)/100});return entry;
   });
   const first=monthlyInputs[0],draft={year:item.config.year,salesAnnex:f.salesAnnex,serviceAnnex:f.serviceAnnex,regimeSelection:(legacyComparison?comparisonRegimeSelection:issuanceRegimeSelection)(item.config.regimeSelection),
-    rbt12:f.rbt12,difalPolicy:effectiveAnalysisDifalPolicy(f.difalPolicy,item.config.regimeSelection),icmsOutside:f.icmsOutside,
+    rbt12:f.rbt12,difalPolicy:effectiveAnalysisDifalPolicy(f.difalPolicy,item.config.regimeSelection,(legacyComparison?comparisonRegimeSelection:issuanceRegimeSelection)(item.config.regimeSelection)),icmsOutside:f.icmsOutside,
     ...(f.cbsIbsPercent===undefined?{}:{cbsIbsPercent:f.cbsIbsPercent}),
     values:{...first.values,salesRevenue:ANALYSIS_GROUPS.slice(0,3).reduce((sum,key)=>sum+Math.round(first.groups[key]*100),0)/100,
       simplePurchases:first.groups.purchasesOptantCents,regularPurchases:first.groups.purchasesNonOptantCents}};
@@ -567,7 +572,7 @@ async function generatedSimulation(id:string,options:AnalysisReadOptions){
   let snapshot;try{snapshot=await getSimulation(id,!!options.summary);}catch(error){if(error instanceof AppError&&error.code==='NOT_FOUND')throw new AppError(409,'ANALYSIS_VERSION_SUPERSEDED','Esta versão foi substituída. Abra a última DRE salva da empresa.');throw error;}
   return options.summary?{_id:snapshot._id,analysisId:snapshot.analysisId,createdAt:snapshot.createdAt,modelVersion:snapshot.modelVersion}:snapshot;
 }
-export async function generateAnalysis(actor:LookupActor,id:string,input:unknown,options:AnalysisReadOptions & {completeReplacementOf?:string}={}){
+export async function generateAnalysis(actor:LookupActor,id:string,input:unknown,options:AnalysisReadOptions & {completeReplacementOf?:string;verifyOutgoing?:OutgoingVerification}={}){
   write(actor);analysisObject(input,['requestId','expectedRevision'],['confirmedMissingSectors','refreshRegimes']);
   if(input.refreshRegimes!==undefined)need(input.refreshRegimes===true&&!options.completeReplacementOf,'Opção de atualização inválida.');
   if(input.confirmedMissingSectors!==undefined)need(Array.isArray(input.confirmedMissingSectors)&&input.confirmedMissingSectors.length<=2&&new Set(input.confirmedMissingSectors).size===input.confirmedMissingSectors.length&&input.confirmedMissingSectors.every((sector:unknown)=>sector==='fiscal'||sector==='accounting'),'Confirme somente os setores pendentes desta análise.',400,'ANALYSIS_PARTIAL_CONFIRMATION');
@@ -583,6 +588,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     return {analysis:await visible(initial,options),simulation:await generatedSimulation(initial.lastGeneration.simulationId,options),reused:true};
   }
   return withAnalysis(id,async(item,owner)=>{
+    if(options.verifyOutgoing)need((item.currentSimulation?.id??null)===options.verifyOutgoing.currentId,'Outra DRE foi publicada durante a conferência.',409,'ANALYSIS_RESULT_CHANGED');
     const prepared=await readiness(item,!!options.completeReplacementOf),missingSectors=prepared.ready?[]:prepared.partial.missingSectors,fiscalDataUsed=prepared.partial.fiscalDataUsed===true;
     let previous:Doc|undefined;
     // The automatic batch can only publish a complete replacement of this exact current DRE.
@@ -609,11 +615,13 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     // A source/options change can invalidate confirmation without incrementing the editable analysis revision.
     const rentalIssPolicy=rentalIssVersionForSource(source);
     const regularIssPolicy=accountingOnly?null:regularIssVersionForSource(source.monthlyReports,item.fiscal.data.monthlyOverrides,source.company.code);
+    const selectedDifal=item.fiscal.data.difalPolicy;
+    const outgoingRule=source.outgoingDifalEligible&&selectedDifal.version==='DIFAL_SCENARIOS_V2'&&selectedDifal.outgoingChoice==='INCLUDE';
     const revisedComparison=!options.completeReplacementOf&&(source.monthlyReports.some(m=>m.purchaseReview)||
       comparisonRegimeSelection(item.config.regimeSelection).selected.length<4);
     // Leave unaffected companies' deterministic IDs unchanged, including existing published DREs.
     const calculationKey=deterministicId(JSON.stringify(['generate',item._id,item.revision,JAN_SEP_MODEL_VERSION,sourceFingerprint,missingSectors,fiscalDataUsed,source.analysisPeriod?.includedMonths,
-      ...(rentalIssPolicy?[rentalIssPolicy]:[]),...(regularIssPolicy?[regularIssPolicy]:[]),...(revisedComparison?[ISSUANCE_POLICY]:[])]));
+      ...(rentalIssPolicy?[rentalIssPolicy]:[]),...(regularIssPolicy?[regularIssPolicy]:[]),...(revisedComparison?[ISSUANCE_POLICY]:[]),...(outgoingRule?[OUTGOING_DIFAL_RULE]:[])]));
     if(!accountingOnly&&!missingSectors.includes('accounting')){
       const expenses=accountingForYear(item.accounting.data,source.analysisPeriod?.sourceYear).months;
       const unfilled=source.monthlyReports!.filter(row=>!expenses.some(expense=>expense.sourceMonth===row.sourceMonth&&ACCOUNTING_FIELDS.every(key=>expense[key]!==null))).map(row=>row.sourceMonth);
@@ -665,6 +673,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
           fiscal:{revision:item.fiscal.revision,confirmedAt:item.fiscal.completedAt,confirmedBy:item.fiscal.updatedBy,sourceFingerprint,
             ...(fiscalDataUsed?{status:'PENDING_CONFIRMATION',issueCodes:prepared.issues.filter(issue=>issue.sector==='fiscal').map(issue=>issue.code)}:{})},
           accounting:{revision:item.accounting.revision,confirmedAt:item.accounting.completedAt,confirmedBy:item.accounting.updatedBy}}});
+      if(options.verifyOutgoing)need(matchesOutgoingPublication(simulation,options.verifyOutgoing),'A soma da saída nos quatro regimes diverge das vendas conferidas. A DRE atual foi preservada.',409,'DIFAL_CONFERENCE');
       await unchanged();
       if(refreshOf&&simulation._id===refreshOf._id){
         await saveGenerationRequest(id,requestKey,{requestId,revision:expected,simulationId:refreshOf._id,createdAt:new Date(),createdBy:author(actor)});
@@ -677,7 +686,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
       if(!updated)throw conflict();
       await(await collection('simulations')).updateOne(scope({_id:simulationId,analysisId:id,analysisRevision:expected}),{$set:{analysisPublication:'PUBLISHED'}});
       await saveGenerationRequest(id,requestKey,{requestId,revision:expected,simulationId,createdAt:new Date(),createdBy:author(actor)});
-      await retainLatestAnalysisSimulation(actor,{analysisId:id,clientId:item.clientId,currentId:simulationId,leaseOwner:owner,completeReplacementOf:previous?._id});
+      await retainLatestAnalysisSimulation(actor,{analysisId:id,clientId:item.clientId,currentId:simulationId,leaseOwner:owner,completeReplacementOf:previous?._id,...(options.verifyOutgoing?{replaceOnlyId:options.verifyOutgoing.currentId}: {})});
       await audit(actor._id,'analysis.generate',id);
       // The final source check above still owns all three leases and the CAS.
       // Reuse its verified result for presentation instead of reconciling every line again.

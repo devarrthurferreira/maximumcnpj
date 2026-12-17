@@ -17,7 +17,7 @@ import { digits } from '../src/domain.ts';
 import { createSimulation, getSimulation } from '../src/simulation-history.ts';
 import { reprocessSimulations, reprocessedSimulationId, REPROCESS_VERSION } from '../src/simulation-reprocessing.ts';
 import { projectDifal } from '../public/simulator-projection.js';
-import { calculateSimulation, draftToInput, defaultDifalPolicy } from '../public/simulator-engine.js';
+import { calculateSimulation, draftToInput, defaultDifalPolicy, upgradeDifalPolicy } from '../public/simulator-engine.js';
 import { buildMonthlyDre } from '../public/simulator-calendar.js';
 import { buildAnalysisPeriod } from '../public/analysis-period.js';
 import { digest } from '../src/security.ts';
@@ -58,16 +58,16 @@ test('DIFAL MongoDB: origem imutável, CPF, reconciliação, reimportação, leg
     await processLookup(actor, job._id, transport);
     assert.equal(providerCalls, 1, 'CPF nunca é consultado no provedor CNPJ.');
     const summary = await purchaseSummary(job._id, true, SALES_MODE);
-    assert.deepEqual(summary.difal, {version: DIFAL_VERSION, ratePercent: 10, issuerUf: 'MG', eligibleLines: 0, baseCents: 0, amountCents: 0, pendingLines: 0});
+    assert.deepEqual(summary.difal, {version: DIFAL_OPT_IN_VERSION, ratePercent: 10, issuerUf: 'MG', eligibleLines: 4, baseCents: 115010, amountCents: 11502, pendingLines: 1});
     assert.equal(summary.components?.accessoryCents, 990);
     assert.equal(summary.totals.totalCents, 175010, 'DIFAL não aumenta o saldo financeiro nem inclui despesa Z.');
     const detail = await purchaseRows(job._id, 'ALL', 1, true, SALES_MODE);
-    assert.deepEqual(detail.items.map((row: any) => row.difal.amountCents), Array(10).fill(0));
+    assert.deepEqual(detail.items.map((row: any) => row.difal.amountCents), [1500,0,0,0,10000,0,0,0,1,1]);
     const grouped = await purchaseRows(job._id, 'CPF', 1, false, SALES_MODE);
-    assert.equal(grouped.items[0].difal.amountCents, 0); assert.equal(grouped.items[0].difal.pendingLines, 0);
+    assert.equal(grouped.items[0].difal.amountCents, 11502); assert.equal(grouped.items[0].difal.pendingLines, 1);
     const csv = await purchaseExport(job._id, 'ALL', 1, SALES_MODE);
-    assert(csv.content.includes('"MG";"SP";"0";"0,00";"0,00";"OUTGOING_DISABLED"'));
-    assert(csv.content.includes('"MG";"";"0";"0,00";"0,00";"OUTGOING_DISABLED"'));
+    assert(csv.content.includes('"10";"150,00";"15,00";"ELIGIBLE"'));
+    assert.equal(detail.items[6].difal.reason,'MISSING_RECIPIENT_UF');
     await assert.rejects(uploadLookup(actor, job._id, {offset: 0, rows: [sale({totalCents: 100000})]}));
     const lines = await collection('purchaseLines'), target = scope({jobId: job._id, index: 0});
     const saved = await lines.findOne(target);
@@ -80,18 +80,18 @@ test('DIFAL MongoDB: origem imutável, CPF, reconciliação, reimportação, leg
     await assert.rejects(purchaseExport(job._id, 'ALL', 1, SALES_MODE), (error: any) => error.code === 'DIFAL_SNAPSHOT');
     await (await collection('lookupJobs')).updateOne(scope({_id: job._id}), {$inc: {'purchaseInput.difal.amountCents': -1}});
     const rechecked = await recheckLookup(actor, job._id);
-    assert.equal(rechecked.issuerUf, 'MG'); assert.deepEqual(rechecked.purchaseInput.difal, summary.difal);
+    assert.equal(rechecked.issuerUf, 'MG'); assert.deepEqual(rechecked.purchaseInput.difal, (await (await collection('lookupJobs')).findOne(scope({_id:job._id})))!.purchaseInput.difal);
     await (await collection('providerControl')).deleteMany({});
     await processLookup(actor, rechecked._id, transport);
     assert.deepEqual((await purchaseSummary(rechecked._id, true, SALES_MODE)).difal, summary.difal);
     assert.equal(providerCalls, 2);
     const updated = await createLookup(actor, {...input, importId: randomUUID(), expectedRows: 1, issuerUf: 'MG'}, SALES_MODE);
     await uploadLookup(actor, updated._id, {offset: 0, rows: [sale({totalCents: 100000})]}); await finalizeLookup(actor, updated._id);
-    assert.equal((await purchaseSummary(updated._id, true, SALES_MODE)).difal?.amountCents, 0);
-    assert.equal((await purchaseSummary(job._id, true, SALES_MODE)).difal?.amountCents, 0);
+    assert.equal((await purchaseSummary(updated._id, true, SALES_MODE)).difal?.amountCents, 10000);
+    assert.equal((await purchaseSummary(job._id, true, SALES_MODE)).difal?.amountCents, 11502);
     const missing = await createLookup(actor, {...input, importId: randomUUID(), expectedRows: 1, issuerUf: ''}, SALES_MODE);
     await uploadLookup(actor, missing._id, {offset: 0, rows: [sale()]}); await finalizeLookup(actor, missing._id);
-    assert.equal((await purchaseSummary(missing._id, true, SALES_MODE)).difal?.pendingLines, 0);
+    assert.equal((await purchaseSummary(missing._id, true, SALES_MODE)).difal?.pendingLines, 1);
     const legacy = await createLookup(actor, {...input, importId: randomUUID(), expectedRows: 2}, SALES_MODE);
     await (await collection('lookupJobs')).updateOne(scope({_id: legacy._id}), {$unset: {operationVersion:'',difalVersion: '', issuerUf: ''}});
     await uploadLookup(actor, legacy._id, {offset: 0, rows: rows.slice(0, 2)});
@@ -99,7 +99,7 @@ test('DIFAL MongoDB: origem imutável, CPF, reconciliação, reimportação, leg
     await finalizeLookup(actor, legacy._id); await (await collection('providerControl')).deleteMany({}); await processLookup(actor, legacy._id, transport);
     assert.equal((await purchaseSummary(legacy._id, true, SALES_MODE)).difal?.amountCents, 0);
     assert.equal((await lines.findOne(scope({jobId: legacy._id, index: 0})))!.operation, 'OUTRAS');
-    assert((await purchaseExport(legacy._id, 'ALL', 1, SALES_MODE)).content.includes('OUTGOING_DISABLED'));
+    assert.equal((await purchaseRows(legacy._id,'ALL',1,true,SALES_MODE)).items[0].difal.reason,'MISSING_ISSUER_UF');
     const legacyRecheck = await recheckLookup(actor, legacy._id);
     assert.equal(legacyRecheck.difalVersion, undefined); assert.equal(legacyRecheck.issuerUf, undefined);
     const generation = await createGeneration(actor, {generationId: randomUUID(), clientIds: [clientId]});
@@ -123,21 +123,21 @@ test('DIFAL MongoDB: origem imutável, CPF, reconciliação, reimportação, leg
     assert.equal(frozenJob.purchaseInput.difal.amountCents,1743197,'V5 preserva a cobrança histórica de R$ 17.431,97.');
     assert.equal(frozenLines[0].difal.baseCents,17431970);assert.equal(frozenLines[0].difal.reason,'ELIGIBLE');
     const current=await purchaseSummary(archivedCpf._id,true,SALES_MODE);
-    assert.equal(current.totals.totalCents,17431970);assert.equal(current.difal?.version,DIFAL_VERSION);
-    assert.equal(current.difal?.amountCents,0);assert.equal(current.difal?.baseCents,0);
-    assert.equal(current.difal?.eligibleLines,0);assert.equal(current.difal?.pendingLines,0);
+    assert.equal(current.totals.totalCents,17431970);assert.equal(current.difal?.version,DIFAL_OPT_IN_VERSION);
+    assert.equal(current.difal?.amountCents,1743197);assert.equal(current.difal?.baseCents,17431970);
+    assert.equal(current.difal?.eligibleLines,1);assert.equal(current.difal?.pendingLines,0);
     const oldSignature=digest(JSON.stringify([frozenJob._id,frozenJob.clientId,frozenJob.generationId,frozenJob.completedAt,
       frozenJob.difalVersion,frozenJob.issuerUf,frozenJob.expectedRows,frozenJob.reportPeriod,frozenJob.purchaseInput,DIFAL_CPF_ONLY_VERSION,'JAN_SEP_V1']));
     const cache=await collection('documentDifalEstimates'),oldEstimate={...scope(),_id:oldSignature,createdAt:new Date(),value:{
       jobId:frozenJob._id,clientId, difal:frozenJob.purchaseInput.difal,period:buildAnalysisPeriod(current.period,current.period)}};
     await cache.insertOne(oldEstimate);
-    assert.equal((await currentSalesDocumentDifal(archivedCpf._id)).difal.amountCents,0,'Cache da V5 não pode reativar a saída atual.');
+    assert.equal((await currentSalesDocumentDifal(archivedCpf._id)).difal.amountCents,1743197,'A leitura atual usa a versão vinculada à empresa.');
     assert.equal(await cache.countDocuments(scope({'value.jobId':archivedCpf._id})),2);
     assert.deepEqual(await cache.findOne(scope({_id:oldSignature})),oldEstimate);
     const currentRows=await purchaseRows(archivedCpf._id,'ALL',1,true,SALES_MODE);
-    assert.equal(currentRows.items[0].difal.reason,'OUTGOING_DISABLED');assert.equal(currentRows.items[0].totalCents,17431970);
+    assert.equal(currentRows.items[0].difal.reason,'ELIGIBLE');assert.equal(currentRows.items[0].totalCents,17431970);
     const currentCsv=(await purchaseExport(archivedCpf._id,'ALL',1,SALES_MODE)).content;
-    assert(currentCsv.includes('"0,00";"0,00";"OUTGOING_DISABLED"'));assert(!currentCsv.includes('"17431,97"'));
+    assert(currentCsv.includes('"17431,97";"ELIGIBLE"'));
     assert.deepEqual(await jobs.findOne(scope({_id:archivedCpf._id})),frozenJob);
     assert.deepEqual(await lines.find(scope({jobId:archivedCpf._id})).toArray(),frozenLines);
     process.env.WORKSPACE_ID = 'different_workspace'; await assert.rejects(purchaseSummary(job._id, true, SALES_MODE)); process.env.WORKSPACE_ID = 'difal_test';
@@ -170,13 +170,13 @@ test('5102 histórico V1: todas as competências, prefill atual, nova DRE, expor
       fileName:'compras-sinteticas.csv',expectedRows:rows.length})).job;
     await uploadLookup(actor,purchases._id,{offset:0,rows:rows.map(row=>({...row,natureCode:'1102'}))}); await finalizeLookup(actor,purchases._id);
     const archived=await purchaseSummary(sales._id,true,SALES_MODE);
-    assert.equal(archived.difal?.version,DIFAL_VERSION); assert.equal(archived.difal?.amountCents,0);
+    assert.equal(archived.difal?.version,DIFAL_OPT_IN_VERSION); assert.equal(archived.difal?.amountCents,11280);
     assert.equal(archived.difalOrigin,'DERIVED_FROM_SNAPSHOT');assert.equal(archived.job.purchaseInput.difal.amountCents,0);
     const oldJob=await (await collection('lookupJobs')).findOne(scope({_id:sales._id}));
     const oldRows=await (await collection('purchaseLines')).find(scope({jobId:sales._id})).sort({index:1}).toArray();
     const source=await generationSimulator(generation._id,clientId);
-    assert.equal(source.reportMonths,12); assert.equal(source.sales.difal?.eligibleLines,0);
-    assert.equal(source.sales.difal?.baseCents,0); assert.equal(source.sales.difal?.amountCents,0);
+    assert.equal(source.reportMonths,12); assert.equal(source.sales.difal?.eligibleLines,12);
+    assert.equal(source.sales.difal?.baseCents,112800); assert.equal(source.sales.difal?.amountCents,11280);
     const monthlyGroups={salesOptantCents:0,salesNonOptantCents:0,salesCpfCents:94,purchasesOptantCents:0,purchasesNonOptantCents:94};
     const draft={year:2027,salesAnnex:1,serviceAnnex:3,rbt12:100000,values:{serviceRevenue:0,salesRevenue:94,
       simplePurchases:0,regularPurchases:94,salaries:1,benefits:2,adminExpenses:3,rent:4,cardExpenses:5}};
@@ -202,8 +202,8 @@ test('5102 histórico V1: todas as competências, prefill atual, nova DRE, expor
     assert.equal(result.items[0].originalId,oldChild._id,'A família usa a revisão histórica mais recente.');
     const child=await getSimulation(reprocessedSimulationId(scope().workspaceId,oldChild._id));
     assert.equal(child.parentSimulationId,oldChild._id);
-    assert.equal(child.difalProjection.sourceVersion,DIFAL_VERSION);
-    assert(child.difalProjection.months.every((row:any)=>row.amountCents===0)); assert.equal(child.difalProjection.annualCents,0);
+    assert.equal(child.difalProjection.sourceVersion,DIFAL_OPT_IN_VERSION);
+    assert(child.difalProjection.months.every((row:any)=>row.amountCents===940)); assert.equal(child.difalProjection.annualCents,11280);
     for (const regime of child.result.regimes) {
       const expectedDifal = 0;
       assert(Math.abs(regime.dre.difal - expectedDifal) < 1e-9, `${regime.id}: DIFAL de saída está desativado em todos os regimes.`);
@@ -214,13 +214,13 @@ test('5102 histórico V1: todas as competências, prefill atual, nova DRE, expor
     assert.deepEqual(await simulations.findOne(scope({_id:oldChild._id})),oldChild);
     assert.deepEqual(await (await collection('lookupJobs')).findOne(scope({_id:sales._id})),oldJob);
     assert.deepEqual(await (await collection('purchaseLines')).find(scope({jobId:sales._id})).sort({index:1}).toArray(),oldRows);
-    assert.equal((await purchaseSummary(sales._id,true,SALES_MODE)).difal?.amountCents,0);
-    assert((await purchaseExport(sales._id,'ALL',1,SALES_MODE)).content.includes(DIFAL_VERSION));
+    assert.equal((await purchaseSummary(sales._id,true,SALES_MODE)).difal?.amountCents,11280);
+    assert((await purchaseExport(sales._id,'ALL',1,SALES_MODE)).content.includes(DIFAL_OPT_IN_VERSION));
     const fresh=await createLookup(actor,{clientId,importId:randomUUID(),fileName:'vendas-corrigidas.csv',
       expectedRows:rows.length,issuerUf:'MG'},SALES_MODE);
     await uploadLookup(actor,fresh._id,{offset:0,rows}); await finalizeLookup(actor,fresh._id);
-    assert.equal((await purchaseSummary(fresh._id,true,SALES_MODE)).difal?.amountCents,0);
-    assert((await purchaseExport(fresh._id,'ALL',1,SALES_MODE)).content.includes(`"0,00";"0,00";"OUTGOING_DISABLED";"${DIFAL_VERSION}"`));
+    assert.equal((await purchaseSummary(fresh._id,true,SALES_MODE)).difal?.amountCents,11280);
+    assert((await purchaseExport(fresh._id,'ALL',1,SALES_MODE)).content.includes('"10";"94,00";"9,40";"ELIGIBLE"'));
   } finally {
     await (await database()).dropDatabase(); await closeDatabase(); resetLookupIndexes();
     if(oldDb===undefined)delete process.env.MONGODB_DB;else process.env.MONGODB_DB=oldDb;
@@ -268,7 +268,7 @@ test('Serviços 9000: totais por enquadramento, separação de mercadorias e pre
     assert.deepEqual(summary.serviceGroups, [{status: 'OPTANTE', totalCents: 10001}, {status: 'NAO_OPTANTE', totalCents: 160016}, {status: 'CPF', totalCents: 40004}]);
     assert.equal(summary.servicesTotalCents, 210021); assert.equal(summary.totals.totalCents, 279521);
     assert.equal(summary.operationTotals.find(value => value.operation === 'SERVICO')?.lines, 6);
-    assert.equal(summary.difal?.baseCents, 0, 'A saída desativada não altera os totais de mercadorias, serviços ou devoluções.');
+    assert.equal(summary.difal?.baseCents, 40000, 'A estimativa considera somente as vendas de mercadorias elegíveis.');
     const source = await generationSimulator(generation._id, clientId);
     assert.deepEqual(source.revenueSplit, {version: 'SALES_SERVICES_V1'});
     assert.deepEqual(source.fields, {salesOptantCents: 10000, salesNonOptantCents: 20500, salesCpfCents: 39000, serviceRevenueCents: 210021,
@@ -335,7 +335,7 @@ test('cartão DIFAL Jan–Set corrige V4 sem alterar origem, confirma zero e usa
     const before=await snapshot(),result=await currentSalesDocumentDifal(jobId);
     assert.equal(before.job!.purchaseInput.difal.amountCents,160000);
     assert.equal(before.job!.purchaseInput.difal.pendingLines,2);
-    assert.deepEqual(result.difal,{version:DIFAL_VERSION,ratePercent:10,issuerUf:'MG',eligibleLines:0,baseCents:0,amountCents:0,pendingLines:0});
+    assert.deepEqual(result.difal,{version:DIFAL_OPT_IN_VERSION,ratePercent:10,issuerUf:'MG',eligibleLines:2,baseCents:500000,amountCents:50000,pendingLines:1});
     assert.equal(result.period.sourceYear,2026);assert.equal(result.period.months,9);
     assert.deepEqual(result.period.excludedMonths,['2026-10']);assert.equal(result.jobId,jobId);
     assert.deepEqual(await snapshot(),before,'O cache fica separado; relatório e linhas originais permanecem idênticos.');
@@ -409,7 +409,7 @@ test('cache DIFAL mantém escopo, concorrência e exclusão da geração',
       });
       try{
         const [first,second]=await Promise.all([currentSalesDocumentDifal(source.jobId),currentSalesDocumentDifal(source.jobId)]);
-        assert.deepEqual(first,second);assert.equal(first.difal.amountCents,0);assert.equal(writes,2);
+        assert.deepEqual(first,second);assert.equal(first.difal.amountCents,1000);assert.equal(writes,2);
         assert.equal(await cache.countDocuments(scope({'value.jobId':source.jobId})),1);
         assert.deepEqual({job:await jobs.findOne(scope({_id:source.jobId})),lines:await lines.find(scope({jobId:source.jobId})).toArray()},before);
       }finally{releaseWinner();patch.mock.restore();}
@@ -545,9 +545,8 @@ test('Metalum 856: origem V6 imutável, referência V7 em relatório, CSV, compe
           values,difalPolicy:requestedPolicy}};
       const saved=await createSimulation(actor,input);
       const reopened=await getSimulation(saved._id);
-      assert.deepEqual(reopened.draft.difalPolicy,requestedPolicy);
-      assert.equal(reopened.result.regimes.find((r:any)=>r.id==='pure').dre.difal,choice==='INCLUDE'?-30.02:0);
-      assert(reopened.result.regimes.filter((r:any)=>r.id!=='pure').every((r:any)=>r.dre.difal===0));
+      assert.deepEqual(reopened.draft.difalPolicy,upgradeDifalPolicy(requestedPolicy));
+      for(const r of reopened.result.regimes)assert.equal(r.dre.difal,choice==='INCLUDE'&&['presumed','actual'].includes(r.id)?-30.02:0);
       assert.equal((await createSimulation(actor,input))._id,saved._id);
     }
     assert.deepEqual(before,await jobs.findOne(scope({_id:saleJob._id})));

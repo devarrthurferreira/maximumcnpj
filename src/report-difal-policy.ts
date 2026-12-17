@@ -1,4 +1,3 @@
-import {isOutgoingDifalCompany} from './difal.ts';
 import {collection, scope} from './store.ts';
 import type {Doc} from './store.ts';
 import {AppError, need} from './security.ts';
@@ -24,8 +23,8 @@ export function reportDifalContext(job:Doc):Promise<ReportDifalContext> {
 function checkedClientCode(stored:unknown,owner:unknown):unknown {
   const present=(value:unknown)=>value!==undefined&&value!==null&&value!=='';
   if(present(stored)&&present(owner)){
-    need(isOutgoingDifalCompany(stored)===isOutgoingDifalCompany(owner),
-      'O código da empresa no relatório diverge do vínculo com a Metalum.',409,'GENERATION_INCONSISTENT');
+    need(String(stored).trim()===String(owner).trim(),
+      'O código da empresa no relatório diverge do cadastro vinculado.',409,'GENERATION_INCONSISTENT');
   }
   return present(owner)?owner:stored;
 }

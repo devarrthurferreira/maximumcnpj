@@ -1,3 +1,4 @@
+import {OUTGOING_DIFAL_RULE} from '../public/simulator-engine.js';
 import {DRE_LEASE_MS} from '../public/dre-request-timing.js';
 import {randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
@@ -368,6 +369,7 @@ function currentSourceVersions(snapshot: Doc) {
   const source=snapshot.source, modelVersion=source?.analysisPeriod?.version===JAN_SEP_POLICY?JAN_SEP_MODEL_VERSION:MODEL_VERSION;
   const scopedOutgoing=isOutgoingDifalCompany(source?.company?.code) && source?.outgoingDifalEligible===true;
   const version=scopedOutgoing?DIFAL_OPT_IN_VERSION:DIFAL_VERSION;
+  if(scopedOutgoing&&snapshot.draft?.difalPolicy?.outgoingChoice==='INCLUDE'&&snapshot.result?.outgoingDifalRule!==OUTGOING_DIFAL_RULE)return false;
   return snapshot.modelVersion===modelVersion && snapshot.result?.version===modelVersion &&
     source?.operationVersion===OPERATION_CATALOG_VERSION && source.sales?.difal?.version===version &&
     snapshot.difalProjection?.sourceVersion===version && Array.isArray(source.monthlyReports) &&

@@ -319,8 +319,9 @@ function appliedCredits(presentation,columns){
 function compactDifal(presentation){
   const policy=presentation.difalPolicy;
   if(policy?.version!=='DIFAL_SCENARIOS_V2')return '';
-  const regimes=presentation.regimes.filter(regime=>['pure','hybrid'].includes(regime.id));
-  return regimes.length?`<div class="dre-difal-choices" aria-label="Escolhas de DIFAL da análise"><strong>DIFAL escolhido</strong>${regimes.map(regime=>`<span>${esc(regime.name)}: entrada <b>${policy.enabled[regime.id]&&policy.operations?.[regime.id]?.entry?'sim':'não'}</b> · saída <b>${(Object.hasOwn(policy,'outgoingChoice')?policy.outgoingChoice==='INCLUDE':policy.enabled[regime.id])&&policy.operations?.[regime.id]?.exit?'sim':'não'}</b></span>`).join('')}<small>A aplicação efetiva segue as condições de cada competência.</small></div>`:'';
+  const scoped=Array.isArray(policy.outgoingRegimes);
+  const regimes=presentation.regimes.filter(regime=>scoped||['pure','hybrid'].includes(regime.id));
+  return regimes.length?`<div class="dre-difal-choices" aria-label="Escolhas de DIFAL da análise"><strong>DIFAL escolhido</strong>${regimes.map(regime=>`<span>${esc(regime.name)}: entrada <b>${policy.enabled[regime.id]&&policy.operations?.[regime.id]?.entry?'sim':'não'}</b> · saída <b>${(scoped?policy.outgoingChoice==='INCLUDE'&&policy.outgoingRegimes.includes(regime.id):(Object.hasOwn(policy,'outgoingChoice')?policy.outgoingChoice==='INCLUDE':policy.enabled[regime.id])&&policy.operations?.[regime.id]?.exit)?'sim':'não'}</b></span>`).join('')}<small>A aplicação efetiva segue as condições de cada competência.</small></div>`:'';
 }
 function commercialAdjustments(presentation,composition,columns){
   const rows=unifiedDreRows(presentation),adjustment=rows.find(row=>row.key==='revenueManualAdjustment'),purchases=rows.find(row=>row.key==='cmv');

@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.77.5
+# Maximum CNPJ · v0.77.6
+
+## DIFAL de saída nas vendas interestaduais
+
+A etapa Fiscal oferece o DIFAL de saída no Lucro Presumido, no Lucro Real ou em ambos. A estimativa de 10% usa as vendas de mercadorias a CPF de outra UF e arredonda cada lançamento antes de somar as competências. Simples Puro e Híbrido têm saída zero. Em **DREs salvas**, o lote confere as vendas vinculadas às empresas e permite gerar os quatro regimes. A escolha explícita **Não gerar** mantém a saída zerada.
+
+## v0.77.5
 
 ## CBS/IBS sobre serviços da empresa 852
 

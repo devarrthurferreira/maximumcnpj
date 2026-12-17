@@ -8,6 +8,7 @@ import {renderSection22} from './simulator-extrato-view.js';
 import {renderRbt12Schedule} from './simulator-source-view.js';
 import {ACCOUNTING_FIELDS,normalizeAccountingMonth,accountingSummary,analysisGuidance,accountingSourceMonths,analysisPeriodFor,scopedAccountingMonths,usesFixedAnalysisPeriod} from './analyses-guidance.js';
 import {renderCommercialComposition} from './simulator-commercial-view.js';
+import {OUTGOING_DIFAL_REGIMES,outgoingDifalRegimes} from './simulator-engine.js';
 import {BRAZIL_UFS,normalizeUf,isOutgoingDifalCompany} from './difal.js';
 import {assessAnalysisDifal} from './analysis-difal-assessment.js';
 import {documentDifalSummary} from './analysis-document-difal.js';
@@ -248,8 +249,9 @@ export function renderDifalAssessment(assessment) {
   }).join('')}</div>`;
 }
 
-function outgoingDifalOptions(selected,policy) {
-  const saved=policy?.outgoingChoice==='INCLUDE'?selected.filter(id=>policy?.operations?.[id]?.exit):[];
+function outgoingDifalOptions(policy) {
+  const selected=OUTGOING_DIFAL_REGIMES;
+  const saved=selected.filter(id=>outgoingDifalRegimes(policy).includes(id));
   const options=[[],...selected.map(id=>[id]),...(selected.length===2?[selected]:[])];
   return `<label for="analysis-outgoing-difal">DIFAL de saída na DRE<select id="analysis-outgoing-difal" data-outgoing-difal-choice aria-describedby="analysis-outgoing-difal-note">${options.map(ids=>{
     const value=ids.join(','),label=ids.length?'Gerar no '+ids.map(id=>REGIME_LABELS[id]).join(' e no '):'Não gerar';
@@ -259,7 +261,8 @@ function outgoingDifalOptions(selected,policy) {
 
 export function renderDifalChoice(selection,policy,{prefix='analysis',choice,assessment,reading=false,companyCode}={}) {
   const selected=resolveRegimeSelection(selection).selected.filter(id=>['pure','hybrid'].includes(id));
-  if(!selected.length)return '';
+  const outgoing=prefix==='analysis'&&isOutgoingDifalCompany(companyCode)?outgoingDifalOptions(policy):'';
+  if(!selected.length)return outgoing?'<section class="analysis-difal-panel">'+outgoing+'</section>':'';
   const decision=choice===undefined?(selected.some(id=>policy?.enabled?.[id])?'yes':'no'):choice;
   const ufPending=['partial','pending'].includes(assessment?.entry?.state);
   const canChoose=assessment?.entry?.state==='available'||ufPending;
@@ -271,7 +274,7 @@ export function renderDifalChoice(selection,policy,{prefix='analysis',choice,ass
     <fieldset class="analysis-difal-question" ${canChoose?'':'disabled hidden'} aria-describedby="${esc(prefix)}-difal-summary"><legend>Incluir este DIFAL de entrada na DRE?</legend><div class="analysis-difal-choice-options">${[['yes','Sim'],['no','Não']].map(([value,label])=>`<label for="${esc(prefix)}-difal-${value}"><input id="${esc(prefix)}-difal-${value}" type="radio" name="${esc(prefix)}-difal-choice" value="${value}" data-difal-choice="${value}" data-difal-context="${esc(prefix)}" ${decision===value?'checked':''}><span>${label}</span></label>`).join('')}</div></fieldset>
     <p class="analysis-difal-summary" id="${esc(prefix)}-difal-summary" role="status" aria-live="polite" ${canChoose?'':'hidden'}>${esc(difalChoiceSummary(selection,policy,choice))}</p>
     <details class="analysis-difal-details" id="${esc(prefix)}-difal-details" ${decision==='yes'&&canChoose?'open':'hidden'}><summary>Escolher regimes</summary>${difalOptions(selection,policy,prefix)}</details>
-    ${prefix==='analysis'&&isOutgoingDifalCompany(companyCode)?outgoingDifalOptions(selected,policy):''}
+    ${outgoing}
     ${prefix==='analysis'?`<div class="analysis-actions"><button type="button" id="analysis-difal-documents">Conferir relatórios</button><button type="button" id="analysis-difal-retry" ${reading?'disabled':''}>${reading?'Conferindo…':'Atualizar leitura'}</button></div>`:''}
   </section>`;
 }

@@ -2,6 +2,7 @@ import {need,integer} from './security.ts';
 import {rateLimit,workspace} from './store.ts';
 import type {LookupActor} from './lookup-db.ts';
 import {analysisHistory,openAnalysis,getAnalysis,updateAnalysisConfig,updateAnalysisSector,importAnalysisGeneration,prepareAnalysisDre,generateAnalysis,analysisVersions,deleteAnalysis,sectorProgress} from './analysis-store.ts';
+import {outgoingInventory,inspectOutgoing,publishOutgoing} from './outgoing-difal-batch.ts';
 import {cleanupSavedVersions,previewSavedVersions} from './simulation-retention-admin.ts';
 
 export async function routeAnalyses(actor:LookupActor,method:string,url:URL,input:unknown){
@@ -9,6 +10,9 @@ export async function routeAnalyses(actor:LookupActor,method:string,url:URL,inpu
   if(method==='GET')await rateLimit(`analysis-read:${workspace()}:${actor._id}`,120,1);
   const page=()=>integer(url.searchParams.get('page')||1,1,100000);
   const options={summary:url.searchParams.get('summary')==='1'};
+  if(path==='/outgoing-difal'&&method==='GET')return outgoingInventory(actor,url.searchParams.get('after'));
+  if(path==='/outgoing-difal/check'&&method==='POST')return inspectOutgoing(actor,input);
+  if(path==='/outgoing-difal/generate'&&method==='POST')return publishOutgoing(actor,input);
   if(path==='/sector-progress'&&method==='GET')return sectorProgress(url.searchParams.get('after'));
   if(path==='/cleanup-versions'&&method==='GET')return previewSavedVersions(actor);
   if(path==='/cleanup-versions'&&method==='POST')return cleanupSavedVersions(actor,input);

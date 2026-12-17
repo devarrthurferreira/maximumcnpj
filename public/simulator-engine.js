@@ -49,11 +49,13 @@ export const OUTGOING_DIFAL_MESSAGE = 'Não possui DIFAL de saída. Cálculo de 
 export const SIMPLES_DIAGNOSTIC_VERSION = 'SIMPLES_DIAGNOSTIC_V1';
 export const REVENUE_CONTEXT_VERSION = 'SIMPLES_REVENUE_CONTEXT_V1';
 export const ICMS_ANTICIPATION_VERSION = 'ICMS_ANTICIPATION_DRE_V1';
-const OUTGOING_DIFAL_ESTIMATE_MESSAGE = 'Estimativa gerencial da Metalum de 10% por venda de mercadoria para CPF de outra UF.';
+const OUTGOING_DIFAL_ESTIMATE_MESSAGE = 'Estimativa gerencial de 10% por venda de mercadoria para CPF de outra UF.';
 const hasOutgoingReference = projection => projection?.outgoingDifalEligible === true && projection.sourceVersion === 'DIFAL_ESTIMATE_V7';
 export const DIFAL_POLICY_VERSION = 'DIFAL_SCENARIOS_V2';
 const LEGACY_DIFAL_POLICY_VERSION = 'DIFAL_SCENARIOS_V1';
 const DIFAL_REGIME_IDS = Object.freeze(['pure','hybrid']);
+export const OUTGOING_DIFAL_RULE = 'OUTGOING_DIFAL_REGULAR_V1';
+export const OUTGOING_DIFAL_REGIMES = Object.freeze(['presumed','actual']);
 const DIFAL_OPERATIONS = Object.freeze(['entry','exit']);
 export const MONTHS = 12;
 export const SUBLIMIT = 3_600_000;
@@ -416,11 +418,16 @@ export function defaultDifalPolicy() {
   return {version:DIFAL_POLICY_VERSION,enabled:{pure:true,hybrid:true,presumed:false,actual:false},
     operations:{pure:{entry:true,exit:false},hybrid:{entry:true,exit:false}}};
 }
+/** An explicit election made before regular regimes could be selected applies to both regular scenarios. */
+export function outgoingDifalRegimes(policy) {
+  return policy?.outgoingChoice === 'INCLUDE' ? policy.outgoingRegimes ?? OUTGOING_DIFAL_REGIMES : [];
+}
 export function parseDifalPolicy(value) {
   const current=value?.version===DIFAL_POLICY_VERSION;
   const keys=['version','enabled'];
   if(current)keys.push('operations');
   if(current&&Object.hasOwn(value,'outgoingChoice'))keys.push('outgoingChoice');
+  if(current&&Object.hasOwn(value,'outgoingRegimes'))keys.push('outgoingRegimes');
   strictObject(value,keys,['difalPolicy']);
   if(!current&&value.version!==LEGACY_DIFAL_POLICY_VERSION)failInput(['difalPolicy','version'],'Versão das opções de DIFAL inválida.');
   strictObject(value.enabled,REGIME_IDS,['difalPolicy','enabled']);
@@ -431,7 +438,14 @@ export function parseDifalPolicy(value) {
       if(!['INCLUDE','EXCLUDE'].includes(value.outgoingChoice))failInput(['difalPolicy','outgoingChoice'],'Escolha gerar ou não gerar o DIFAL de saída.');
       policy.outgoingChoice=value.outgoingChoice;
     }
-    for(const id of ['presumed','actual'])if(value.enabled[id])failInput(['difalPolicy','enabled',id],'O DIFAL é permitido somente no Simples Puro e Híbrido.');
+    if(Object.hasOwn(value,'outgoingRegimes')){
+      const ids=value.outgoingRegimes;
+      if(!Array.isArray(ids)||ids.some(id=>!OUTGOING_DIFAL_REGIMES.includes(id))||new Set(ids).size!==ids.length||
+         (ids.length?policy.outgoingChoice!=='INCLUDE':policy.outgoingChoice!=='EXCLUDE'))
+        failInput(['difalPolicy','outgoingRegimes'],'Escolha Lucro Presumido, Lucro Real ou Não gerar para o DIFAL de saída.');
+      policy.outgoingRegimes=OUTGOING_DIFAL_REGIMES.filter(id=>ids.includes(id));
+    }
+    for(const id of ['presumed','actual'])if(value.enabled[id])failInput(['difalPolicy','enabled',id],'A opção de antecipação de compras corresponde ao Simples Puro e Híbrido.');
     strictObject(value.operations,DIFAL_REGIME_IDS,['difalPolicy','operations']);
     for(const id of DIFAL_REGIME_IDS){
       strictObject(value.operations[id],DIFAL_OPERATIONS,['difalPolicy','operations',id]);
@@ -446,7 +460,13 @@ export function upgradeDifalPolicy(value) {
   const current=defaultDifalPolicy();
   if(value===undefined)return current;
   const policy=parseDifalPolicy(value);
-  if(policy.version===DIFAL_POLICY_VERSION)return policy;
+  if(policy.version===DIFAL_POLICY_VERSION){
+    if(policy.outgoingChoice!==undefined){
+      policy.outgoingRegimes=[...outgoingDifalRegimes(policy)];
+      for(const id of DIFAL_REGIME_IDS)policy.operations[id].exit=false;
+    }
+    return policy;
+  }
   for(const id of DIFAL_REGIME_IDS){current.enabled[id]=policy.enabled[id];current.operations[id].exit=true;}
   return current;
 }
@@ -457,17 +477,15 @@ export function resolveDifalApplication({policy,regimeId,rbt12,icmsOutside=false
   if(rbt12!==null&&(simple||rbt12!=null))checkNumber(rbt12,VALUE_LIMIT,['rbt12']);
   if(typeof icmsOutside!=='boolean')failInput(['icmsOutside'],'Informe uma opção válida.');
   const selected=upgradeDifalPolicy(policy);
-  const outgoing=simple&&outgoingDifalEligible===true&&selected.outgoingChoice==='INCLUDE'&&selected.operations[regimeId].exit;
-  const enabled=simple&&(selected.enabled[regimeId]||outgoing);
-  const operations=simple?{entry:selected.operations[regimeId].entry,exit:outgoing}:{entry:false,exit:false};
-  if(outgoing&&!selected.enabled[regimeId])operations.entry=false;
-  const reason=!simple?'NOT_APPLICABLE':rbt12===null?'MISSING_RBT12':icmsOutside?'ICMS_OUTSIDE_DAS':!enabled?'USER_EXCLUDED':!operations.entry&&!operations.exit?'NO_OPERATIONS':'ENABLED';
+  const salesDifal=!simple&&outgoingDifalEligible===true&&outgoingDifalRegimes(selected).includes(regimeId);
+  const enabled=simple?selected.enabled[regimeId]:salesDifal;
+  const operations={entry:simple&&selected.operations[regimeId].entry,exit:salesDifal};
+  const reason=!simple?(salesDifal?'ENABLED':outgoingDifalEligible?'USER_EXCLUDED':'NOT_APPLICABLE'):rbt12===null?'MISSING_RBT12':icmsOutside?'ICMS_OUTSIDE_DAS':!enabled?'USER_EXCLUDED':!operations.entry?'NO_OPERATIONS':'ENABLED';
   const blocked=reason==='MISSING_RBT12'||reason==='ICMS_OUTSIDE_DAS';
   const purchaseAnticipation=simple&&selected.enabled[regimeId]&&operations.entry&&!blocked;
-  const salesDifal=outgoing&&!blocked;
-  const included=salesDifal?'Incluído: DIFAL de saída nas vendas elegíveis.'+(purchaseAnticipation?' Incluída também a antecipação das compras.':''):'Incluído: DIFAL de entrada (antecipação das compras elegíveis). DIFAL de saída desativado.';
-  const message={NOT_APPLICABLE:'Não se aplica: antecipação das compras somente no Simples Puro e Híbrido.',MISSING_RBT12:outgoing?'Aplicação do DIFAL pendente no Simples: RBT12 não informada. A referência dos documentos permanece preservada.':'Aplicação da entrada pendente no Simples: RBT12 não informada. A referência dos documentos permanece preservada.',ICMS_OUTSIDE_DAS:'Zerado automaticamente: ICMS fora do DAS.',USER_EXCLUDED:'Excluído deste cenário por escolha do usuário.',NO_OPERATIONS:'Antecipação das compras não selecionada. DIFAL de saída desativado.',ENABLED:included}[reason];
-  return {version:DIFAL_POLICY_VERSION,enabled,operations,blocked,reason,message,rbt12:rbt12??null,icmsOutside,salesDifal,outgoingDisabled:!outgoing,purchaseAnticipation};
+  const included=salesDifal?'Incluído: DIFAL de saída nas vendas elegíveis.':'Incluído: DIFAL de entrada (antecipação das compras elegíveis). DIFAL de saída desativado.';
+  const message={NOT_APPLICABLE:'Não se aplica: antecipação das compras somente no Simples Puro e Híbrido.',MISSING_RBT12:'Aplicação da entrada pendente no Simples: RBT12 não informada. A referência dos documentos permanece preservada.',ICMS_OUTSIDE_DAS:'Zerado automaticamente: ICMS fora do DAS.',USER_EXCLUDED:'Excluído deste cenário por escolha do usuário.',NO_OPERATIONS:'Antecipação das compras não selecionada. DIFAL de saída desativado.',ENABLED:included}[reason];
+  return {version:DIFAL_POLICY_VERSION,enabled,operations,blocked,reason,message,rbt12:rbt12??null,icmsOutside,salesDifal,outgoingDisabled:!salesDifal,purchaseAnticipation};
 }
 function parseTaxInput(input) {
   // Optional only for requests created before financial accounts were introduced.
@@ -655,10 +673,10 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
     if(icmsProjection)for(const key of ['grossDebitCents','returnDebitReductionCents','unflooredDebitCents','debitFloorAdjustmentCents','debitCents','potentialCents','purchaseCreditCents']){
       if(!Number.isSafeInteger(icmsProjection[key]*MONTHS))failInput(['icmsOperations'],'O ICMS da projeção excede o limite seguro.');
     }
-    const applyOutgoing=outgoingDifalEligible&&input.difalPolicy?.outgoingChoice==='INCLUDE';
+    const applyOutgoing=outgoingDifalEligible&&outgoingDifalRegimes(input.difalPolicy).some(id=>regimeSelection.selected.includes(id));
     const annualDifal=applyOutgoing?Math.round(input.difalMonthly*100)*MONTHS/100:0;
     const outgoingDescription=applyOutgoing?OUTGOING_DIFAL_ESTIMATE_MESSAGE:
-      outgoingDifalEligible?'O DIFAL de saída da Metalum não foi incluído nesta análise.':OUTGOING_DIFAL_MESSAGE;
+      outgoingDifalEligible?'O DIFAL de saída não foi incluído nesta análise.':OUTGOING_DIFAL_MESSAGE;
     const hasAnticipation = Object.hasOwn(input, 'icmsAnticipation');
     const missingRbt12=hasSimples&&input.rbt12===null;
     const anticipationBlocked = missingRbt12 || input.icmsOutside;
@@ -669,7 +687,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
     const memory = [];
     const warnings = [];
     const add = (id, section, label, formula, value, unit = 'currency')=>{
-        if(!regimeMemoryApplies(id,regimeSelection))return;
+        if(!regimeMemoryApplies(id,regimeSelection,false,applyOutgoing))return;
         memory.push({
             id,
             section,
@@ -679,7 +697,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
             unit
         });
     };
-    const warn = (code, severity, title, detail)=>regimeWarningApplies(code,regimeSelection)&&warnings.push({
+    const warn = (code, severity, title, detail)=>regimeWarningApplies(code,regimeSelection,applyOutgoing)&&warnings.push({
             code,
             severity,
             title,
@@ -1050,12 +1068,14 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
       'Máximo(0, vendas anuais) × alíquota efetiva do anexo × participação do IPI.', taxableSales * ipiRate);
     // Follow the captured DRE's grouping for the displayed float. The separate
     // rational below supplies the exact decimal base, including half-cent ties.
-    const regularGrossProfit=(revenue-credits.cbs.debit-credits.ibs.debit-credits.icms.due-regularAnnualIss)-cmv+credits.cbs.used+credits.ibs.used;
+    const actualDifal= difalApplications.actual?.salesDifal ? annualDifal : 0;
+    const regularGrossProfit=(revenue-actualDifal-credits.cbs.debit-credits.ibs.debit-credits.icms.due-regularAnnualIss)-cmv+credits.cbs.used+credits.ibs.used;
     const actualPreTax=regularGrossProfit+(-annual.salaries-annual.benefits-regularPayroll)-annual.administrative-annual.rent-annual.cards+annual.financialResult;
-    const preTaxExact=incomeTaxPreTaxExact(input,icmsProjection?.dueCents??null,{
+    const preTaxBeforeDifal=incomeTaxPreTaxExact(input,icmsProjection?.dueCents??null,{
       cbs:Math.round(credits.cbs.due * 100 / MONTHS) / 100,
       ibs:Math.round(credits.ibs.due * 100 / MONTHS) / 100
     },regularMonthlyIss);
+    const preTaxExact=actualDifal?exact(sub(decimal(preTaxBeforeDifal),decimal(input.difalMonthly))):preTaxBeforeDifal;
     const incomeTaxes=assessQuarterlyIncomeTaxes({year:input.year,rates:input.rates,basis:'UNIFORM_PROJECTION',
       regimeIds:regimeSelection.selected.filter(id=>['presumed','actual'].includes(id)),
       months:Array.from({length:12},(_,index)=>({sourceMonth:`${input.year}-${String(index+1).padStart(2,'0')}`,month:index+1,
@@ -1278,9 +1298,9 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
             dre[key] = available ? cleanZero(dre[key]) : 0;
             add(`dre.${id}.${key}`, `DRE · ${name}`, applyOutgoing&&key==='difal'?'DIFAL de saída':DRE_LABELS[key], available ? formulas[key] : `Indisponível: ${status}.`, dre[key]);
         }
-        add(`difal.option.${id}`,`DIFAL · ${name}`,'Opção de DIFAL do cenário','Escolha somente no Simples Puro e Híbrido; o bloqueio automático prevalece sobre a inclusão.',!isSimple?'Não aplicável':application.enabled?'Incluir':'Excluir','text');
-        add(`difal.operations.${id}`,`DIFAL · ${name}`,'Operações de DIFAL selecionadas',applyOutgoing?'A seleção controla as operações aplicadas a cada cenário e preserva a origem.':'A seleção controla a antecipação das compras; o DIFAL de saída permanece desativado e a origem é preservada.',!isSimple?'Não aplicável':DIFAL_OPERATIONS.filter(operation=>application.operations[operation]).map(operation=>operation==='entry'?'Entrada':'Saída').join(' e ')||'Nenhuma','text');
-        add(`difal.status.${id}`,`DIFAL · ${name}`,'Aplicação do DIFAL e da antecipação',isSimple?(missingRbt12?'RBT12 desta competência não informada.':`RBT12 desta competência: ${currency(input.rbt12)}.`):'DIFAL não aplicável ao regime selecionado.',application.message,'text');
+        add(`difal.option.${id}`,`DIFAL · ${name}`,'Opção de DIFAL do cenário','A saída nas vendas é aplicável ao Lucro Presumido e ao Lucro Real.',!isSimple&&!outgoingDifalEligible?'Não aplicável':application.enabled?'Incluir':'Excluir','text');
+        add(`difal.operations.${id}`,`DIFAL · ${name}`,'Operações de DIFAL selecionadas',applyOutgoing?'A seleção controla as operações aplicadas a cada cenário e preserva a origem.':'A seleção controla a antecipação das compras; o DIFAL de saída permanece desativado e a origem é preservada.',!isSimple&&!outgoingDifalEligible?'Não aplicável':DIFAL_OPERATIONS.filter(operation=>application.operations[operation]).map(operation=>operation==='entry'?'Entrada':'Saída').join(' e ')||'Nenhuma','text');
+        add(`difal.status.${id}`,`DIFAL · ${name}`,'Aplicação do DIFAL e da antecipação',isSimple?(missingRbt12?'RBT12 desta competência não informada.':`RBT12 desta competência: ${currency(input.rbt12)}.`):'O DIFAL de saída do regime usa a decisão do Fiscal e as vendas elegíveis.',application.message,'text');
         const margin = available && revenue > 0 ? dre.netProfit / revenue : null;
         const totalTaxes = available ? cleanZero(taxes) : 0;
         const taxBurden = available && revenue > 0 ? totalTaxes / revenue : null;
@@ -1375,6 +1395,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
         ...(rentalMonthly>0?{rentalIssPolicyVersion:RENTAL_ISS_POLICY_VERSION}:{}),
         ...(hasRegularRegime&&taxableServiceMonthly>0?{regularIssPolicyVersion:regularIssPolicy}:{}),
         incomeTaxAssessment,
+        ...(applyOutgoing?{outgoingDifalRule:OUTGOING_DIFAL_RULE}:{}),
         outgoingDifalDisabled: !applyOutgoing,
         regimeSelection,
         ...(missingRbt12?{rbt12Source:'NOT_PROVIDED'}:{}),
@@ -1476,7 +1497,7 @@ export function calculateSimulation(draft, difalProjection = null, anticipationP
     throw new TypeError('Conciliação mensal de ISS inválida.');
   const result = calculateTaxWithIssRounding(input,issRoundingCents,hasOutgoingReference(difalProjection),companyCode);
   const hasSimples=requiresSimplesReference(result.regimeSelection);
-  if (hasSimples&&difalProjection !== null) {
+  if ((hasSimples||hasOutgoingReference(difalProjection))&&difalProjection !== null) {
     const sourceConfirmed=hasOutgoingReference(difalProjection);
     const description=sourceConfirmed?OUTGOING_DIFAL_ESTIMATE_MESSAGE:OUTGOING_DIFAL_MESSAGE;
     if(sourceConfirmed&&difalProjection.pendingLines>0)result.warnings.push({code:'difal-partial',severity:'warning',title:'DIFAL de saída parcial',detail:`${difalProjection.pendingLines} linha(s) aguardam confirmação da UF. O subtotal inclui somente as vendas confirmadas.`});

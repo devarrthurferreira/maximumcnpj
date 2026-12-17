@@ -11,7 +11,7 @@ import {PURCHASE_MODE,SALES_MODE} from '../src/purchase-domain.ts';
 import {monthlyReportSource} from '../src/simulation-monthly-source.ts';
 import {purchaseSummary,purchaseRows,purchaseExport,currentPurchaseDocumentAnticipation} from '../src/purchase-store.ts';
 import {ANTICIPATION_VERSION,ANTICIPATION_SERVICE_EXCLUSION_VERSION,ANTICIPATION_CPF_CNPJ_VERSION,ANTICIPATION_PREVIOUS_VERSION,ANTICIPATION_LEGACY_VERSION} from '../src/icms-anticipation.ts';
-import {DIFAL_VERSION,DIFAL_CATALOG_VERSION,DIFAL_PREVIOUS_VERSION} from '../src/difal.ts';
+import {DIFAL_OPT_IN_VERSION,DIFAL_CATALOG_VERSION,DIFAL_PREVIOUS_VERSION} from '../src/difal.ts';
 
 const actor={_id:'anticipation-test',role:'admin',name:'Teste',email:'test@example.test'};
 const cnpj='00000000000191';
@@ -272,7 +272,7 @@ test('Antecipação compras V5: CNPJ e exclusão CPF, exclusão 8000, UF, snapsh
    const months=await monthlyReportSource(purchases,sales,undefined,'MG');
    assert.deepEqual(months![0].anticipation,purchases.anticipation);
    assert.equal(months![0].anticipation.amountCents,0);
-   assert.equal(months![0].difal.amountCents,0);
+   assert.equal(months![0].difal.amountCents,10000);
    await jobs.updateOne(scope({_id:purchase._id}),{$unset:{anticipationVersion:'',issuerUf:'','purchaseInput.anticipation':''}});
    await lines.updateMany(scope({jobId:purchase._id}),{$unset:{anticipation:''}});
    const derived=await purchaseSummary(purchase._id),derivedMonths=await monthlyReportSource(derived,sales,undefined,'MG');
@@ -390,7 +390,7 @@ test('relatórios históricos mantêm compras e exibem saída desativada depois 
   for(const [mode,version] of [[SALES_MODE,DIFAL_CATALOG_VERSION],[SALES_MODE,DIFAL_PREVIOUS_VERSION],[PURCHASE_MODE,ANTICIPATION_PREVIOUS_VERSION],[PURCHASE_MODE,ANTICIPATION_LEGACY_VERSION],[PURCHASE_MODE,ANTICIPATION_CPF_CNPJ_VERSION]] as const){
    await t.test(`${mode} ${version}`,async()=>{
     const sales=mode===SALES_MODE,tax=sales?'difal':'anticipation',versionField=tax+'Version',originField=tax+'Origin';
-    const currentVersion=sales?DIFAL_VERSION:ANTICIPATION_VERSION,currentAmount=sales?0:2;
+    const currentVersion=sales?DIFAL_OPT_IN_VERSION:ANTICIPATION_VERSION,currentAmount=sales?11:2;
     const inputs=[row(7),row(7,{document:cnpj}),row(7,{document:'12.abc.345/01de-35'}),
      row(100,{document:'00000000000192'}),row(100,{document:'123456789012'}),row(100,{document:''}),
      row(100,{document:cnpj,recipientUf:'MG'}),row(100,{document:cnpj,recipientUf:''}),row(100)]
@@ -405,14 +405,14 @@ test('relatórios históricos mantêm compras e exibem saída desativada depois 
     await (await collection('clients')).updateOne(scope({_id:clientId}),{$set:{uf:'SP'}});
     const summary=await purchaseSummary(job._id,true,mode);
     assert.equal(summary[originField],'DERIVED_FROM_SNAPSHOT');assert.equal(summary[tax]?.version,currentVersion);
-    assert.equal(summary[tax]?.amountCents,currentAmount);assert.equal(summary[tax]?.baseCents,sales?0:14);assert.equal(summary[tax]?.pendingLines,sales?0:1);
+    assert.equal(summary[tax]?.amountCents,currentAmount);assert.equal(summary[tax]?.baseCents,sales?107:14);assert.equal(summary[tax]?.pendingLines,sales?0:1);
     assert.equal(summary.job[versionField],version);assert.equal(summary.job.purchaseInput[tax].version,version);
     assert.equal(summary.job.purchaseInput[tax].amountCents,before.job!.purchaseInput[tax].amountCents);
     if(version!==ANTICIPATION_LEGACY_VERSION&&version!==ANTICIPATION_CPF_CNPJ_VERSION)assert.equal(before.rows[1][tax].reason,'NOT_CPF');
     if(version===DIFAL_PREVIOUS_VERSION)assert.equal(before.rows[8].operation,'OUTRAS','Classificação histórica pode diferir do catálogo atual.');
     const detail=await purchaseRows(job._id,'ALL',1,true,mode),grouped=await purchaseRows(job._id,'ALL',1,false,mode);
     assert(detail.items.every((entry:any)=>entry[originField]==='DERIVED_FROM_SNAPSHOT'));
-    assert.deepEqual(detail.items.map((entry:any)=>entry[tax].reason),sales?Array(9).fill('OUTGOING_DISABLED'):['CPF_EXCLUDED','ELIGIBLE','ELIGIBLE','NOT_CNPJ','NOT_CNPJ','NOT_CNPJ','SAME_UF','MISSING_RECIPIENT_UF','SERVICE_PURCHASE_EXCLUDED']);
+    assert.deepEqual(detail.items.map((entry:any)=>entry[tax].reason),sales?['ELIGIBLE','NOT_CPF','NOT_CPF','NOT_CPF','NOT_CPF','NOT_CPF','NOT_CPF','NOT_CPF','ELIGIBLE']:['CPF_EXCLUDED','ELIGIBLE','ELIGIBLE','NOT_CNPJ','NOT_CNPJ','NOT_CNPJ','SAME_UF','MISSING_RECIPIENT_UF','SERVICE_PURCHASE_EXCLUDED']);
     if(!sales){assert.equal(summary.purchaseSelection.totals.totalCents,621);assert.equal(before.rows[8].anticipation.amountCents,7);}
     assert.equal(grouped.items.reduce((sum:number,entry:any)=>sum+entry[tax].amountCents,0),currentAmount);
     assert.equal(grouped.items.find((entry:any)=>entry.document==='12ABC34501DE35')[tax].amountCents,sales?0:1,'CNPJ alfanumérico com status não confirmado mantém a base fiscal gerencial.');

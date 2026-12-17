@@ -281,19 +281,19 @@ test('saída opcional usa a fonte da empresa e o aceite de cada regime independe
   const view=()=>sourceView('exit',policy,reports,{outgoingDifalEligible:true});
   const totals=()=>view().values.map(row=>row.total);
   assert.deepEqual(totals(),[0,0],'uma opção de direção antiga não autoriza gerar');
-  policy.outgoingChoice='INCLUDE';
+  policy.outgoingChoice='INCLUDE';policy.outgoingRegimes=['presumed'];
   assert.deepEqual(totals(),[300,0]);
-  assert.deepEqual(difalDirectionSelection(policy,'exit').regimeIds,['pure']);
+  assert.deepEqual(difalDirectionSelection(policy,'exit').regimeIds,['presumed']);
   assert.deepEqual(sourceView('entry',policy,reports).values.map(row=>row.total),[0,109.8]);
   assert.deepEqual(sourceView('exit',policy,reports).values.map(row=>row.total),[0,0],'outra empresa permanece sem saída');
   const html=renderDifalAppliedSource({view:view()});
   assert.match(html,/300,00/);assert.doesNotMatch(html,/data-difal-disabled/);
-  assert(sourceView('exit',policy,reports,{outgoingDifalEligible:true,icmsOutside:true}).values.every(row=>row.total===0));
+  assert.deepEqual(sourceView('exit',policy,reports,{outgoingDifalEligible:true,icmsOutside:true}).values.map(row=>row.total),[300,0]);
   reports[1].difal={...reports[1].difal,eligibleLines:0,amountCents:0,pendingLines:1};
   assert.equal(totals()[0],null,'uma UF ausente não vira zero confirmado');
   reports[1].difal.version='DIFAL_ESTIMATE_V6';
   assert.equal(totals()[0],null,'a origem desativada não confirma a estimativa');
-  policy.outgoingChoice='EXCLUDE';
+  policy.outgoingChoice='EXCLUDE';policy.outgoingRegimes=[];
   assert.deepEqual(totals(),[0,0]);
 });
 

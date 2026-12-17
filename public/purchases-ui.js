@@ -110,7 +110,8 @@ function reportTaxSelection(direction,preview=false){
   return selection;
 }
 function selectionSummary(selection){
-  return [['pure','Simples puro'],['hybrid','Simples híbrido']].map(([id,name])=>`${name}: ${selection.regimeIds.includes(id)?'incluído':'não incluído'}`).join(' · ');
+  const options=selection.direction==='exit'?[['presumed','Lucro Presumido'],['actual','Lucro Real']]:[['pure','Simples puro'],['hybrid','Simples híbrido']];
+  return options.map(([id,name])=>`${name}: ${selection.regimeIds.includes(id)?'incluído':'não incluído'}`).join(' · ');
 }
 const difalReasons = {OUTGOING_DISABLED:'DIFAL de saída desativado na regra desta análise',ELIGIBLE:'Venda interestadual elegível',NOT_SALE:'Operação não é venda de mercadoria',INELIGIBLE_NATURE:'Natureza não elegível',NOT_CPF:'Destinatário não identificado por CPF',NOT_CPF_OR_CNPJ:'Destinatário não identificado por CPF ou CNPJ válido',MISSING_ISSUER_UF:'UF do emitente ausente ou inválida',MISSING_RECIPIENT_UF:'UF do destinatário ausente ou inválida',SAME_UF:'Emitente e destinatário na mesma UF',INVALID_TOTAL:'Valor da venda inválido'};
 const anticipationReasons = {CPF_EXCLUDED:'Fornecedor CPF excluído da antecipação na regra desta análise',NOT_CNPJ:'Fornecedor sem CNPJ válido; operação não elegível',ELIGIBLE:'Compra interestadual elegível',NOT_PURCHASE:'Natureza fora das operações de compra',SERVICE_PURCHASE_EXCLUDED:'Serviço de prefixo 8000 excluído da antecipação; valor preservado nas compras',NOT_CPF:'Fornecedor não identificado por CPF',NOT_CPF_OR_CNPJ:'Fornecedor não identificado por CPF ou CNPJ válido',MISSING_ISSUER_UF:'UF do estabelecimento comprador ausente ou inválida',MISSING_RECIPIENT_UF:'UF do fornecedor ausente ou inválida',SAME_UF:'Estabelecimento e fornecedor na mesma UF',INVALID_TOTAL:'Valor da compra inválido'};

@@ -273,20 +273,21 @@ class DreDifalZeroTests(unittest.TestCase):
         validate_dre_snapshot(excluded)
         included = {row['id']: row for row in selected['result']['regimes']}
         # The nine synthetic sales summaries carry R$ 84 * month of eligible tax.
-        self.assertEqual(included['pure']['dre']['difal'], -3780)
-        self.assertEqual([included[key]['dre']['difal'] for key in ('hybrid', 'presumed', 'actual')], [0] * 3)
+        self.assertEqual([included[key]['dre']['difal'] for key in ('presumed', 'actual')], [-3780, -3780])
+        self.assertEqual([included[key]['dre']['difal'] for key in ('pure', 'hybrid')], [0, 0])
         for baseline in excluded['result']['regimes']:
             regime = included[baseline['id']]
-            delta = 3780 if baseline['id'] == 'pure' else 0
-            self.assertAlmostEqual(regime['dre']['netProfit'], baseline['dre']['netProfit'] - delta, places=2)
-            self.assertAlmostEqual(regime['totalTaxes'], baseline['totalTaxes'] + delta, places=2)
+            delta = 3780 if baseline['id'] in ('presumed', 'actual') else 0
+            income_change = sum(regime['dre'][key] - baseline['dre'][key] for key in ('irpj', 'csll'))
+            self.assertAlmostEqual(regime['dre']['netProfit'], baseline['dre']['netProfit'] - delta + income_change, places=2)
+            self.assertAlmostEqual(regime['totalTaxes'], baseline['totalTaxes'] + delta - income_change, places=2)
             self.assertEqual(regime['dre']['icmsAnticipation'], baseline['dre']['icmsAnticipation'])
         annex = assert_statement(self, render(selected), selected)
-        self.assertIn('DIFAL 3.780,00 0,00 0,00 0,00', annex)
+        self.assertIn('DIFAL 0,00 0,00 3.780,00 3.780,00', annex)
         self.assertIn('DIFAL 0,00 0,00 0,00 0,00', assert_statement(self, render(excluded), excluded))
         csv_rows = csv.reader(io.StringIO(data['csv']['selected']), delimiter=';')
         tax_row = next(row for row in csv_rows if len(row) > 5 and row[0] == 'Impostos' and row[2] == 'DIFAL')
-        self.assertEqual(tax_row[5:9], ['3780,00', '0,00', '0,00', '0,00'])
+        self.assertEqual(tax_row[5:9], ['0,00', '0,00', '3780,00', '3780,00'])
 
 
 @unittest.skipUnless(os.getenv('REPORT_TEST_MONGO') == '1', 'MongoDB descartável não solicitado')

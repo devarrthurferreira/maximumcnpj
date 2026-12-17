@@ -85,9 +85,10 @@ export function buildDreCsv({presentation, period = 'annual', company = {}, year
     presentation=filterDreVisibleRegimes(presentation,visibleRegimeIds);
     const selection={version:'REGIME_SELECTION_V1',selected:presentation.regimes.map(regime=>regime.id)};
     if(!selection.selected.length)throw new TypeError('Não há regimes capturados para exportar.');
+    const outgoing=!!presentation?.difalPolicy?.outgoingRegimes?.some(id=>selection.selected.includes(id));
     if(presentation.report)presentation={...presentation,report:{...presentation.report,
-      memory:(presentation.report.memory||[]).filter(item=>regimeMemoryApplies(item.id,selection)),
-      warnings:(presentation.report.warnings||[]).filter(item=>regimeWarningApplies(item.code,selection))}};
+      memory:(presentation.report.memory||[]).filter(item=>regimeMemoryApplies(item.id,selection,false,outgoing)),
+      warnings:(presentation.report.warnings||[]).filter(item=>regimeWarningApplies(item.code,selection,outgoing))}};
   }
   const lines = [];
   const textLine = cells => lines.push(cells.map(textCell).join(';'));

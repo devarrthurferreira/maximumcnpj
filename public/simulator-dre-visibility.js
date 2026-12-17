@@ -21,6 +21,6 @@ export function resolveDreVisibleRegimeIds(presentation,requested) {
 export function filterDreVisibleRegimes(presentation,requested) {
   const ids=resolveDreVisibleRegimeIds(presentation,requested);
   const report=presentation.report&&ids.length?{...presentation.report,
-    warnings:(presentation.report.warnings||[]).filter(warning=>regimeWarningApplies(warning.code,{version:'REGIME_SELECTION_V1',selected:ids}))}:presentation.report;
+    warnings:(presentation.report.warnings||[]).filter(warning=>regimeWarningApplies(warning.code,{version:'REGIME_SELECTION_V1',selected:ids},!!presentation.difalPolicy?.outgoingRegimes?.some(id=>ids.includes(id))))}:presentation.report;
   return {...presentation,regimes:ids.map(id=>presentation.regimes.find(regime=>regime.id===id)),...(report?{report}:{})};
 }

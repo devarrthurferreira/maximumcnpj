@@ -27,6 +27,7 @@ test('DRE e OCR têm rotas dedicadas antes da função Node principal',()=>{
    {source:'/api/v4/analyses/:id([a-f0-9-]{36})',destination:'/api/dre'},
    {source:'/api/v4/analyses/:id([a-f0-9-]{36})/:operation(generate|prepare-dre|fiscal)',destination:'/api/dre'},
    {source:'/api/v4/analyses/:id([a-f0-9-]{36})/fiscal/import',destination:'/api/dre'},
+   {source:'/api/v4/analyses/outgoing-difal/:operation(check|generate)',destination:'/api/dre'},
    {source:'/api/v4/analyses/cleanup-versions',destination:'/api/dre'},
    {source:'/api/v4/simulations',destination:'/api/dre'},
    {source:'/api/v4/simulations/:id([a-f0-9-]{36})/refresh',destination:'/api/dre'},

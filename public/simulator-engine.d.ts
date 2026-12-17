@@ -27,7 +27,7 @@ export const DIFAL_POLICY_VERSION: 'DIFAL_SCENARIOS_V2';
 export type SimulationRegimeId = RegimeId;
 export type DifalOperations = {entry:boolean;exit:boolean};
 export type LegacyDifalPolicy = {version:'DIFAL_SCENARIOS_V1';enabled:Record<SimulationRegimeId,boolean>};
-export type CurrentDifalPolicy = {version:'DIFAL_SCENARIOS_V2';outgoingChoice?:'INCLUDE'|'EXCLUDE';enabled:{pure:boolean;hybrid:boolean;presumed:false;actual:false};operations:Record<'pure'|'hybrid',DifalOperations>};
+export type CurrentDifalPolicy = {version:'DIFAL_SCENARIOS_V2';outgoingChoice?:'INCLUDE'|'EXCLUDE';outgoingRegimes?:Array<'presumed'|'actual'>;enabled:{pure:boolean;hybrid:boolean;presumed:false;actual:false};operations:Record<'pure'|'hybrid',DifalOperations>};
 export type DifalPolicy = LegacyDifalPolicy | CurrentDifalPolicy;
 export type DifalApplication = {
   version:'DIFAL_SCENARIOS_V1'|'DIFAL_SCENARIOS_V2'; enabled:boolean; blocked:boolean;
@@ -38,6 +38,9 @@ export type DifalApplication = {
   /** Potential permission, independent of missing sources, pending lines or zero amounts. */
   salesDifal:boolean; purchaseAnticipation:boolean; outgoingDisabled?:boolean;
 };
+export const OUTGOING_DIFAL_RULE:'OUTGOING_DIFAL_REGULAR_V1';
+export const OUTGOING_DIFAL_REGIMES:readonly ('presumed'|'actual')[];
+export function outgoingDifalRegimes(policy?:DifalPolicy):readonly ('presumed'|'actual')[];
 export function defaultDifalPolicy(): CurrentDifalPolicy;
 export function parseDifalPolicy(value:unknown): DifalPolicy;
 export function upgradeDifalPolicy(value?:unknown): CurrentDifalPolicy;
@@ -79,7 +82,7 @@ export type SimulationRegime = {
 };
 export function postedTaxes(dre:SimulationRegime['dre']):number;
 export type SimulationResult = {
-  version: string; annualRevenue: number; regimes: SimulationRegime[]; outgoingDifalDisabled?:boolean;
+  version: string; annualRevenue: number; regimes: SimulationRegime[]; outgoingDifalDisabled?:boolean; outgoingDifalRule?:string;
   regularIssPolicyVersion?:ReturnType<typeof regularIssPolicyForCompany>;
   rentalIssPolicyVersion?:'RENTAL_ISS_2026_12_V1';
   credits: Record<string, Record<string, number>>;

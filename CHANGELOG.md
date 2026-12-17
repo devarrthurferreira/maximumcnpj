@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.77.6] - 2026-12-17
+
+- Aplica a estimativa de DIFAL de saída por escolha do Fiscal no Presumido e no Real. A emissão calcula os quatro regimes e registra saída zero nos dois cenários do Simples.
+- Permite conferir as vendas de cada empresa e gerar em lote as DREs com saída elegível, respeitando a opção de exclusão e as competências dos documentos.
+
 ## [0.77.5] - 2026-12-17
 
 - Ajusta, para a empresa 852, o abatimento de ISS na base de CBS e IBS dos serviços do Lucro Presumido e do Lucro Real. O cálculo mensal, a memória e a publicação distinguem esse abatimento do ISS lançado na DRE.

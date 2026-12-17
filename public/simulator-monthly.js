@@ -130,7 +130,7 @@ export function monthlyDifal(reports,sourceJobId){
   if(reports.some(row=>row.outgoingDifalEligible===true)){
     const months=reports.map(row=>{
       check(row.outgoingDifalEligible===true&&row.difal?.version==='DIFAL_ESTIMATE_V7',
-        'Confira a origem do DIFAL de saída da Metalum em todas as competências.');
+        'Confira a origem do DIFAL de saída da empresa em todas as competências.');
       projectDifal(row.difal,1,sourceJobId,true);
       return {...row.difal,sourceMonth:row.sourceMonth,month:row.month};
     });
@@ -326,16 +326,16 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     formula:rbt12Schedule.complete?'Resolução CGSN 140/2018, arts. 21 e 22. A regra acompanha o PA de origem; o ano do cenário não desloca a janela histórica.':'Comparativo gerencial com as receitas disponíveis em cada janela. Confira o histórico antes da apuração fiscal.',
     value:rbt12Schedule.rows.map(row=>`${row.sourceMonth}: ${rbt12Explanation(row)}${row.activityStartDate?' Início: '+row.activityStartDate+'.':''}`).join(' '),unit:'text'});
   for(const regime of regimes){
-    if(!hasSimples)continue;
+    if(!hasSimples&&!difalProjection.outgoingDifalEligible)continue;
     const choices=regime.difalApplication.months;
     const simple=['pure','hybrid'].includes(regime.id),operations=regime.difalApplication.operations;
-    memory.push({id:`difal.option.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Opção de DIFAL do cenário',formula:'Escolha somente no Simples Puro e Híbrido, preservada em todas as competências; bloqueios automáticos são avaliados por mês.',value:!simple?'Não aplicável':regime.difalApplication.enabled?'Incluir':'Excluir',unit:'text'},
-      {id:`difal.operations.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Operações de DIFAL selecionadas',formula:first.outgoingDifalDisabled?'A seleção controla a antecipação das compras; o DIFAL de saída permanece desativado e a origem é preservada.':'A seleção controla as operações aplicadas a cada cenário e preserva a origem.',value:!simple?'Não aplicável':['entry','exit'].filter(operation=>operations[operation]).map(operation=>operation==='entry'?'Entrada':'Saída').join(' e ')||'Nenhuma',unit:'text'},
-      {id:`difal.status.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Aplicação por competência',formula:'Cada mês usa sua RBT12 e conserva o motivo de inclusão, exclusão ou bloqueio.',value:choices.map(item=>`${item.sourceMonth}: ${item.message}`).join(' '),unit:'text'});
+    memory.push({id:`difal.option.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Opção de DIFAL do cenário',formula:'A saída nas vendas é aplicável ao Lucro Presumido e ao Lucro Real.',value:!simple&&!difalProjection.outgoingDifalEligible?'Não aplicável':regime.difalApplication.enabled?'Incluir':'Excluir',unit:'text'},
+      {id:`difal.operations.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Operações de DIFAL selecionadas',formula:first.outgoingDifalDisabled?'A seleção controla a antecipação das compras; o DIFAL de saída permanece desativado e a origem é preservada.':'A seleção controla as operações aplicadas a cada cenário e preserva a origem.',value:!simple&&!difalProjection.outgoingDifalEligible?'Não aplicável':['entry','exit'].filter(operation=>operations[operation]).map(operation=>operation==='entry'?'Entrada':'Saída').join(' e ')||'Nenhuma',unit:'text'},
+      {id:`difal.status.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Aplicação por competência',formula:'Cada mês registra a aplicação do regime e o motivo da inclusão ou exclusão.',value:choices.map(item=>`${item.sourceMonth}: ${item.message}`).join(' '),unit:'text'});
   }
   const warningGroups=new Map();
   for(const row of monthlyResults)for(const item of row.result.warnings){
-    if(['difal-estimate','projection','presumption-increase'].includes(item.code))continue;
+    if(['projection','presumption-increase'].includes(item.code))continue;
     // Coalesce identical explanations while retaining every affected competence.
     const key=JSON.stringify([item.code,item.severity,item.title,item.detail]);
     const group=warningGroups.get(key)||{...item,sourceMonths:[]};

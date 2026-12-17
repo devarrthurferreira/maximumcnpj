@@ -31,13 +31,14 @@ const capturedDifalVersion = value => ['DIFAL_SCENARIOS_V1','DIFAL_SCENARIOS_V2'
 
 /** Explain captured decisions only; older snapshots never acquire today's policy. */
 export function dreDifalNotes(presentation,{sourceMonth=null}={}) {
-  if(presentation?.regimeSelection!==undefined&&!requiresSimplesReference(presentation.regimeSelection))return [];
+  const regularExit=Array.isArray(presentation?.difalPolicy?.outgoingRegimes);
+  if(!regularExit&&presentation?.regimeSelection!==undefined&&!requiresSimplesReference(presentation.regimeSelection))return [];
   return (presentation?.regimes||[]).flatMap(regime=>{
     const application=regime.difalApplication;
     if(!capturedDifalVersion(application)||typeof application.enabled!=='boolean')return [];
     const current=application.version==='DIFAL_SCENARIOS_V2',simple=['pure','hybrid'].includes(regime.id);
-    const directions=current&&simple&&application.operations?` Seleção de entrada: ${application.operations.entry?'incluir':'excluir'}; seleção de saída: ${application.operations.exit?'incluir':'excluir'}.`:'';
-    const choice=`${regime.name} · DIFAL: ${current&&!simple?'não se aplica':application.enabled?'incluir':'excluir'}.${directions}`;
+    const directions=current&&(simple||regularExit)&&application.operations?` Seleção de entrada: ${application.operations.entry?'incluir':'excluir'}; seleção de saída: ${application.operations.exit?'incluir':'excluir'}.`:'';
+    const choice=`${regime.name} · DIFAL: ${current&&!simple&&!regularExit?'não se aplica':application.enabled?'incluir':'excluir'}.${directions}`;
     if(!Array.isArray(application.months))return [choice+' '+(application.message||'')];
     const months=application.months.filter(item=>!sourceMonth||item.sourceMonth===sourceMonth);
     if(!months.length)return [choice+' Sem decisão registrada para esta competência.'];
@@ -98,6 +99,7 @@ export function dreReportMemory(presentation,{includeDre=false}={}) {
   const missingRbt12=presentation?.rbt12Source==='NOT_PROVIDED';
   const unavailable=new Map((presentation?.regimes||[]).filter(regime=>regime.available!==true).map(regime=>[regime.id,regime]));
   const entries=presentation?.report?.memory||[];
+  const regularOutgoing=!!presentation?.difalPolicy?.outgoingRegimes?.some(id=>ids.includes(id));
   const separateHybridDas=entries.some(item=>item.id==='hybrid.dasBase');
   // The standalone cbs.* and ibs.* entries describe Presumido/Real.
   // The hybrid has its own settlement in the captured DRE.
@@ -105,7 +107,7 @@ export function dreReportMemory(presentation,{includeDre=false}={}) {
     regime.available===true&&['presumed','actual'].includes(regime.id));
   return entries.filter(item=>{
     if(!showSettlement&&/^(cbs|ibs)\./.test(item.id))return false;
-    return (selection===undefined||regimeMemoryApplies(item.id,selection,separateHybridDas))&&(includeDre||!/^dre\.|^summary\./.test(item.id));
+    return (selection===undefined||regimeMemoryApplies(item.id,selection,separateHybridDas,regularOutgoing))&&(includeDre||!/^dre\.|^summary\./.test(item.id));
   }).map(item=>{
     const key=/^dre\.[^.]+\.(revenue|netRevenue)$/.exec(item.id)?.[1];
     const label=key==='revenue'?'Receita total utilizada':key==='netRevenue'?'Receita após deduções tributárias':item.label;
@@ -715,7 +717,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
         'Resultado financeiro = receitas menos despesas financeiras. INSS representa os encargos de folha capturados, sem discriminação das parcelas.'};
   }
   const warnings=structuredClone((Array.isArray(result?.warnings)?result.warnings:[]).filter(item=>
-    item.code!=='sales-species-missing'&&(!regimeSelection||regimeWarningApplies(item.code,regimeSelection))));
+    item.code!=='sales-species-missing'&&(!regimeSelection||regimeWarningApplies(item.code,regimeSelection,!!result?.difalPolicy?.outgoingRegimes?.length))));
   const real=originals.find(regime=>regime.id==='actual'&&regime.available===true)?.dre;
   if(finite(real?.revenue)&&real.revenue>0&&['salaries','benefits','payroll','administrative','rent','cards'].every(key=>real[key]===0)
       &&!warnings.some(item=>item.code==='actual-expenses-zero')){
@@ -726,7 +728,7 @@ export function buildDrePresentation({result,monthlyGroups,projection,source,rep
     if(warning.code==='costs-above-revenue')warning.detail=financialWarningDetail(warning);
   }
   let reportMemory=structuredClone((Array.isArray(result?.memory)?result.memory:[]).filter(item=>
-    !/^(cbs|ibs|hybridCbs|hybridIbs)\.balance$/.test(item.id)&&(!regimeSelection||regimeMemoryApplies(item.id,regimeSelection))));
+    !/^(cbs|ibs|hybridCbs|hybridIbs)\.balance$/.test(item.id)&&(!regimeSelection||regimeMemoryApplies(item.id,regimeSelection,false,!!result?.difalPolicy?.outgoingRegimes?.length))));
   if(sharedPurchaseCredits){
     const rentById=new Map(reportMemory.filter(item=>item.id.endsWith('.rent')).map(item=>[item.id.replace(/\.rent$/,'.administrative'),item]));
     reportMemory=reportMemory.filter(item=>!item.id.endsWith('.rent'));

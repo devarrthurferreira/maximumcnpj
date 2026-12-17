@@ -40,11 +40,11 @@ test('estilos de carregamento oferecem movimento reduzido',()=>{
 
 test('Gerar e Não gerar saída não mudam os regimes de entrada nem ativam uma escolha antiga',()=>{
   const legacy=defaultDifalPolicy();legacy.enabled.pure=false;legacy.operations.hybrid.exit=true;
-  const enabled=selectOutgoingDifal(legacy,['pure']);
-  assert.equal(enabled.outgoingChoice,'INCLUDE');assert.equal(enabled.operations.pure.exit,true);assert.equal(enabled.operations.hybrid.exit,false);
+  const enabled=selectOutgoingDifal(legacy,['presumed']);
+  assert.equal(enabled.outgoingChoice,'INCLUDE');assert.deepEqual(enabled.outgoingRegimes,['presumed']);assert.equal(enabled.operations.pure.exit,false);assert.equal(enabled.operations.hybrid.exit,false);
   assert.equal(enabled.enabled.pure,false);assert.deepEqual(enabled.enabled,legacy.enabled);
   const off=selectOutgoingDifal(enabled,[]);
   assert.equal(off.outgoingChoice,'EXCLUDE');assert.equal(off.operations.pure.exit,false);
   assert.equal(off.operations.hybrid.entry,true);assert.equal(legacy.outgoingChoice,undefined);
-  assert.throws(()=>selectOutgoingDifal(enabled,['actual']));
+  assert.throws(()=>selectOutgoingDifal(enabled,['pure']));
 });

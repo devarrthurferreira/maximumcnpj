@@ -38,13 +38,12 @@ test('saída desmarcada não aparece como DIFAL ativo na prévia de vendas',asyn
   await page.locator('#purchase-file').setInputFiles({name:'930-vendas.csv',mimeType:'text/csv',buffer:reportCsv()});
   await page.getByRole('button',{name:'Conferir colunas e valores'}).click();
   const panel=page.locator('#purchase-review .purchase-difal');
-  await expect(panel.locator('[data-difal-amount]')).toContainText('0,00');
-  await expect(panel).toHaveAttribute('data-tax-selection','disabled');
-  await expect(panel).toContainText('Não possui DIFAL de saída');
+  await expect(panel.locator('[data-difal-amount]')).toHaveCount(0);
+  await expect(panel).toContainText('O relatório concluído apresenta a estimativa');
   await expect(panel.locator('[data-tax-origin]')).toHaveCount(0);
   await expect(panel.locator('[data-difal-raw-amount]')).toBeHidden();
   await expect(page.locator('#purchase-review .import-totals')).toContainText('150,00');
-  await expect(page.locator('#purchase-review tbody [data-tax-cell-amount]')).toContainText('0,00');
+  await expect(page.locator('#purchase-review tbody [data-tax-cell-amount]')).toContainText('A conferir após a leitura');
   await panel.screenshot({path:info.outputPath('saida-desmarcada-previa.png')});
   await expect(panel.locator('[data-difal-raw-amount]')).toHaveCount(0);
 });
@@ -120,7 +119,7 @@ test('link de outra geração não aplica suas opções a um relatório antigo',
 
 test('geração identifica a saída desmarcada e mantém entrada nos cenários escolhidos',async({page})=>{
   await mount(page);await page.goto(`/generations.html?id=${generationId}`);
-  await expect(page.locator('[data-generation-tax-direction="exit"]')).toContainText('R$ 0,00 · saída desativada');
+  await expect(page.locator('[data-generation-tax-direction="exit"]')).toContainText('A inclusão no Lucro Presumido ou no Lucro Real é definida na etapa Fiscal.');
   await expect(page.locator('[data-generation-tax-direction="entry"]')).toContainText('Simples puro e Simples híbrido');
 });
 
@@ -142,11 +141,11 @@ test('trocar empresa na prévia preserva o vínculo e mantém saída zerada mesm
   const {generation}=await mount(page,{completed:false}),other={...company,_id:'b3100000-0000-4000-8000-000000000004',clientId:'b3100000-0000-4000-8000-000000000004',code:'931',name:'Outra empresa sintética'};
   generation.companies.push({...other,difalPolicy:selection(true,true,true,false)});
   await page.route('**/api/v4/clients',r=>r.fulfill({json:{items:[company,other]}}));
-  for(const [selected,name,amount] of [[clientId,'930-vendas.csv','0,00'],[other.clientId,'931-vendas.csv','0,00'],[clientId,'930-vendas.csv','0,00']]){
+  for(const [selected,name] of [[clientId,'930-vendas.csv'],[other.clientId,'931-vendas.csv'],[clientId,'930-vendas.csv']]){
     await page.goto(`/purchases.html?generation=${generationId}&client=${selected}&type=SALES`);
     await expect(page.locator('#purchase-company')).toBeDisabled();await expect(page.locator('#purchase-company')).toHaveValue(selected);
     await page.locator('#purchase-file').setInputFiles({name,mimeType:'text/csv',buffer:reportCsv()});await page.getByRole('button',{name:'Conferir colunas e valores'}).click();
-    await expect(page.locator('#purchase-review [data-difal-amount]')).toContainText(amount);
+    await expect(page.locator('#purchase-review tbody [data-tax-cell-amount]')).toContainText('A conferir após a leitura');
   }
 });
 

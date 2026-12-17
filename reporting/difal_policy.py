@@ -7,7 +7,8 @@ from .core import require
 UUID = re.compile(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$')
 REGIMES = ('pure', 'hybrid', 'presumed', 'actual')
 SIMPLE = ('pure', 'hybrid')
-NAMES = {'pure': 'Simples puro', 'hybrid': 'Simples híbrido'}
+REGULAR = ('presumed', 'actual')
+NAMES = {'pure': 'Simples puro', 'hybrid': 'Simples híbrido', 'presumed': 'Lucro Presumido', 'actual': 'Lucro Real'}
 SLOTS = {'PURCHASES_V1': 'purchaseJobIds', 'SALES_V1': 'salesJobIds'}
 
 
@@ -18,12 +19,22 @@ def _check(condition, message='Opções de DIFAL do relatório inconsistentes.')
 def parse_difal_policy(value):
     _check(isinstance(value, dict) and value.get('version') in ('DIFAL_SCENARIOS_V1', 'DIFAL_SCENARIOS_V2'))
     modern = value['version'] == 'DIFAL_SCENARIOS_V2'
-    _check(set(value) == ({'version', 'enabled', 'operations'} if modern else {'version', 'enabled'}))
+    required = {'version', 'enabled', 'operations'} if modern else {'version', 'enabled'}
+    optional = {'outgoingChoice', 'outgoingRegimes'} if modern else set()
+    _check(required <= set(value) <= required | optional)
     enabled = value.get('enabled')
     _check(isinstance(enabled, dict) and set(enabled) == set(REGIMES) and
            all(type(enabled[key]) is bool for key in REGIMES))
     parsed = {'version': value['version'], 'enabled': {key: enabled[key] for key in REGIMES}}
     if modern:
+        if 'outgoingChoice' in value:
+            _check(value['outgoingChoice'] in ('INCLUDE', 'EXCLUDE'))
+            parsed['outgoingChoice'] = value['outgoingChoice']
+        if 'outgoingRegimes' in value:
+            ids = value['outgoingRegimes']
+            _check(isinstance(ids, list) and all(key in REGULAR for key in ids) and len(ids) == len(set(ids)))
+            _check(value.get('outgoingChoice') == ('INCLUDE' if ids else 'EXCLUDE'))
+            parsed['outgoingRegimes'] = [key for key in REGULAR if key in ids]
         operations = value.get('operations')
         _check(enabled['presumed'] is False and enabled['actual'] is False and
                isinstance(operations, dict) and set(operations) == set(SIMPLE))
@@ -40,6 +51,8 @@ def direction_selection(policy, direction):
     policy = parse_difal_policy(policy)
     regimes = [key for key in SIMPLE if policy['enabled'][key] and
                (policy['version'] == 'DIFAL_SCENARIOS_V1' or policy['operations'][key][direction])]
+    if direction == 'exit' and 'outgoingChoice' in policy:
+        regimes = list(policy.get('outgoingRegimes', REGULAR)) if policy['outgoingChoice'] == 'INCLUDE' else []
     return {'enabled': bool(regimes), 'direction': direction, 'regimeIds': regimes,
             'regimeNames': [NAMES[key] for key in regimes]}
 

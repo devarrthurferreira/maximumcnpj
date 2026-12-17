@@ -5,7 +5,7 @@ export const DIFAL_VERSION = 'DIFAL_ESTIMATE_V6';
 /** Derived managerial reference, never the default version of an imported sale. */
 export const DIFAL_OPT_IN_VERSION = 'DIFAL_ESTIMATE_V7';
 export function isOutgoingDifalCompany(code: unknown): boolean {
-  return code === '856' || code === 856;
+  return typeof code === 'string' ? code.trim().length > 0 : typeof code === 'number' && Number.isSafeInteger(code);
 }
 export function outgoingDifalReferenceVersion(code: unknown) {
   return isOutgoingDifalCompany(code) ? DIFAL_OPT_IN_VERSION : DIFAL_VERSION;

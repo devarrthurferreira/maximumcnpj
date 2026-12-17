@@ -1,4 +1,5 @@
 import {mountNavigation,icon} from './navigation.js';
+import {mountOutgoingBatch} from './outgoing-difal-batch.js';
 import {mountSimulationReprocess} from './simulation-reprocess-ui.js';
 const $=selector=>document.querySelector(selector);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -32,6 +33,7 @@ function layout(){
  $('#history-filters').onsubmit=event=>{event.preventDefault();state.search=$('#simulation-search').value.trim();state.year=$('#simulation-year-filter').value;state.page=1;load();};
  $('#simulation-year-filter').onchange=()=>$('#history-filters').requestSubmit();
  $('#history-clear-filters').onclick=()=>{state.search='';state.year='';state.clientId='';state.page=1;$('#simulation-search').value='';$('#simulation-year-filter').value='';$('.history-context')?.remove();load();};
+ const outgoing=document.createElement('div');$('#history-filters').before(outgoing);mountOutgoingBatch(outgoing,state.user,api);
  const reprocess=document.createElement('div');reprocess.id='history-reprocess';$('#history-filters').before(reprocess);
  mountSimulationReprocess(reprocess,state.user,async()=>{if(state.deleting||dialog.open){state.reprocessRefreshPending=true;return;}await load();});
 }

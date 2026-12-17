@@ -91,7 +91,7 @@ export function projectDifal(summary, reportMonths, sourceJobId, outgoingDifalEl
   if (outgoingDifalEligible === true) {
     if (summary.version !== 'DIFAL_ESTIMATE_V7' || summary.amountCents > summary.baseCents ||
         (summary.eligibleLines === 0 && (summary.baseCents || summary.amountCents))) {
-      throw new TypeError('Estimativa de DIFAL de saída da Metalum não confirmada para o relatório.');
+      throw new TypeError('Estimativa de DIFAL de saída da empresa não confirmada para o relatório.');
     }
     const monthlyCents = safeBigInt(roundedDivision(BigInt(summary.amountCents), BigInt(reportMonths)));
     return {version: DIFAL_PROJECTION_VERSION, sourceJobId, sourceVersion: summary.version,

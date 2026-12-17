@@ -439,6 +439,7 @@ function captureDifalPolicy(prefix,base) {
   const panel=$('#'+prefix+'-difal-panel');
   let policy=clone(base||defaultDifalPolicy());
   if(prefix!=='analysis'||!isOutgoingDifalCompany(S.analysis?.company?.code)){
+    delete policy.outgoingChoice;delete policy.outgoingRegimes;
     for(const id of ['pure','hybrid'])policy.operations[id].exit=false;
   }
   if(!panel)return parseDifalPolicy(policy);

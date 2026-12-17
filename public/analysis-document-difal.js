@@ -43,6 +43,7 @@ export function documentDifalSummary({job,type,jobId,clientId,generationId,compa
     `DIFAL de saída desativado · janeiro a setembro de ${singleYear}`:'DIFAL de saída desativado pela regra da análise';
   const presentation={label,context,...(entry||scoped?{}:OUTGOING_DIFAL_APPLICATION)};
   const unavailable=note=>({...presentation,state:'unavailable',amountCents:null,note});
+  if(!entry&&companyCode&&job.currentDifalCompanyCode&&String(companyCode).trim()!==job.currentDifalCompanyCode)return unavailable('O relatório pertence a outra empresa.');
   if(job[currentKey+'State']==='loading')return {...presentation,state:'reading',amountCents:null,
     note:'Conferindo as operações de janeiro a setembro. Aguarde a resposta do relatório.'};
   if(job[currentKey+'State']==='error')return {...unavailable(job[currentKey+'Error']?.message||'Não foi possível conferir a estimativa. Tente atualizar a leitura.'),
@@ -101,7 +102,7 @@ export async function loadDocumentDifal(generation,{clientId,companyCode,request
     if(!job||job._id!==company[idKey]||job.clientId!==clientId||job.generationId!==generation._id||
        job.mode!==mode||job.status!=='COMPLETED')return;
     const input={job,type:slot==='purchases'?'PURCHASES':'SALES',jobId:job._id,clientId,generationId:generation._id,companyCode};
-    const fingerprint=()=>JSON.stringify([cacheScope,job._id,job.completedAt,job[versionKey],currentVersion,
+    const fingerprint=()=>JSON.stringify([cacheScope,companyCode??null,job._id,job.completedAt,job[versionKey],currentVersion,
       clientId,generation._id,job.reportPeriod,job.purchaseInput?.[taxKey]]);
     const key=fingerprint();
     const sameSource=!Object.hasOwn(job,currentKey)||(job[currentKey+'Scope']===cacheScope&&job[currentKey+'RequestKey']===key);
@@ -113,7 +114,7 @@ export async function loadDocumentDifal(generation,{clientId,companyCode,request
       cached.promise=Promise.resolve().then(()=>request('/api/v4/'+slot+'/'+encodeURIComponent(job._id)+'/difal-period')).then(result=>{
         if(result?.jobId!==job._id||result.clientId!==clientId||result.generationId!==generation._id)
           throw Object.assign(new Error('A resposta não corresponde ao relatório desta empresa. Atualize a leitura.'),{code:'DIFAL_SUMMARY_IDENTITY'});
-        const checked=documentDifalSummary({...input,job:{...job,...(slot==='sales'?{currentDifalEligible:result.outgoingDifalEligible===true}:{}),[currentKey]:result[taxKey],[currentKey+'Period']:result.period,[currentKey+'State']:'ready'}});
+        const checked=documentDifalSummary({...input,job:{...job,...(slot==='sales'?{currentDifalCompanyCode:String(companyCode??'').trim(),currentDifalEligible:result.outgoingDifalEligible===true}:{}),[currentKey]:result[taxKey],[currentKey+'Period']:result.period,[currentKey+'State']:'ready'}});
         if(!usable(checked))throw Object.assign(new Error(checked?.note||'Não foi possível confirmar a estimativa retornada. Atualize a leitura.'),{code:'DIFAL_SUMMARY_INVALID'});
         entry.value=structuredClone(result);trimEstimates();return entry.value;
       }).catch(error=>{if(currentEstimates.get(key)===entry)currentEstimates.delete(key);throw error;});
@@ -124,7 +125,7 @@ export async function loadDocumentDifal(generation,{clientId,companyCode,request
     try {
       const result=cached.value||await cached.promise;
       if(company[idKey]!==job._id||company[companySlot]!==job||fingerprint()!==key||job[currentKey+'RequestKey']!==key)return;
-      Object.assign(job,{...(slot==='sales'?{currentDifalEligible:result.outgoingDifalEligible===true}:{}),[currentKey]:structuredClone(result[taxKey]),[currentKey+'Period']:structuredClone(result.period),[currentKey+'State']:'ready',[currentKey+'Error']:null,[currentKey+'Scope']:cacheScope});
+      Object.assign(job,{...(slot==='sales'?{currentDifalCompanyCode:String(companyCode??'').trim(),currentDifalEligible:result.outgoingDifalEligible===true}:{}),[currentKey]:structuredClone(result[taxKey]),[currentKey+'Period']:structuredClone(result.period),[currentKey+'State']:'ready',[currentKey+'Error']:null,[currentKey+'Scope']:cacheScope});
     }catch(error){
       if(company[idKey]!==job._id||company[companySlot]!==job||fingerprint()!==key||job[currentKey+'RequestKey']!==key)return;
       Object.assign(job,{[currentKey]:null,[currentKey+'Period']:null,[currentKey+'State']:'error',[currentKey+'Error']:estimateError(error)});

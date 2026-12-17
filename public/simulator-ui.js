@@ -17,7 +17,7 @@ import {buildDreCsv,buildDreExportPayload} from './simulator-dre-export.js';
 import {buildDrePdfRequest,fetchDrePdf} from './simulator-dre-download.js';
 import {mountNavigation} from './navigation.js';
 import {renderSimulationCharts} from './simulation-charts.js';
-import {createEmptyDraft, calculateSimulation, defaultDifalPolicy, parseDifalPolicy, upgradeDifalPolicy, resolveDifalApplication, OUTGOING_DIFAL_MESSAGE, CALCULATOR_SOURCE_COMMIT, TAX_SOURCES, CBS_IBS_OPTIONS, regularIssPolicyForCompany, NET_SERVICES_ISS_POLICY_VERSION} from './simulator-engine.js';
+import {OUTGOING_DIFAL_REGIMES,outgoingDifalRegimes,createEmptyDraft, calculateSimulation, defaultDifalPolicy, parseDifalPolicy, upgradeDifalPolicy, resolveDifalApplication, OUTGOING_DIFAL_MESSAGE, CALCULATOR_SOURCE_COMMIT, TAX_SOURCES, CBS_IBS_OPTIONS, regularIssPolicyForCompany, NET_SERVICES_ISS_POLICY_VERSION} from './simulator-engine.js';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
 import {selectAvailableRbt12Months} from './simulator-period-selection.js';
 import {financialWarningDetail,renderFinancialAlerts,visibleSourceWarnings} from './financial-alerts-view.js';
@@ -35,7 +35,8 @@ const sumMoney = values => values.every(Number.isFinite)?values.reduce((total,va
 const IMPORTED = ['salesOptantCents','salesNonOptantCents','salesCpfCents','purchasesOptantCents','purchasesNonOptantCents'];
 const MANUAL = ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses','financialExpenses','financialIncome'];
 const DIFAL_REGIMES=[['pure','Simples puro'],['hybrid','Simples híbrido']];
-const LEGACY_DIFAL_REGIMES=[...DIFAL_REGIMES,['presumed','Lucro Presumido'],['actual','Lucro Real']];
+const REGULAR_DIFAL_OPTIONS=[['presumed','Lucro Presumido'],['actual','Lucro Real']];
+const LEGACY_DIFAL_REGIMES=[...DIFAL_REGIMES,...REGULAR_DIFAL_OPTIONS];
 const DIFAL_OPERATIONS=[['entry','DIFAL de entrada','Compras · antecipação de ICMS'],['exit','DIFAL de saída','Vendas interestaduais elegíveis']];
 const S = {source:null,savedAccounting:null,accountingEdits:{},user:null,key:'',result:null,months:1,edited:false,snapshot:null,parentId:null,pending:null,saving:false,viewPeriod:'annual',dreReportPeriod:'complete',readonly:false,rbt12ExtractionId:null,rbt12Data:null,rbt12DocumentId:null,rbt12DocumentConfirmed:false,rbt12DocumentRetryable:false,rbt12Sequence:0,pdfOperation:null,pdfUrl:null,readingPdf:false,calendarRegime:null,projectionKind:'sales',guided:false,guidedStage:false,guidedResume:false,rbt12Mode:'NONE',serviceMigration:null,draftMigrationNotice:null,dreShowPercent:false,dreVisibleRegimeIds:null,dreMonthView:true,dreMonth:0,dreContext:null,expandedDreGroups:new Set(DRE_EXPANDABLE_GROUP_KEYS),detailStates:new Map(),monthlyInputs:[],entry:0};
 let dreContextCache=null;
@@ -87,19 +88,20 @@ function editableDifalPolicy(value,eligible=outgoingEligible()){
   const policy=upgradeDifalPolicy(value);
   if(!eligible||policy.outgoingChoice!=='INCLUDE'){
     for(const [id] of DIFAL_REGIMES)policy.operations[id].exit=false;
-    if(!eligible)delete policy.outgoingChoice;
+    if(!eligible){delete policy.outgoingChoice;delete policy.outgoingRegimes;}
   }
   return policy;
 }
 function outgoingSourcePreference(){
   const policy=S.source?.difalPolicy;
-  return JSON.stringify([policy?.outgoingChoice??null,...DIFAL_REGIMES.map(([id])=>policy?.outgoingChoice==='INCLUDE'&&policy.operations?.[id]?.exit===true)]);
+  return JSON.stringify([policy?.outgoingChoice??null,...outgoingDifalRegimes(policy)]);
 }
 function difalSelectionSummary(policy){
   const current=editableDifalPolicy(policy);
-  return DIFAL_REGIMES.map(([id,name])=>`${name}: ${difalOperationSummary(current,id)}.`).join(' ')+(outgoingEligible()?'':' Saída desativada: R$ 0,00.');
+  return (outgoingEligible()?LEGACY_DIFAL_REGIMES:DIFAL_REGIMES).map(([id,name])=>`${name}: ${difalOperationSummary(current,id)}.`).join(' ')+(outgoingEligible()?'':' Saída desativada: R$ 0,00.');
 }
 function difalOperationSummary(policy,id){
+  if(policy.outgoingRegimes&&OUTGOING_DIFAL_REGIMES.includes(id))return outgoingDifalRegimes(policy).includes(id)?'saída (vendas)':'não incluir';
   if(!policy.enabled[id])return policy.outgoingChoice==='INCLUDE'&&policy.operations?.[id]?.exit?'saída (vendas)':'não incluir';
   const operations=policy.operations?.[id];
   if(!operations)return ['pure','hybrid'].includes(id)?'entrada e saída':'saída (vendas)';
@@ -111,17 +113,22 @@ function syncDifalControls(){
     const input=$(`#difal-enabled-${id}`);if(input)input.checked=S.difalPolicy.enabled[id];
     for(const [operation] of DIFAL_OPERATIONS){
       const field=$(`#difal-${operation}-${id}`);if(!field)continue;
-      field.checked=S.difalPolicy.operations[id][operation];field.disabled=operation==='exit'?!outgoingEligible():!S.difalPolicy.enabled[id];
+      field.checked=S.difalPolicy.operations[id][operation];field.disabled=operation==='exit'||!S.difalPolicy.enabled[id];
     }
+  }
+  for(const id of OUTGOING_DIFAL_REGIMES){
+    const field=document.getElementById('difal-exit-'+id);
+    if(field)field.checked=outgoingDifalRegimes(S.difalPolicy).includes(id);
   }
 }
 function difalOptions(snapshot=null){
   const readonly=!!snapshot,policy=readonly?savedDifalPolicy(snapshot):S.difalPolicy,initial=!readonly&&!!S.source.difalPolicy;
   const legacy=readonly&&policy?.version==='DIFAL_SCENARIOS_V1',chosen=readonly&&snapshot.draft?.regimeSelection?new Set(snapshot.result.regimes.map(row=>row.id)):null;
-  const regimes=(legacy?LEGACY_DIFAL_REGIMES:DIFAL_REGIMES).filter(([id])=>!chosen||chosen.has(id));
+  const scoped=readonly?Array.isArray(policy?.outgoingRegimes):outgoingEligible();
+  const regimes=(legacy||scoped?LEGACY_DIFAL_REGIMES:DIFAL_REGIMES).filter(([id])=>!chosen||chosen.has(id));
   if(readonly&&chosen&&!regimes.length)return '';
-  const intro=readonly?'Escolhas registradas nesta versão. Os valores e os estados de aplicação permanecem como foram salvos.':outgoingEligible()?'Marque a saída nos regimes do Simples em que deseja gerar o DIFAL sobre vendas elegíveis.':'Escolha a antecipação das compras no Simples puro, híbrido ou ambos. '+OUTGOING_DIFAL_MESSAGE;
-  const controls=policy?`${legacy?'<p class="sim-help" data-difal-legacy-policy>Opções históricas: esta versão usava a regra anterior de DIFAL.</p>':''}<div class="sim-difal-options-grid">${regimes.map(([id,name])=>`<article class="sim-difal-option" data-difal-option="${id}">${readonly?`<h4>${name}</h4><strong class="sim-difal-choice">${policy.enabled[id]||policy.outgoingChoice==='INCLUDE'&&policy.operations?.[id]?.exit?'Incluído por escolha':'Não incluído por escolha'}</strong><p class="sim-difal-scope">${esc(difalOperationSummary(policy,id))}</p>`:`<label for="difal-enabled-${id}"><input id="difal-enabled-${id}" data-difal-regime="${id}" type="checkbox" aria-label="${outgoingEligible()?'Incluir DIFAL de entrada':'Incluir DIFAL'} no ${name}" ${policy.enabled[id]?'checked':''}><span>${name}${outgoingEligible()?' · inclusão da entrada':''}</span></label><fieldset class="sim-difal-operations"><legend>Onde incluir no ${name}?</legend>${DIFAL_OPERATIONS.map(([operation,label,description])=>`<label for="difal-${operation}-${id}"><input id="difal-${operation}-${id}" data-difal-operation="${operation}" data-difal-operation-regime="${id}" type="checkbox" aria-label="${label} no ${name}" ${policy.operations[id][operation]?'checked':''} ${(operation==='exit'?!outgoingEligible():!policy.enabled[id])?'disabled':''}><span>${label}<small>${operation==='exit'&&!outgoingEligible()?'Cálculo desativado':description}</small></span></label>`).join('')}</fieldset>`}<p class="sim-difal-option-state" data-difal-state="${id}" role="status"></p></article>`).join('')}</div><p class="sim-help" id="difal-options-context"></p>${readonly?'':'<p class="sim-help">A antecipação das compras pode ser incluída no Simples puro e híbrido. A entrada segue a opção de ICMS da competência.</p>'}`:'<p class="sim-help" data-difal-legacy>Esta versão não registrava opções de DIFAL por regime. Consulte os valores preservados na DRE; o histórico não foi recalculado.</p>';
+  const intro=readonly?'Escolhas registradas nesta versão. Os valores e os estados de aplicação permanecem como foram salvos.':outgoingEligible()?'Escolha o Lucro Presumido, o Lucro Real ou ambos para gerar o DIFAL das vendas elegíveis.':'Escolha a antecipação das compras no Simples puro, híbrido ou ambos. '+OUTGOING_DIFAL_MESSAGE;
+  const controls=policy?`${legacy?'<p class="sim-help" data-difal-legacy-policy>Opções históricas: esta versão usava a regra anterior de DIFAL.</p>':''}<div class="sim-difal-options-grid">${regimes.map(([id,name])=>`<article class="sim-difal-option" data-difal-option="${id}">${readonly?`<h4>${name}</h4><strong class="sim-difal-choice">${policy.enabled[id]||outgoingDifalRegimes(policy).includes(id)||!scoped&&policy.outgoingChoice==='INCLUDE'&&policy.operations?.[id]?.exit?'Incluído por escolha':'Não incluído por escolha'}</strong><p class="sim-difal-scope">${esc(difalOperationSummary(policy,id))}</p>`:OUTGOING_DIFAL_REGIMES.includes(id)?`<h4>${name}</h4><label for="difal-exit-${id}"><input id="difal-exit-${id}" type="checkbox" data-difal-operation="exit" data-difal-operation-regime="${id}" aria-label="DIFAL de saída no ${name}" ${outgoingDifalRegimes(policy).includes(id)?'checked':''}><span>DIFAL de saída</span></label>`:`<label for="difal-enabled-${id}"><input id="difal-enabled-${id}" data-difal-regime="${id}" type="checkbox" aria-label="${outgoingEligible()?'Incluir DIFAL de entrada':'Incluir DIFAL'} no ${name}" ${policy.enabled[id]?'checked':''}><span>${name}${outgoingEligible()?' · inclusão da entrada':''}</span></label><fieldset class="sim-difal-operations"><legend>Onde incluir no ${name}?</legend>${DIFAL_OPERATIONS.map(([operation,label,description])=>`<label for="difal-${operation}-${id}"><input id="difal-${operation}-${id}" data-difal-operation="${operation}" data-difal-operation-regime="${id}" type="checkbox" aria-label="${label} no ${name}" ${policy.operations[id][operation]?'checked':''} ${(operation==='exit'||!policy.enabled[id])?'disabled':''}><span>${label}<small>${operation==='exit'?'Saída não se aplica ao Simples':description}</small></span></label>`).join('')}</fieldset>`}<p class="sim-difal-option-state" data-difal-state="${id}" role="status"></p></article>`).join('')}</div><p class="sim-help" id="difal-options-context"></p>${readonly?'':'<p class="sim-help">A antecipação das compras pode ser incluída no Simples puro e híbrido. A entrada segue a opção de ICMS da competência.</p>'}`:'<p class="sim-help" data-difal-legacy>Esta versão não registrava opções de DIFAL por regime. Consulte os valores preservados na DRE; o histórico não foi recalculado.</p>';
   return `<section id="sim-difal-options" class="sim-difal-options${readonly?' card is-readonly':''}${fixedAnalysisPeriod()?' is-fixed-period':''}" aria-labelledby="sim-difal-options-title"><h3 id="sim-difal-options-title">${fixedAnalysisPeriod()?'DIFAL · entrada e saída':'DIFAL nos cenários'}</h3><p class="sim-help">${intro}</p>${initial&&!fixedAnalysisPeriod()?`<p class="sim-difal-selection-summary" data-difal-selection-summary>${esc(difalSelectionSummary(policy))}</p><details class="sim-difal-review"><summary>Revisar DIFAL nos cenários</summary>${controls}</details>`:controls}</section>`;
 }
 function updateDifalOptions(){
@@ -141,7 +148,7 @@ function updateDifalOptions(){
   host.querySelector('#difal-options-context').textContent=sourceMonth?`Aplicação em ${competenceLabel(sourceMonth)}${rbt12===null?'':` · RBT12 ${money(rbt12)}`}.`:(S.readonly?'Aplicação preservada desta versão.':'Aplicação conforme a RBT12 informada.');
   for(const option of host.querySelectorAll('[data-difal-option]')){
     const id=option.dataset.difalOption;
-    const application=S.readonly?regimes?.find(row=>row.id===id)?.difalApplication:rbt12===null?null:resolveDifalApplication({policy:S.difalPolicy,regimeId:id,rbt12,icmsOutside:localTaxesOutside(),outgoingDifalEligible:outgoingEligible()});
+    const application=S.readonly?regimes?.find(row=>row.id===id)?.difalApplication:rbt12===null&&!OUTGOING_DIFAL_REGIMES.includes(id)?null:resolveDifalApplication({policy:S.difalPolicy,regimeId:id,rbt12,icmsOutside:localTaxesOutside(),outgoingDifalEligible:outgoingEligible()});
     const status=host.querySelector(`[data-difal-state="${id}"]`);
     status.textContent=application?.message||(S.readonly?'Estado de aplicação não registrado nesta competência.':'Informe a RBT12 para conferir a aplicação.');
     option.dataset.state=application?.reason||'UNAVAILABLE';
@@ -266,11 +273,14 @@ function display(prefill=null) {
     if(event.target.dataset.difalRegime)S.difalPolicy.enabled[event.target.dataset.difalRegime]=event.target.checked;
     if(event.target.dataset.difalOperation){
       const operation=event.target.dataset.difalOperation;
-      if(operation==='exit'&&!outgoingEligible())event.target.checked=false;
-      S.difalPolicy.operations[event.target.dataset.difalOperationRegime][operation]=event.target.checked;
-      if(operation==='exit'&&outgoingEligible()){
-        S.difalPolicy.outgoingChoice=DIFAL_REGIMES.some(([id])=>S.difalPolicy.operations[id].exit)?'INCLUDE':'EXCLUDE';
-      }
+      const id=event.target.dataset.difalOperationRegime;
+      if(operation==='exit'){
+        if(!outgoingEligible()||!OUTGOING_DIFAL_REGIMES.includes(id))return;
+        const selected=new Set(outgoingDifalRegimes(S.difalPolicy));
+        if(event.target.checked)selected.add(id);else selected.delete(id);
+        S.difalPolicy.outgoingRegimes=OUTGOING_DIFAL_REGIMES.filter(regime=>selected.has(regime));
+        S.difalPolicy.outgoingChoice=selected.size?'INCLUDE':'EXCLUDE';
+      }else S.difalPolicy.operations[id][operation]=event.target.checked;
     }
     if(S.savedAccounting?.managed&&actualMonths()&&MANUAL.slice(1).includes(event.target.id)){
       const month=S.monthlyInputs[S.entry].sourceMonth;
@@ -517,6 +527,8 @@ function restoreDraft() {
         const current=editableDifalPolicy(S.source.difalPolicy);
         if(current.outgoingChoice)restored.outgoingChoice=current.outgoingChoice;
         else delete restored.outgoingChoice;
+        if(current.outgoingRegimes)restored.outgoingRegimes=[...current.outgoingRegimes];
+        else delete restored.outgoingRegimes;
         for(const [id] of DIFAL_REGIMES)restored.operations[id].exit=current.operations[id].exit;
       }
       applyDifalPolicy(restored);

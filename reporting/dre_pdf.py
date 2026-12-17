@@ -861,7 +861,7 @@ class Report:
         for warning in m.warnings():
             self.add(self.p(warning, 'small'))
         applications = [(regime, regime.get('difalApplication')) for regime in m.regimes
-                        if has_simples and isinstance(regime.get('difalApplication'), dict)]
+                        if isinstance(regime.get('difalApplication'), dict) and (has_simples or regime['difalApplication'].get('operations', {}).get('exit'))]
         if applications:
             self.add(self.p('Aplicação do DIFAL por cenário', 'h2'))
             for regime, application in applications:

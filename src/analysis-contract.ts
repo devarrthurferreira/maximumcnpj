@@ -110,16 +110,17 @@ export function defaultFiscalData(selection:RegimeSelection):FiscalData {
     rbt12:null,rbt12ManualConfirmed:false,monthlyOverrides:null};
 }
 /** Capture only applicable preferences for this import; the editable preferences remain unchanged. */
-export function effectiveAnalysisDifalPolicy(preferences:DifalPolicy,selection:RegimeSelection) {
+export function effectiveAnalysisDifalPolicy(preferences:DifalPolicy,selection:RegimeSelection,issuedSelection:RegimeSelection=selection) {
   const effective=upgradeDifalPolicy(preferences),selected=parseRegimeSelection(selection).selected;
   for(const id of ['pure','hybrid','presumed','actual'] as const){
     if(!selected.includes(id)){
       effective.enabled[id]=false;
-      if(effective.outgoingChoice!==undefined && (id==='pure'||id==='hybrid'))effective.operations[id].exit=false;
     }
   }
-  if(effective.outgoingChoice==='INCLUDE' && !effective.operations.pure.exit && !effective.operations.hybrid.exit)
-    effective.outgoingChoice='EXCLUDE';
+  if(effective.outgoingChoice==='INCLUDE'){
+    effective.outgoingRegimes=effective.outgoingRegimes!.filter(id=>issuedSelection.selected.includes(id));
+    if(!effective.outgoingRegimes.length)effective.outgoingChoice='EXCLUDE';
+  }
   return effective;
 }
 export function parseFiscalData(value:unknown,selection:RegimeSelection):FiscalData {
@@ -136,8 +137,8 @@ export function parseFiscalData(value:unknown,selection:RegimeSelection):FiscalD
   if(Object.hasOwn(value,'difalChoice'))need(value.difalChoice===null||value.difalChoice==='yes'||value.difalChoice==='no','Escolha incluir ou não o DIFAL, ou mantenha a decisão pendente.');
   const includesEntry=selection.selected.some(id=>(id==='pure'||id==='hybrid')&&difalPolicy.enabled[id]&&difalPolicy.version==='DIFAL_SCENARIOS_V2'&&difalPolicy.operations[id].entry);
   if(difalPolicy.version==='DIFAL_SCENARIOS_V2' && difalPolicy.outgoingChoice==='INCLUDE')
-    need(difalPolicy.operations.pure.exit || difalPolicy.operations.hybrid.exit,
-      'Para gerar o DIFAL de saída, selecione o Simples Puro ou Híbrido.');
+    need(difalPolicy.outgoingRegimes?.length,
+      'Para gerar o DIFAL de saída, selecione Lucro Presumido ou Lucro Real.');
   if(value.difalChoice==='no')need(!includesEntry,'A escolha de excluir a entrada deve corresponder aos regimes selecionados.');
   if(value.difalChoice==='yes'&&needsReference)need(includesEntry,'Selecione ao menos um regime para incluir a entrada identificada.');
   need(['SIMPLES_SECTION_22','MANUAL','NOT_PROVIDED'].includes(value.rbt12Source)||(!needsReference&&value.rbt12Source==='NOT_REQUIRED'),

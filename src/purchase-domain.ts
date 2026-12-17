@@ -231,7 +231,7 @@ function taxAuditCsvFields(raw: (string|number)[], view: FinancialCsvView, sales
   const choice = difalDirectionSelection(view.difalPolicy, sales ? 'exit' : 'entry');
   if(sales && raw[6]===DIFAL_OPT_IN_VERSION && !explicitOutgoingSelection(view.difalPolicy,choice))
     return ['Saída sem inclusão explícita',view.difalPolicy?.version||'',...raw.slice(2,6)];
-  return [choice ? (choice.enabled ? choice.label : 'Não incluído por escolha — Simples puro e híbrido') : 'Sem escolha registrada — estimativa de origem', view.difalPolicy?.version || '', ...raw.slice(2, 6)];
+  return [choice ? (choice.enabled ? choice.label : (sales?'Saída não incluída no Presumido e no Real':'Não incluído por escolha — Simples puro e híbrido')) : 'Sem escolha registrada — estimativa de origem', view.difalPolicy?.version || '', ...raw.slice(2, 6)];
 }
 export function purchaseCsv(job: any, rows: any[], view:FinancialCsvView = {}): string {
   const version = calculationVersion(job), net = version === 'NET_V2', sales = job.mode === SALES_MODE;

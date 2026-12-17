@@ -22,9 +22,9 @@ test('DIFAL V5 usa catálogo VENDA e UF real; e preserva regras V1/V2/V3/V4',()=
   assert.equal(historicalDifal({...sale,natureCode:'6102',document:'12345678000199'}).reason,'NOT_CPF');
   assert.equal(summarizeDifal([{...sale,natureCode:'6102',recipientUf:''}],'MG',DIFAL_CPF_ONLY_VERSION).pendingLines,1);
 });
-test('referência exclusiva da empresa 856 conserva V6 e apura por venda interestadual a CPF',()=>{
-  for(const code of ['856',856])assert.equal(outgoingDifalReferenceVersion(code),DIFAL_OPT_IN_VERSION);
-  for(const code of [undefined,null,'0856','856 - METALUM','857'])assert.equal(outgoingDifalReferenceVersion(code),DIFAL_VERSION);
+test('referência das empresas identificadas conserva V6 e apura por venda interestadual a CPF',()=>{
+  for(const code of ['856',856,'0856','857'])assert.equal(outgoingDifalReferenceVersion(code),DIFAL_OPT_IN_VERSION);
+  for(const code of [undefined,null,'  '])assert.equal(outgoingDifalReferenceVersion(code),DIFAL_VERSION);
   const row={...sale,natureCode:'6.108.001',totalCents:15_005};
   assert.equal(calculateDifal(row).reason,'OUTGOING_DISABLED');
   assert.deepEqual(calculateDifal(row,DIFAL_OPT_IN_VERSION),{eligible:true,baseCents:15_005,amountCents:1501,reason:'ELIGIBLE'});

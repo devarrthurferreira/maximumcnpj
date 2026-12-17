@@ -1,3 +1,5 @@
+import {OUTGOING_DIFAL_REGIMES} from './simulator-engine.js';
+
 /** Project the existing two flags into one visible choice without rewriting untouched preferences. */
 export function includesEntry(policy,id) {
   return policy?.enabled?.[id]===true&&policy?.operations?.[id]?.entry===true;
@@ -13,9 +15,10 @@ export function captureEntryInclusions(policy,choices) {
 
 /** A selection is explicit for both the outgoing estimate and its destination regimes. */
 export function selectOutgoingDifal(policy,selected) {
-  if(!Array.isArray(selected)||selected.some(id=>id!=='pure'&&id!=='hybrid'))throw new TypeError('Regime de saída inválido.');
+  if(!Array.isArray(selected)||selected.some(id=>!OUTGOING_DIFAL_REGIMES.includes(id)))throw new TypeError('Regime de saída inválido.');
   const next=structuredClone(policy);
   next.outgoingChoice=selected.length?'INCLUDE':'EXCLUDE';
-  for(const id of ['pure','hybrid'])next.operations[id].exit=selected.includes(id);
+  next.outgoingRegimes=OUTGOING_DIFAL_REGIMES.filter(id=>selected.includes(id));
+  for(const id of ['pure','hybrid'])next.operations[id].exit=false;
   return next;
 }

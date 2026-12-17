@@ -154,11 +154,11 @@ test('a 856 mostra a estimativa de saída e oferece geração explícita por reg
  const initial=renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'856'});
  assert.match(initial,/<option value="" selected>Não gerar/);
  assert.match(initial,/Saída identificada/);assert.match(initial,/10,00/);
- policy.outgoingChoice='INCLUDE';
+ policy.outgoingChoice='INCLUDE';policy.outgoingRegimes=['actual'];
  const saved=renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'856'});
- assert.match(saved,/<option value="hybrid" selected>Gerar no Simples híbrido/i);
+ assert.match(saved,/<option value="actual" selected>Gerar no Lucro Real/i);
  assert.match(saved,/value="no"[^>]*checked/);
- assert.doesNotMatch(renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'857'}),/data-outgoing-difal-choice/);
+ assert.match(renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'857'}),/data-outgoing-difal-choice/);
 });
 
 
@@ -171,12 +171,12 @@ test('alterar os regimes preserva a preferência editável e só aplica a saída
   const onlyPure={...selection,selected:['pure']};
 
   assert.doesNotThrow(()=>checkOutgoingDifalScope(preferences,'856'));
-  assert.throws(()=>checkOutgoingDifalScope(preferences,'1856'),error=>error.code==='DIFAL_COMPANY');
-  assert.deepEqual(parseFiscalData(data,onlyPure).difalPolicy,before);
+  assert.throws(()=>checkOutgoingDifalScope(preferences,''),error=>error.code==='DIFAL_COMPANY');
+  assert.deepEqual(parseFiscalData(data,onlyPure).difalPolicy.outgoingRegimes,['presumed','actual']);
   const effective=effectiveAnalysisDifalPolicy(preferences,onlyPure);
   assert.equal(effective.outgoingChoice,'EXCLUDE');
   assert.equal(effective.operations.hybrid.exit,false);
   assert.equal(effective.enabled.pure,before.enabled.pure);
   assert.deepEqual(preferences,before);
-  assert.equal(effectiveAnalysisDifalPolicy(preferences,selection).operations.hybrid.exit,true);
+  assert.deepEqual(effectiveAnalysisDifalPolicy(preferences,onlyPure,{...selection,selected:['pure','hybrid','presumed','actual']}).outgoingRegimes,['presumed','actual']);
 });

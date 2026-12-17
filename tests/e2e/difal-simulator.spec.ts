@@ -62,23 +62,23 @@ test('856 permite gerar somente no regime selecionado e voltar a não gerar',asy
   await setup(page,report);await page.goto(url);
   const card=page.locator('#simulator-difal');
   const applied=(regime:string)=>card.locator(`[data-difal-applied-regime="${regime}"] [data-difal-applied-month]`);
-  await expect(applied('pure')).toContainText('0,00');
+  await expect(applied('presumed')).toContainText('0,00');
   await page.locator('#difal-enabled-pure').uncheck();
-  await page.locator('#difal-exit-pure').check();
-  await expect(applied('pure')).toContainText('15,00');
-  await expect(applied('hybrid')).toContainText('0,00');
+  await page.locator('#difal-exit-presumed').check();
+  await expect(applied('presumed')).toContainText('15,00');
+  await expect(applied('actual')).toContainText('0,00');
   await page.reload();
-  await expect(page.locator('#difal-exit-pure')).toBeChecked();
-  await expect(applied('pure')).toContainText('15,00');
-  await page.locator('#difal-exit-pure').uncheck();
-  await expect(applied('pure')).toContainText('0,00');
+  await expect(page.locator('#difal-exit-presumed')).toBeChecked();
+  await expect(applied('presumed')).toContainText('15,00');
+  await page.locator('#difal-exit-presumed').uncheck();
+  await expect(applied('presumed')).toContainText('0,00');
   await expect(card.locator('[data-difal-application-status]')).toContainText('Não incluído');
-  await page.locator('#difal-exit-pure').check();
+  await page.locator('#difal-exit-presumed').check();
   report.difalPolicy={version:'DIFAL_SCENARIOS_V2',outgoingChoice:'EXCLUDE',
     enabled:{pure:false,hybrid:true,presumed:false,actual:false},operations:{pure:{entry:true,exit:false},hybrid:{entry:true,exit:false}}};
   await page.reload();
-  await expect(applied('pure')).toContainText('0,00');
-  await expect(page.locator('#difal-exit-pure')).not.toBeChecked();
+  await expect(applied('presumed')).toContainText('0,00');
+  await expect(page.locator('#difal-exit-presumed')).not.toBeChecked();
 });
 
 test('UF pendente, fonte antiga positiva e ausência de resumo não reativam o DIFAL de saída',async({page})=>{

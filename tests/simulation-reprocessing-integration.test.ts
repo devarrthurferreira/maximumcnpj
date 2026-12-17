@@ -12,7 +12,7 @@ import {createGeneration, attachGenerationPurchase, attachGenerationSale} from '
 import {uploadLookup, finalizeLookup, processLookup} from '../src/lookup-jobs.ts';
 import {createSimulation, getSimulation, deleteSimulation} from '../src/simulation-history.ts';
 import {reprocessSimulations as runBatch, simulationReprocessingStatus as readBatch, reprocessedSimulationId, refreshSimulation, REPROCESS_VERSION, SERVICE_REVENUE_MIGRATION_REVISION} from '../src/simulation-reprocessing.ts';
-import {DIFAL_CPF_CNPJ_VERSION, DIFAL_CPF_ONLY_VERSION, DIFAL_VERSION, summarizeDifal} from '../src/difal.ts';
+import {DIFAL_CPF_CNPJ_VERSION, DIFAL_CPF_ONLY_VERSION, DIFAL_OPT_IN_VERSION, summarizeDifal} from '../src/difal.ts';
 import {currentSalesDocumentDifal} from '../src/purchase-store.ts';
 import {annualizeReports, projectScenario} from '../public/simulator-projection.js';
 import {calculateSimulation, calculateTax, draftToInput, defaultDifalPolicy, upgradeDifalPolicy} from '../public/simulator-engine.js';
@@ -110,6 +110,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    const original=await save({...input,...(periodPolicy?{periodPolicy}:{})},periodPolicy?811:810,false,record=>{
     const oldDifal=summarizeDifal([{...rows(amountCents,'6102'),document}],'MG',version);
     record.source.sales.difal=structuredClone(oldDifal);record.source.monthlyReports[0].difal=structuredClone(oldDifal);
+    delete record.source.outgoingDifalEligible;for(const month of record.source.monthlyReports)delete month.outgoingDifalEligible;
     const computed=calculateMonthlySimulation(record.draft,record.source.monthlyReports,record.monthlyInputs,record.source.sales.jobId,null,record.source.analysisPeriod);
     Object.assign(record,computed);
     // Frozen historical values are fixture data: today's engine intentionally
@@ -142,7 +143,8 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    const frozen=await simulations.findOne(scope({_id:original._id})),beforeAnalysis=(await analyses.findOne(scope({_id:opened.analysis.id})))!;
    const jobs=await collection('lookupJobs'),lines=await collection('purchaseLines');
    const sourceBefore={jobs:await jobs.find(scope()).sort({_id:1}).toArray(),lines:await lines.find(scope()).sort({jobId:1,index:1}).toArray()};
-   assert.equal((await currentSalesDocumentDifal(original.source.sales.jobId)).difal.amountCents,0,'O cartão aplica saída desativada.');
+   const eligible=document==='12345678900'?Math.round(amountCents/10):0;
+   assert.equal((await currentSalesDocumentDifal(original.source.sales.jobId)).difal.amountCents,eligible);
    assert.equal((await getSimulation(original._id)).result.regimes.find((r:any)=>r.id==='pure').dre.difal,-oldAmount,'O resultado congelado conserva a cobrança histórica.');
    const callsBefore=providerCalls;
    const openedSaved=await refreshSimulation(actor,original._id,{});
@@ -152,8 +154,8 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.equal(first.updated,true);assert.equal(first.originalId,original._id);assert.equal(concurrent.simulation._id,child._id);
    assert.equal(child.parentSimulationId,original._id);assert.equal(child.reprocessing.originalId,original._id);
    assert.equal(child.modelVersion,periodPolicy?JAN_SEP_MODEL_VERSION:MONTHLY_MODEL_VERSION);
-   assert.equal(child.source.sales.difal.version,DIFAL_VERSION);assert.equal(child.source.sales.difal.amountCents,0);
-   assert.equal(child.difalProjection.sourceAmountCents,0);assert.equal(child.difalProjection.pendingLines,0);
+   assert.equal(child.source.sales.difal.version,DIFAL_OPT_IN_VERSION);assert.equal(child.source.sales.difal.amountCents,eligible);
+   assert.equal(child.difalProjection.sourceAmountCents,eligible);assert.equal(child.difalProjection.pendingLines,0);
    for(const regime of child.result.regimes)assert.equal(regime.dre.difal,0);
    for(const id of ['pure','hybrid']){
     const current=child.result.regimes.find((regime:any)=>regime.id===id),archived=original.result.regimes.find((regime:any)=>regime.id===id);
@@ -235,6 +237,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    const original=await save(input,830,false,record=>{
     const legacy=summarizeDifal([{...rows(10000,'6102'),document:'00000000000191'}],'MG',DIFAL_CPF_CNPJ_VERSION);
     record.source.sales.difal=legacy;record.source.monthlyReports[0].difal=legacy;
+    delete record.source.outgoingDifalEligible;for(const month of record.source.monthlyReports)delete month.outgoingDifalEligible;
     Object.assign(record,calculateMonthlySimulation(record.draft,record.source.monthlyReports,record.monthlyInputs,record.source.sales.jobId));
     record.monthlyDre=buildMonthlyDre(record.result,record.draft.year,record.rbt12Manual,record.source.period);
    });
@@ -285,7 +288,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    assert.deepEqual(child.rbt12Manual,safe.rbt12Manual);assert.equal(child.rbt12Manual.confirmedBy.id,actor._id);
    assert.deepEqual(child.result,calculateMonthlySimulation(child.draft,child.source.monthlyReports,child.monthlyInputs,child.source.sales.jobId).result);
    assert.deepEqual(child.engineInput,calculateMonthlySimulation(child.draft,child.source.monthlyReports,child.monthlyInputs,child.source.sales.jobId).engineInput);
-   assert.equal(child.source.sales.difal.amountCents,0);assert.equal(child.monthlyDre.months.length,12);
+   assert.equal(child.source.sales.difal.amountCents,1000);assert.equal(child.monthlyDre.months.length,12);
    const additionalChild=await getSimulation(reprocessedSimulationId(scope().workspaceId,additional._id));
    assert.equal(additionalChild.draft.values.serviceRevenue,75);assert.equal(additionalChild.draft.values.salesRevenue,110);
    assert.equal(additionalChild.result.annualRevenue,(additional.draft.values.salesRevenue+additional.draft.values.serviceRevenue));
@@ -421,7 +424,7 @@ test('MongoDB recálculo: lotes, preservação, concorrência, retomada, exclus�
    for(const original of [excluded,enabled,atSublimit]){
     const child=await getSimulation(reprocessedSimulationId(scope().workspaceId,original._id));
     assert.deepEqual(child.draft.difalPolicy,currentPolicy(original.draft.difalPolicy));
-    assert.equal(child.source.monthlyReports[0].difal.pendingLines,0);
+    assert.equal(child.source.monthlyReports[0].difal.pendingLines,1);
     assert(child.source.monthlyReports[0].anticipation.pendingLines>0);
     for(const regime of child.result.regimes){assert.equal(regime.dre.difal,0);assert.equal(regime.dre.icmsAnticipation,0);}
    }

@@ -40,7 +40,7 @@ export function requiresSimplesReference(value) {
 }
 
 /** A stored memory entry must never expose calculations for an unselected regime. */
-export function regimeMemoryApplies(id, selection, separateHybridDas=false) {
+export function regimeMemoryApplies(id, selection, separateHybridDas=false,outgoing=false) {
   const selected=resolveRegimeSelection(selection).selected,simples=selected.some(id=>id==='pure'||id==='hybrid');
   const regime=/^(?:(?:dre|summary)\.|difal\.(?:option|operations|status)\.)(pure|hybrid|presumed|actual)(?:\.|$)/.exec(id)?.[1];
   if(regime&&!selected.includes(regime))return false;
@@ -48,7 +48,7 @@ export function regimeMemoryApplies(id, selection, separateHybridDas=false) {
   if(id.startsWith('regular.')&&!selected.some(id=>id==='presumed'||id==='actual'))return false;
   if(/^presumed\./.test(id)&&!selected.includes('presumed'))return false;
   if(/^actual\./.test(id)&&!selected.includes('actual'))return false;
-  if(!simples&&(/^(?:simples\.|difal\.|icmsAnticipation\.)/.test(id)||['rbt12','rbt12.schedule','sublimit','simplesLimit','outside','payroll.simple'].includes(id)))return false;
+  if(!simples&&((!outgoing&&id.startsWith('difal.'))||/^(?:simples\.|icmsAnticipation\.)/.test(id)||['rbt12','rbt12.schedule','sublimit','simplesLimit','outside','payroll.simple'].includes(id)))return false;
   if((id==='simples.pureDas'||(id==='simples.ipiIncluded'&&separateHybridDas))&&!selected.includes('pure'))return false;
   if(['simples.hybridDas','simples.cbsRemoved','simples.ibsRemoved'].includes(id)&&!selected.includes('hybrid'))return false;
   if(/^rate\.(?:irSales|csSales|irServices|csServices)$/.test(id)&&!selected.includes('presumed'))return false;
@@ -57,8 +57,9 @@ export function regimeMemoryApplies(id, selection, separateHybridDas=false) {
 }
 
 /** Filter regime-specific notices without changing warnings captured in old snapshots. */
-export function regimeWarningApplies(code, selection) {
+export function regimeWarningApplies(code, selection, outgoing=false) {
   const selected=resolveRegimeSelection(selection).selected,simples=selected.some(id=>id==='pure'||id==='hybrid');
+  if(outgoing&&['difal-estimate','difal-partial'].includes(code))return true;
   if(!simples&&['sublimit','simples-unavailable','service-annex','annex-iv-payroll','rbt12-source','rbt12-partial-coverage','rbt12-not-provided','estimated-rbt12','difal-estimate','difal-partial','icms-anticipation','icms-anticipation-partial'].includes(code))return false;
   if(!selected.includes('actual')&&code==='actual-expenses-zero')return false;
   if(!selected.includes('presumed')&&['presumed-eligibility','presumed-limit-reference','presumption-increase','presumed-partial-history'].includes(code))return false;

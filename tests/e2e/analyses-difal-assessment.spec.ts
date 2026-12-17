@@ -78,7 +78,7 @@ test('DIFAL pela leitura: valor antes da escolha, Não persistido e atualizaçã
   const after=(await api(page.request,baseURL!,'GET',`/api/v4/analyses/${analysis.id}?summary=1`)).analysis.fiscal;
   expect(after).toEqual(before);await expect(page.locator('#analysis-difal-no')).toBeChecked();
   await expect(page.locator('[data-analysis-difal-operation="exit"]')).toHaveCount(0);
-  await expect(page.locator('#analysis-outgoing-difal')).toHaveCount(0);
+  await expect(page.locator('#analysis-outgoing-difal')).toHaveValue('');
   await page.screenshot({path:info.outputPath('difal-detected-before-choice.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:info.outputPath('difal-detected-mobile.png'),fullPage:true});
   await expect(page.locator('#analysis-wizard')).toBeVisible();
@@ -103,7 +103,7 @@ test('856 separa a estimativa da venda e a escolha de gerar saída, inclusive ap
   await expect(estimate).toHaveText('R$ 200,00');
   await expect(outgoing).toHaveValue('');
   await page.locator('#analysis-difal-no').check();
-  for(const selected of [['hybrid'],['pure'],['pure','hybrid'],[]]){
+  for(const selected of [['actual'],['presumed'],['presumed','actual'],[]]){
     await outgoing.selectOption(selected.join(','));
     const saving=page.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname===path+'/fiscal');
     await page.locator('button[value="complete"]').click();
@@ -116,14 +116,14 @@ test('856 separa a estimativa da venda e a escolha de gerar saída, inclusive ap
     const current=(await api(page.request,baseURL!,'GET',path+'?summary=1')).analysis;
     expect(current.fiscal.data.difalPolicy).toMatchObject({
       outgoingChoice:selected.length?'INCLUDE':'EXCLUDE',
-      operations:{pure:{exit:selected.includes('pure')},hybrid:{exit:selected.includes('hybrid')}}
+      outgoingRegimes:selected,operations:{pure:{exit:false},hybrid:{exit:false}}
     });
     const {simulation}=await api(page.request,baseURL!,'POST',path+'/generate',{
       requestId:randomUUID(),expectedRevision:current.revision
     });
     expect(simulation.source.sales.difal.amountCents).toBe(20000);
     const amounts=Object.fromEntries(simulation.result.regimes.map((r:any)=>[r.id,r.dre.difal]));
-    expect(amounts).toMatchObject({pure:selected.includes('pure')?-200:0,hybrid:selected.includes('hybrid')?-200:0});
+    expect(amounts).toMatchObject({pure:0,hybrid:0,presumed:selected.includes('presumed')?-200:0,actual:selected.includes('actual')?-200:0});
   }
 });
 
@@ -132,7 +132,7 @@ test('DIFAL pela leitura: CPF excluído confirma zero sem selecionar Não pelo u
   await page.goto(url(analysis.id));await expect(detected(page)).toHaveAttribute('data-difal-state','none');
   await expect(detected(page).locator('[data-difal-detected-amount]')).toHaveText('R$ 0,00');
   await expect(page.locator('#analysis-difal-no')).not.toBeChecked();await expect(page.locator('#analysis-difal-yes')).toBeDisabled();
-  await expect(detected(page,'exit')).toContainText('não significa ausência de vendas interestaduais');
+  await expect(detected(page,'exit')).toContainText('Saída identificada');
   const saving=page.waitForResponse(r=>r.request().method()==='PATCH'&&new URL(r.url()).pathname===`/api/v4/analyses/${analysis.id}/fiscal`);
   await page.locator('button[value="complete"]').click();expect((await saving).ok()).toBe(true);
 });
@@ -160,4 +160,32 @@ test('DIFAL parcial conserva o valor identificado, a política e permite conclui
   const saved=(await api(page.request,baseURL!,'GET',`/api/v4/analyses/${analysis.id}?summary=1`)).analysis.fiscal;
   expect(saved.status).toBe('COMPLETE');expect(saved.data.difalPolicy).toEqual(analysis.fiscal.data.difalPolicy);expect(saved.data.difalChoice).toBeNull();
   await expect(page.locator('#analysis-feedback')).toContainText('UF pendente');
+});
+
+
+test('lote de saída confere documentos e publica os quatro regimes de forma idempotente',async({page,baseURL,account})=>{
+  const analysis=await reports(page.request,baseURL!,await fresh(page.request,baseURL!,account),'12345678900');
+  const path='/api/v4/analyses/'+analysis.id;
+  await api(page.request,baseURL!,'PATCH',path+'/accounting',{
+    expectedSectorRevision:analysis.accounting.revision,expectedConfigRevision:analysis.config.revision,complete:true,
+    data:{months:[{sourceMonth:'2025-01',salariesCents:0,benefitsCents:0,rentCents:0,cardExpensesCents:0,adminExpensesCents:0,financialExpensesCents:0,financialIncomeCents:0}]}
+  });
+  const ready=(await api(page.request,baseURL!,'PATCH',path+'/fiscal',{
+    expectedSectorRevision:analysis.fiscal.revision,expectedConfigRevision:analysis.config.revision,complete:true,
+    data:{...analysis.fiscal.data,rbt12Source:'MANUAL',rbt12:100000,rbt12ManualConfirmed:true}
+  })).analysis;
+  const original=(await api(page.request,baseURL!,'POST',path+'/generate',{requestId:randomUUID(),expectedRevision:ready.revision})).simulation;
+  const batch='/api/v4/analyses/outgoing-difal';
+  const inventory=await api(page.request,baseURL!,'GET',batch),row=inventory.items.find((item:any)=>item.clientId===analysis.clientId);
+  expect(row.currentId).toBe(original._id);
+  const checked=await api(page.request,baseURL!,'POST',batch+'/check',{clientId:row.clientId,jobId:row.jobId});
+  expect(checked.amountCents).toBe(20000);
+  const input={clientId:row.clientId,jobId:row.jobId,currentId:row.currentId,expectedRevision:row.revision,analysisId:row.analysisId,amountCents:checked.amountCents,requestId:randomUUID()};
+  const sent=await api(page.request,baseURL!,'POST',batch+'/generate',input);
+  expect(sent.published).toBe(true);expect(sent.regimes).toEqual(['presumed','actual']);
+  const saved=await api(page.request,baseURL!,'GET','/api/v4/simulations/'+sent.simulationId+'?current=1');
+  expect(saved.verifiedPublicationId).toBe(sent.simulationId);
+  expect(Object.fromEntries(saved.result.regimes.map((r:any)=>[r.id,r.dre.difal]))).toEqual({pure:0,hybrid:0,presumed:-200,actual:-200});
+  const retry=await api(page.request,baseURL!,'POST',batch+'/generate',input);
+  expect(retry).toMatchObject({published:false,simulationId:sent.simulationId});
 });
