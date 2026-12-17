@@ -216,7 +216,7 @@ async function presentation(item:Analysis,options:AnalysisReadOptions={},prepare
       !!checked?.source.monthlyReports.some(row=>row.purchaseReview&&ready.months.includes(row.sourceMonth)));
   const rentalPolicyStale=!options.summary&&rentalIssRefreshPending(current,checked?.source);
   const regularIssPolicy=!options.summary&&current&&checked
-    ?regularIssVersionForSource(checked.source.monthlyReports.filter(row=>ready.months.includes(row.sourceMonth)),item.fiscal.data.monthlyOverrides)
+    ?regularIssVersionForSource(checked.source.monthlyReports.filter(row=>ready.months.includes(row.sourceMonth)),item.fiscal.data.monthlyOverrides,checked.source.company.code)
     :null;
   const regularIssStale=!!regularIssPolicy&&current?.regularIssPolicyVersion!==regularIssPolicy;
   const canCompleteAccounting=item.accounting.status==='DRAFT'&&ready.issues.every(issue=>issue.sector!=='accounting'||issue.code==='ACCOUNTING_NOT_CONFIRMED')&&
@@ -608,7 +608,7 @@ export async function generateAnalysis(actor:LookupActor,id:string,input:unknown
     const source=accountingOnly?accountingOnlySource(item,prepared.analysisPeriod!):selectAnalysisSourceMonths(prepared.checked!.source,prepared.months),sourceFingerprint=prepared.checked?.fingerprint||null;
     // A source/options change can invalidate confirmation without incrementing the editable analysis revision.
     const rentalIssPolicy=rentalIssVersionForSource(source);
-    const regularIssPolicy=accountingOnly?null:regularIssVersionForSource(source.monthlyReports,item.fiscal.data.monthlyOverrides);
+    const regularIssPolicy=accountingOnly?null:regularIssVersionForSource(source.monthlyReports,item.fiscal.data.monthlyOverrides,source.company.code);
     const revisedComparison=!options.completeReplacementOf&&(source.monthlyReports.some(m=>m.purchaseReview)||
       comparisonRegimeSelection(item.config.regimeSelection).selected.length<4);
     // Leave unaffected companies' deterministic IDs unchanged, including existing published DREs.

@@ -9,4 +9,4 @@ export function monthlyProjection(reports:MonthlyReport[]):any;
 export function monthlyDifal(reports:MonthlyReport[],sourceJobId:string):any;
 export function monthlyAnticipation(reports:MonthlyReport[]):any;
 export function baselineMonth(row:MonthlyReport,expenses?:Record<string,number>):any;
-export function calculateMonthlySimulation(draft:any,reports:MonthlyReport[],inputs:any[],sourceJobId:string,rbt12Schedule?:Rbt12Schedule|null,analysisPeriod?:AnalysisPeriod|null):any;
+export function calculateMonthlySimulation(draft:any,reports:MonthlyReport[],inputs:any[],sourceJobId:string,rbt12Schedule?:Rbt12Schedule|null,analysisPeriod?:AnalysisPeriod|null,companyCode?:string|number|null):any;

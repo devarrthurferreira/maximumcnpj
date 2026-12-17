@@ -629,6 +629,35 @@ test('ISS gerencial concilia o percentual do período, sem incluir vendas ou loc
  }
 });
 
+test('a 852 deduz ISS dos serviços líquidos na base de CBS/IBS e lança o ISS sobre o bruto',()=>{
+  const rows=[
+    {...make(1,0,0,110500,0),issExemptRentalCents:110500},
+    {...make(2,0,0,1215500,0),issExemptRentalCents:110500}
+  ];
+  const range={startMonth:'2025-01',endMonth:'2025-02',months:2};
+  const inputs=rows.map(row=>baselineMonth(row));
+  const run=code=>calculateMonthlySimulation(draft,rows,inputs,'sales',null,buildAnalysisPeriod(range,range),code).result;
+  const original=run('851'),adjusted=run('852');
+  assert.equal(original.regularIssPolicyVersion,'ISS_TAXABLE_SERVICES_V1');
+  assert.equal(adjusted.regularIssPolicyVersion,'ISS_CBS_IBS_NET_SERVICES_V1');
+  assert.deepEqual(run(null),original);
+  for(const id of ['pure','hybrid']){
+    assert.deepEqual(adjusted.regimes.find(r=>r.id===id),original.regimes.find(r=>r.id===id));
+  }
+  for(const id of ['presumed','actual']){
+    const dre=adjusted.regimes.find(r=>r.id===id).dre;
+    assert.equal(dre.iss,-552.50);
+    assert.equal(dre.cbsDebit+dre.ibsDebit,-1207.50);
+    const comparison=original.regimes.find(r=>r.id===id).dre;
+    assert.equal(comparison.iss,dre.iss);
+    assert.equal(comparison.cbsDebit+comparison.ibsDebit,-1201.99);
+  }
+  const excluded=adjusted.memory.find(m=>m.id==='regular.cbsIbsIss');
+  assert.equal(excluded.value,500);
+  assert.match(excluded.formula,/÷ \(1 \+ CBS efetiva \+ IBS efetivo\)/);
+  assert.equal(adjusted.memory.find(m=>m.id==='regular.cbsIbsBase').value,11500);
+});
+
 test('dois meios centavos de ISS fecham em um único centavo no consolidado',()=>{
  const range={startMonth:'2025-01',endMonth:'2025-03',months:3};
  const rows=[make(1,0,0,100010,0),make(2,0,0,200010,0),make(3,0,0,0,0)];

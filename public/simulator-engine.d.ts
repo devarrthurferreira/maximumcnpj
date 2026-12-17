@@ -2,6 +2,8 @@
 import type {RegimeId,RegimeSelection} from './regime-selection.js';
 export const MODEL_VERSION: string;
 export const REGULAR_ISS_POLICY_VERSION:'ISS_TAXABLE_SERVICES_V1';
+export const NET_SERVICES_ISS_POLICY_VERSION:'ISS_CBS_IBS_NET_SERVICES_V1';
+export function regularIssPolicyForCompany(companyCode?:string|number|null):typeof REGULAR_ISS_POLICY_VERSION|typeof NET_SERVICES_ISS_POLICY_VERSION;
 export const RENTAL_ISS_POLICY_VERSION:'RENTAL_ISS_2026_12_V1';
 export {PRESUMPTION_INCREASE} from './simulator-income-tax.js';
 export type CbsIbsPercent = 100 | 70 | 60 | 40 | 30 | 0;
@@ -78,7 +80,7 @@ export type SimulationRegime = {
 export function postedTaxes(dre:SimulationRegime['dre']):number;
 export type SimulationResult = {
   version: string; annualRevenue: number; regimes: SimulationRegime[]; outgoingDifalDisabled?:boolean;
-  regularIssPolicyVersion?:typeof REGULAR_ISS_POLICY_VERSION;
+  regularIssPolicyVersion?:ReturnType<typeof regularIssPolicyForCompany>;
   rentalIssPolicyVersion?:'RENTAL_ISS_2026_12_V1';
   credits: Record<string, Record<string, number>>;
   warnings: Array<{code: string; severity: string; title: string; detail: string}>;
@@ -92,4 +94,4 @@ export type SimulationResult = {
   incomeTaxAssessment?:import('./simulator-income-tax.js').IncomeTaxAssessmentContainer;
 };
 export function draftToInput(draft: SimulationDraft, difalProjection?: import('./simulator-projection.js').DifalProjection | null, anticipationProjection?: IcmsAnticipationProjection | null, revenueContext?: SimplesRevenueContext|null,icmsOperations?:import('./simulator-icms.js').IcmsOperations|null): Record<string, unknown> | null;
-export function calculateSimulation(draft: SimulationDraft, difalProjection?: import('./simulator-projection.js').DifalProjection | null, anticipationProjection?: IcmsAnticipationProjection | null, revenueContext?: SimplesRevenueContext|null,icmsOperations?:import('./simulator-icms.js').IcmsOperations|null,issRoundingCents?:-1|0|1): SimulationResult;
+export function calculateSimulation(draft: SimulationDraft, difalProjection?: import('./simulator-projection.js').DifalProjection | null, anticipationProjection?: IcmsAnticipationProjection | null, revenueContext?: SimplesRevenueContext|null,icmsOperations?:import('./simulator-icms.js').IcmsOperations|null,issRoundingCents?:-1|0|1,companyCode?:string|number|null): SimulationResult;

@@ -308,7 +308,7 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   need(Array.isArray(validated.monthlyInputs), 'Atualize a página para enviar os valores de cada competência.',409,'SIMULATION_MONTHS');
   const rbt12Schedule=rbt12Manual||analysis?.accountingOnly?null:
     buildSimulationRbt12Schedule(rbt12Extraction,source.monthlyReports,source.analysisPeriod);
-  const computed=(()=>{try{return calculateMonthlySimulation(draft,source.monthlyReports!,validated.monthlyInputs,source.sales.jobId,rbt12Schedule,source.analysisPeriod);}catch(error){throw new AppError(400,'VALIDATION',error instanceof Error?error.message:'Valores mensais inválidos.');}})();
+  const computed=(()=>{try{return calculateMonthlySimulation(draft,source.monthlyReports!,validated.monthlyInputs,source.sales.jobId,rbt12Schedule,source.analysisPeriod,source.company.code);}catch(error){throw new AppError(400,'VALIDATION',error instanceof Error?error.message:'Valores mensais inválidos.');}})();
   const {difalProjection,anticipationProjection,engineInput,result,projection,monthlyInputs}=computed;
   const partialData=partialAnalysisData(analysis?.missingSectors||parent?.partialData?.missingSectors||[],{fiscalDataUsed:analysis?analysis.fiscalDataUsed:parent?.partialData?.fiscalDataUsed===true});
   if(partialData){

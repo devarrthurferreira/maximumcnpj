@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.5] - 2026-12-17
+
+- Ajusta, para a empresa 852, o abatimento de ISS na base de CBS e IBS dos serviços do Lucro Presumido e do Lucro Real. O cálculo mensal, a memória e a publicação distinguem esse abatimento do ISS lançado na DRE.
+
 ## [0.77.4] - 2026-12-17
 
 - Disponibiliza a estimativa gerencial de DIFAL de saída para a empresa de código 856, mediante escolha explícita por regime. O servidor deriva a referência mensal das vendas vinculadas à empresa.

@@ -40,6 +40,11 @@ export const MODEL_VERSION = '1.35.0-quarterly-income-tax-lc239-net-revenue-shar
 /** Applies only when a source month contains documented ISS-exempt rental revenue. */
 export const RENTAL_ISS_POLICY_VERSION='RENTAL_ISS_2026_12_V1';
 export const REGULAR_ISS_POLICY_VERSION='ISS_TAXABLE_SERVICES_V1';
+export const NET_SERVICES_ISS_POLICY_VERSION='ISS_CBS_IBS_NET_SERVICES_V1';
+
+export function regularIssPolicyForCompany(companyCode) {
+  return String(companyCode ?? '').trim() === '852' ? NET_SERVICES_ISS_POLICY_VERSION : REGULAR_ISS_POLICY_VERSION;
+}
 export const OUTGOING_DIFAL_MESSAGE = 'Não possui DIFAL de saída. Cálculo de saída desativado nesta análise.';
 export const SIMPLES_DIAGNOSTIC_VERSION = 'SIMPLES_DIAGNOSTIC_V1';
 export const REVENUE_CONTEXT_VERSION = 'SIMPLES_REVENUE_CONTEXT_V1';
@@ -643,7 +648,7 @@ export function calculateTax(rawInput) {
     return calculateTaxWithIssRounding(rawInput,0);
 }
 
-function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEligible=false) {
+function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEligible=false, companyCode=null) {
     const input = taxInputSchema.parse(rawInput);
     const regimeSelection=resolveRegimeSelection(input.regimeSelection),hasSimples=requiresSimplesReference(regimeSelection);
     const icmsProjection=input.icmsOperations?projectIcmsOperations(input.icmsOperations,{salesRevenueCents:Math.round(input.salesRevenue*100),regularPurchasesCents:Math.round(input.regularPurchases*100)}):null;
@@ -814,10 +819,18 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
     const taxableTaxExclusiveServices=revenueBeforeConsumption({...input,serviceRevenue:taxableServiceMonthly}).services;
     const postedIssCents = roundedCents(serviceIssOutsideDas(input));
     const regularMonthlyIss = decimal((postedIssCents + issRoundingCents) / 100);
+    const regularIssPolicy = regularIssPolicyForCompany(companyCode);
+    const excludesIssOnNetServices = regularIssPolicy === NET_SERVICES_ISS_POLICY_VERSION;
+    const issExcludedFromConsumption = excludesIssOnNetServices
+      ? serviceIssOutsideDas(input, taxableTaxExclusiveServices)
+      : regularMonthlyIss;
     const regularAnnualIss = roundedCents(regularMonthlyIss) * MONTHS / 100;
     const pureAnnualIss = postedIssCents * MONTHS / 100;
     const regularIssFormula = '(Receita de serviços − locações sem ISS) × alíquota de ISS' +
       (issRoundingCents ? ` (${issRoundingCents>0?'+':'−'}R$ 0,01 de conciliação do período)` : '');
+    const regularIssExclusionFormula = excludesIssOnNetServices
+      ? '(Receita de serviços − locações sem ISS) ÷ (1 + CBS efetiva + IBS efetivo) × alíquota de ISS, arredondada na competência.'
+      : regularIssFormula + '.';
     if(rentalMonthly>0)add('iss.rentalExempt','ISS e locações','Locações de bens móveis sem ISS','Naturezas 90005, 90005.001, 90005.002 e 9005002: ISS não incidente; no Simples, Anexo III deduzida a parcela do ISS (Resolução CGSN 140/2018).',rentalMonthly*MONTHS);
     const regularPayroll = roundedCents(mul(decimal(input.salaries),decimal(input.rates.payroll))) * MONTHS / 100;
     const simplePayroll = roundedCents(decimal(input.extraPayroll)) * MONTHS / 100;
@@ -866,7 +879,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
       'Por atividade, receita após devoluções ÷ (1 + CBS efetiva + IBS efetivo). Vendas com saldo negativo entram com base zero no DAS.',
       hybridSalesBase + hybridServiceBase);
     // Use the local taxes of each regime, before deducting purchase credits.
-    const regularBasis = consumptionRevenue(input, monthlyIcms, exact(regularMonthlyIss));
+    const regularBasis = consumptionRevenue(input, monthlyIcms, exact(issExcludedFromConsumption));
     const presumedRevenues = revenueAfterConsumptionDebits(input, regularBasis);
     if (regimeSelection.selected.includes('presumed')) {
       const allocation = 'Cada débito mensal de CBS e IBS das saídas é repartido entre as bases positivas de vendas e serviços. O arredondamento de cada tributo é conciliado nos serviços.';
@@ -887,7 +900,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
       credits.hybridIbs = annualSettlement(Math.round(hybridBasis.ibs*100), monthlyIbsCreditCents);
     }
     for (const [id, basis, icmsExcluded, issExcluded, label] of [
-      ['regular', regularBasis, monthlyIcms, amount(regularMonthlyIss), 'Presumido/Real'],
+      ['regular', regularBasis, monthlyIcms, amount(issExcludedFromConsumption), 'Presumido/Real'],
       ['hybrid', hybridBasis, amount(hybridIcms), amount(hybridIss), 'Simples Híbrido']
     ]) {
       if (id === 'regular' ? !hasRegularRegime : !hasHybrid) continue;
@@ -896,7 +909,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
       const localSource = insideDas ? 'parcela da partilha do DAS' : 'débito antes dos créditos';
       const issRate = insideDas ? 'alíquota de ISS da partilha do DAS' : 'alíquota de ISS fora do DAS';
       add(`${id}.cbsIbsIcms`, section, 'ICMS excluído da receita', `ICMS das vendas, ${localSource}.`, icmsExcluded * MONTHS);
-      add(`${id}.cbsIbsIss`, section, 'ISS excluído da receita', id==='regular'?regularIssFormula+'.':`Serviços tributáveis, sem locações identificadas, ÷ (1 + CBS efetiva + IBS efetivo) × ${issRate}.`, issExcluded * MONTHS);
+      add(`${id}.cbsIbsIss`, section, 'ISS excluído da receita', id==='regular'?regularIssExclusionFormula:`Serviços tributáveis, sem locações identificadas, ÷ (1 + CBS efetiva + IBS efetivo) × ${issRate}.`, issExcluded * MONTHS);
       add(`${id}.cbsIbsSalesBase`, section, 'Receita ajustada de vendas', '(Vendas após devoluções − ICMS das vendas do regime) ÷ (1 + CBS efetiva + IBS efetivo).', basis.sales * MONTHS);
       add(`${id}.cbsIbsServicesBase`, section, 'Receita ajustada de serviços', 'Serviços ÷ (1 + CBS efetiva + IBS efetivo) − ISS dos serviços. Inclui o centavo de conciliação com o total, quando necessário.', basis.services * MONTHS);
       add(`${id}.cbsIbsBase`, section, 'Base do débito de CBS/IBS', 'Por competência, máximo(0; (receita total − ICMS das vendas do regime) ÷ (1 + CBS efetiva + IBS efetivo) − ISS dos serviços).', basis.base * MONTHS);
@@ -1360,7 +1373,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
     return {
         version: MODEL_VERSION,
         ...(rentalMonthly>0?{rentalIssPolicyVersion:RENTAL_ISS_POLICY_VERSION}:{}),
-        ...(hasRegularRegime&&taxableServiceMonthly>0?{regularIssPolicyVersion:REGULAR_ISS_POLICY_VERSION}:{}),
+        ...(hasRegularRegime&&taxableServiceMonthly>0?{regularIssPolicyVersion:regularIssPolicy}:{}),
         incomeTaxAssessment,
         outgoingDifalDisabled: !applyOutgoing,
         regimeSelection,
@@ -1455,13 +1468,13 @@ export function draftToInput(draft, difalProjection = null, anticipationProjecti
 }
 
 /** Display-ready projection. Novas simulações usam a RBT12 informada/extraída; snapshots antigos mantêm a estimativa histórica. */
-export function calculateSimulation(draft, difalProjection = null, anticipationProjection = null, revenueContext = null, icmsOperations = null, issRoundingCents = 0) {
+export function calculateSimulation(draft, difalProjection = null, anticipationProjection = null, revenueContext = null, icmsOperations = null, issRoundingCents = 0, companyCode = null) {
   const explicitRbt12 = Object.hasOwn(draft, 'rbt12');
   const input = draftToInput(draft, difalProjection, anticipationProjection, revenueContext,icmsOperations);
   if (!input) throw new TypeError('Preencha todos os campos com valores válidos. Informe 0 quando não houver valor.');
   if (issRoundingCents!==0 && (!revenueContext || ![-1,1].includes(issRoundingCents)))
     throw new TypeError('Conciliação mensal de ISS inválida.');
-  const result = calculateTaxWithIssRounding(input,issRoundingCents,hasOutgoingReference(difalProjection));
+  const result = calculateTaxWithIssRounding(input,issRoundingCents,hasOutgoingReference(difalProjection),companyCode);
   const hasSimples=requiresSimplesReference(result.regimeSelection);
   if (hasSimples&&difalProjection !== null) {
     const sourceConfirmed=hasOutgoingReference(difalProjection);

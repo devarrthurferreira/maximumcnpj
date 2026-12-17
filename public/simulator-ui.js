@@ -17,7 +17,7 @@ import {buildDreCsv,buildDreExportPayload} from './simulator-dre-export.js';
 import {buildDrePdfRequest,fetchDrePdf} from './simulator-dre-download.js';
 import {mountNavigation} from './navigation.js';
 import {renderSimulationCharts} from './simulation-charts.js';
-import {createEmptyDraft, calculateSimulation, defaultDifalPolicy, parseDifalPolicy, upgradeDifalPolicy, resolveDifalApplication, OUTGOING_DIFAL_MESSAGE, CALCULATOR_SOURCE_COMMIT, TAX_SOURCES, CBS_IBS_OPTIONS, REGULAR_ISS_POLICY_VERSION} from './simulator-engine.js';
+import {createEmptyDraft, calculateSimulation, defaultDifalPolicy, parseDifalPolicy, upgradeDifalPolicy, resolveDifalApplication, OUTGOING_DIFAL_MESSAGE, CALCULATOR_SOURCE_COMMIT, TAX_SOURCES, CBS_IBS_OPTIONS, regularIssPolicyForCompany, NET_SERVICES_ISS_POLICY_VERSION} from './simulator-engine.js';
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
 import {selectAvailableRbt12Months} from './simulator-period-selection.js';
 import {financialWarningDetail,renderFinancialAlerts,visibleSourceWarnings} from './financial-alerts-view.js';
@@ -991,8 +991,8 @@ async function simulate() {
     }
     if(!$('#simulator-form').reportValidity()||!validateAllMonths(calculationSource.analysisPeriod?.includedMonths||null))return;
     if(schedule&&!schedule.complete)$('#draft-status').textContent='Simples Nacional com histórico parcial. Confira as receitas disponíveis e as competências faltantes na tabela da RBT12.';
-    const input=draft(),groups=Object.fromEntries(IMPORTED.map(key=>[key,value(key)])),computed=actualMonths()?calculateMonthlySimulation(input,calculationSource.monthlyReports,calculationInputs,calculationSource.sales.jobId,schedule,calculationSource.analysisPeriod):null;
-    const difal=computed?.difalProjection||difalProjection(),result=computed?.result||calculateSimulation(input,difal);
+    const input=draft(),groups=Object.fromEntries(IMPORTED.map(key=>[key,value(key)])),computed=actualMonths()?calculateMonthlySimulation(input,calculationSource.monthlyReports,calculationInputs,calculationSource.sales.jobId,schedule,calculationSource.analysisPeriod,calculationSource.company?.code):null;
+    const difal=computed?.difalProjection||difalProjection(),result=computed?.result||calculateSimulation(input,difal,null,null,null,0,calculationSource.company?.code);
     S.result={input,result,source:calculationSource,monthlyInputs:calculationInputs,difalProjection:difal,rbt12Schedule:computed?.rbt12Schedule||result.rbt12Schedule||null,anticipationProjection:computed?.anticipationProjection||null,monthlyGroups:groups,projection:computed?.projection||{...annualizeReports(S.source.fields,S.months),scenario:projectScenario(groups,input.values)}};S.snapshot=null;S.saveError=null;S.viewPeriod='annual';if(actualMonths())S.dreMonth=fixedAnalysisPeriod()?Math.max(0,result.analysisPeriod.includedMonths.indexOf(S.source.monthlyReports[S.entry].sourceMonth)):S.source.monthlyReports[S.entry].month-1;saveDraft();
     S.pending=canSave()&&!S.savedAccounting?.managed?{simulationId:crypto.randomUUID(),generationId:S.source.generationId,clientId:S.source.clientId,reportMonths:calculationSource.reportMonths||S.months,periodConfirmed:true,...(fixedAnalysisPeriod()?{periodPolicy:JAN_SEP_POLICY}:{}),monthlyGroups:groups,draft:input,...(actualMonths()?{monthlyInputs:calculationInputs}:{}),...(manual?{rbt12Source:'MANUAL',rbt12ManualConfirmed:true}:pdf?{rbt12Source:'SIMPLES_SECTION_22',rbt12ExtractionId:S.rbt12ExtractionId}:{rbt12Source:'NOT_PROVIDED'}),...(S.parentId?{parentSimulationId:S.parentId}:{})}:null;
     renderResult();renderNotices();
@@ -1175,12 +1175,16 @@ function showSnapshot(snapshot) {
   const accountingOnly=S.source.sourceKind==='ACCOUNTING_ONLY';
   $('#simulator-app').innerHTML=`<div id="simulator-intro">${hero(true)}</div>${renderPartialDataNotice(snapshot)}<div id="simulation-result"></div>${capturedFields(snapshot)}${accountingOnly?'':`<h2 class="sim-evidence-title">Conferência dos relatórios de origem</h2>${difalOptions(snapshot)}<div id="simulator-projection"></div><div id="simulator-revenue-reconciliation"></div><div id="simulator-difal"></div><div id="simulator-anticipation"></div>${renderSection22(snapshot.rbt12Extraction)}<div id="rbt12-schedule">${renderRbt12Schedule(snapshot.rbt12Schedule||snapshot.result?.rbt12Schedule)}</div>${sourceCard()}`}<div id="simulation-notices"></div>`;
   updateProjection();updateDifalSource();updateAnticipationSource();updateDifalOptions();renderNotices();renderResult();
+  const expectedIssPolicy=regularIssPolicyForCompany(snapshot.company?.code??snapshot.source?.company?.code);
   if(documentUuid(snapshot.analysisId)&&currentSnapshotModel(snapshot)&&
-      snapshot.result.regularIssPolicyVersion!==REGULAR_ISS_POLICY_VERSION&&
+      snapshot.result.regularIssPolicyVersion!==expectedIssPolicy&&
       snapshot.result.regimes.some(row=>['presumed','actual'].includes(row.id)&&row.dre?.iss<0)){
     const notice=document.createElement('section');
     notice.className='card sim-version-notice';
-    notice.innerHTML=`<p role="status"><strong>ISS calculado pela regra anterior.</strong> Esta DRE conserva os valores da emissão. No Lucro Presumido e no Lucro Real, a nova regra aplica a alíquota diretamente aos serviços tributáveis. Para substituir a publicação, confira a análise e selecione “Atualizar e salvar DRE”.</p><a class="sim-back" href="/analyses.html?${new URLSearchParams({id:snapshot.analysisId})}">Conferir análise da empresa →</a>`;
+    const detail=expectedIssPolicy===NET_SERVICES_ISS_POLICY_VERSION
+      ? 'Para esta empresa, o ISS abatido da base de CBS/IBS no Presumido e no Real é calculado sobre os serviços tributáveis após a retirada de CBS e IBS.'
+      : 'No Lucro Presumido e no Lucro Real, a nova regra aplica a alíquota diretamente aos serviços tributáveis.';
+    notice.innerHTML=`<p role="status"><strong>ISS calculado pela regra anterior.</strong> Esta DRE conserva os valores da emissão. ${detail} Para substituir a publicação, confira a análise e selecione “Atualizar e salvar DRE”.</p><a class="sim-back" href="/analyses.html?${new URLSearchParams({id:snapshot.analysisId})}">Conferir análise da empresa →</a>`;
     $('#simulator-intro').after(notice);
   }
   if(documentUuid(snapshot.analysisId)&&snapshot.result?.analysisPeriod?.missingMonths?.length){

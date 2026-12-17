@@ -190,7 +190,7 @@ export function planReprocessing(original: any, source: any, workspaceId: string
   if(draft.regimeSelection)draft.regimeSelection=comparisonRegimeSelection(draft.regimeSelection);
   if(rbt12Source==='NOT_REQUIRED'){rbt12Source='NOT_PROVIDED';draft.rbt12=null;}
   const rbt12Schedule=rbt12Manual?null:buildSimulationRbt12Schedule(rbt12Extraction,source.monthlyReports,source.analysisPeriod);
-  const computed=(()=>{try{return calculateMonthlySimulation(draft,source.monthlyReports,monthlyInputs,source.sales.jobId,rbt12Schedule,source.analysisPeriod);}catch(error){throw new AppError(409,'REPROCESS_ADJUSTMENT',error instanceof Error?error.message:'Valores mensais inválidos.');}})();
+  const computed=(()=>{try{return calculateMonthlySimulation(draft,source.monthlyReports,monthlyInputs,source.sales.jobId,rbt12Schedule,source.analysisPeriod,source.company?.code);}catch(error){throw new AppError(409,'REPROCESS_ADJUSTMENT',error instanceof Error?error.message:'Valores mensais inválidos.');}})();
   for (const [index, report] of source.monthlyReports.entries()) {
     const input = computed.engineInput.months[index].input;
     const applications = computed.result.monthlyResults[index].result.regimes.filter((regime: any) => regime.available).map((regime: any) => resolveDifalApplication({

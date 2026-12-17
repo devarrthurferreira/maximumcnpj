@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.77.4
+# Maximum CNPJ · v0.77.5
+
+## CBS/IBS sobre serviços da empresa 852
+
+No Lucro Presumido e no Lucro Real da empresa 852, o simulador divide os serviços tributáveis por (1 + CBS efetiva + IBS efetivo) e aplica a alíquota de ISS sobre esse valor. Deduz esse ISS na base dos débitos de CBS e IBS e arredonda cada tributo em cada competência. A linha de ISS da DRE usa o valor integral dos serviços tributáveis. A memória apresenta as duas bases.
+
+## v0.77.4
 
 ## DIFAL de saída por escolha da empresa 856
 

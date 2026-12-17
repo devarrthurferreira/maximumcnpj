@@ -369,6 +369,9 @@ test('versão do ISS regular considera somente serviços tributáveis depois dos
   const sales={...month,fields:{serviceRevenueCents:0},issExemptRentalCents:0};
   const override=(serviceRevenue:number)=>[{sourceMonth:month.sourceMonth,serviceRevenue}];
   assert.equal(regularIssVersionForSource([month]),REGULAR_ISS_POLICY_VERSION);
+  assert.equal(regularIssVersionForSource([month],null,'852'),'ISS_CBS_IBS_NET_SERVICES_V1');
+  assert.equal(regularIssVersionForSource([month],override(100),'852'),null);
+  assert.equal(regularIssVersionForSource([month],null,'856'),REGULAR_ISS_POLICY_VERSION);
   assert.equal(regularIssVersionForSource([rental]),null);
   assert.equal(regularIssVersionForSource([sales]),null);
   assert.equal(regularIssVersionForSource([month],override(100)),null);
