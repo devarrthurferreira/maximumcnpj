@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.11] - 2026-12-17
+
+- Os cartões do resumo de vendas exibem a participação sobre a receita conciliada e identificam o período do arquivo das contagens, linhas e subtotais por enquadramento.
+
 ## [0.77.10] - 2026-12-17
 
 - Concilia os indicadores de vendas com as competências e os grupos efetivos da DRE vigente, incluindo devoluções, ajustes confirmados e saldos negativos. A tela, o CSV e o PDF distinguem a receita dos valores do arquivo completo. O PDF aceita o mesmo limite de 80.000 linhas do importador.

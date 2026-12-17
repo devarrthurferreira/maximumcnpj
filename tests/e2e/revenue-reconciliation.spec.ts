@@ -164,6 +164,11 @@ test('os cartões de vendas usam os grupos e o denominador da DRE do período se
   const cards=page.locator('[data-sales-kpi-cards]');
   await expect(cards.locator('[data-sales-kpi="OPTANTE"]')).toContainText('-1,00% da receita da DRE');
   await expect(cards.locator('[data-sales-kpi="CPF"] strong')).toContainText('990,00');
+  const counts=cards.locator('[data-sales-kpi="CPF"] [data-sales-file-counts]');
+  await expect(counts).toContainText('Arquivo completo · 01/2025 a 01/2025');
+  await expect(counts).toContainText('1 documento · 100,00% dos documentos únicos');
+  await expect(counts).toContainText('4 linhas');
+  await expect(cards.locator('[data-sales-kpi="CPF"] .purchase-bar span')).toHaveAttribute('style','width:99%');
   await expect(page.locator('[data-sales-kpi-total]')).toContainText('1.000,00');
   await expect(cards).not.toContainText('1.500,00');
 });

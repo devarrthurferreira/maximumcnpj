@@ -67,13 +67,31 @@ export function renderSalesRevenue(closing) {
     ${published?`<a href="/simulator.html?simulation=${encodeURIComponent(k.simulationId)}">Abrir DRE publicada</a>`:''}</section>`;
 }
 
-export function renderSalesKpiCards(kpis,interactive=false) {
+const countFormat = new Intl.NumberFormat('pt-BR');
+
+function fileGroupCounts(report, key) {
+  const period = report?.revenueReconciliation?.period;
+  const group = report?.reportingGroups?.find(item => item.status === key);
+  if (!period || !group || !Number.isSafeInteger(group.count) || !Number.isSafeInteger(group.lines)) return '';
+  const months = [period.startMonth, period.endMonth].map(monthLabel).join(' a ');
+  const share = Number.isFinite(group.countPercent) ? ` · ${customerPercent(group.countPercent)} dos documentos únicos` : '';
+  const notes = [];
+  if (key === 'NAO_OPTANTE') {
+    if (Number.isSafeInteger(group.unconfirmedCount) && Number.isSafeInteger(group.unconfirmedCents)) notes.push(`Enquadramentos não confirmados no arquivo · ${countFormat.format(group.unconfirmedCount)} · ${money(group.unconfirmedCents)}`);
+    if (Number.isSafeInteger(group.nonCnpjCents)) notes.push(`Demais documentos sem CPF no arquivo · ${money(group.nonCnpjCents)}`);
+  }
+  return `<small data-sales-file-counts><b>Arquivo completo · ${esc(months)}</b><br>${countFormat.format(group.count)} ${group.count===1?'documento':'documentos'}${share}<br>${countFormat.format(group.lines)} ${group.lines===1?'linha':'linhas'}${notes.map(note=>`<br>${note}`).join('')}</small>`;
+}
+
+export function renderSalesKpiCards(kpis,interactive=false,report=null) {
   const published=kpis.basis==='PUBLISHED_DRE';
   return `<div class="purchase-cards purchase-cards-sales" data-sales-kpi-cards aria-label="Indicadores de receita por grupo">${kpis.groups.map(g=>{
     const canFilter=interactive && g.key!=='UNIDENTIFIED';
     const tag=canFilter?'button':'article';
     return `<${tag} class="purchase-group" data-sales-kpi="${esc(g.key)}"${canFilter?` data-status="${esc(g.key)}" aria-pressed="false" title="Consultar documentos deste grupo no arquivo"`:''}>
-      <span>${esc(kpiLabel(g.key))}</span><strong>${money(g.totalCents)}</strong><small>${customerPercent(g.percent)} da receita ${published?'da DRE':'dos documentos'}<br>${esc(kpiPeriod(kpis))}</small></${tag}>`;
+      <span>${esc(kpiLabel(g.key))}</span><strong>${money(g.totalCents)}</strong>
+      <span class="purchase-bar" aria-hidden="true"><span style="width:${Math.min(100,Math.max(0,g.percent??0))}%"></span></span>
+      <small>${customerPercent(g.percent)} da receita ${published?'da DRE':'dos documentos'}<br>${esc(kpiPeriod(kpis))}</small>${fileGroupCounts(report,g.key)}</${tag}>`;
   }).join('')}</div>`;
 }
 
