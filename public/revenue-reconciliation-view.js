@@ -22,27 +22,30 @@ const percentFormat = new Intl.NumberFormat('pt-BR', {minimumFractionDigits:2, m
 const customerPercent = value => value === null ? '—' : `${percentFormat.format(value)}%`;
 
 function customerRow(label, group) {
-  const values = [group.grossCents, -group.returnsCents, group.adjustmentCents, group.totalCents];
-  const cells = values.map(value => `<td class="numeric">${money(value === 0 ? 0 : value)}</td>`).join('');
+  const values = [group.newTotalCents, -group.returnsCents, group.totalCents];
+  const cells = values.map(value => `<td class="numeric">${money(value || 0)}</td>`).join('');
   return `<tr><th scope="row">${esc(label)}</th>${cells}<td class="numeric">${customerPercent(group.percent)}</td></tr>`;
 }
 
-export function renderSalesAudience(closing) {
+export function renderSalesAudience(closing, {csvAction=false}={}) {
   const summary = closing?.customers;
-  if (!summary) {
-    const reason = closing?.reason || 'O detalhamento da receita exige entradas e saídas conciliadas do mesmo período.';
+  if (summary?.basis !== 'NEW_TOTAL_MINUS_SALES_RETURNS_V1') {
+    const reason = closing?.reason || 'O saldo exige relatórios de entradas e saídas conciliados do mesmo período.';
     return `<section class="card" data-sales-audience="unavailable"><h2>Para quem sua empresa vende?</h2><p>${esc(reason)}</p></section>`;
   }
   const period = [closing.period.startMonth, closing.period.endMonth].map(month => month.split('-').reverse().join('/')).join(' a ');
-  const basis = summary.simulationId ? 'Receita conciliada com a DRE publicada.' : 'Receita apurada nos documentos.';
-  const adjustmentNote = summary.adjustmentCents ? ' O ajuste da DRE aparece em linha própria porque a origem não identifica o cliente.' : '';
   const rows = summary.groups.map(group => customerRow(CUSTOMER_REVENUE_LABELS[group.key], group)).join('');
-  const total = customerRow('Total', {grossCents:closing.grossRevenueCents, returnsCents:closing.salesReturnsCents,
-    adjustmentCents:summary.adjustmentCents, totalCents:summary.totalCents, percent:summary.totalCents > 0 ? 100 : null});
+  const total = customerRow('Total', {...summary, percent:summary.totalCents > 0 ? 100 : null});
+  const months = summary.monthly.map(month => `<tr><th scope="row">${esc(month.sourceMonth.split('-').reverse().join('/'))}</th>${
+    [month.newTotalCents, -month.returnsCents, month.totalCents].map(value => `<td class="numeric">${money(value || 0)}</td>`).join('')}</tr>`).join('');
   return `<section class="card purchase-section sales-audience" data-sales-audience="available">
-    <h2>Para quem sua empresa vende?</h2><p>${esc(period)} · ${basis}</p>
-    <div class="purchase-table purchase-nature-table" tabindex="0" aria-label="Receita por grupo de clientes"><table>
-      <thead><tr><th>Clientes</th><th>Vendas e serviços</th><th>Devoluções</th><th>Ajustes da DRE</th><th>Receita considerada</th><th>Participação</th></tr></thead>
+    <h2>Para quem sua empresa vende?</h2><p>${esc(period)} · Novo total de todas as saídas menos as devoluções de venda registradas nas entradas.</p>
+    <div class="purchase-table purchase-nature-table" tabindex="0" aria-label="Saldo de saídas por grupo"><table>
+      <thead><tr><th>Grupo do documento</th><th>Novo total das saídas</th><th>(−) Devoluções de venda</th><th>Saldo após devoluções</th><th>Participação</th></tr></thead>
       <tbody>${rows}</tbody><tfoot>${total}</tfoot>
-    </table></div><p class="hint mt">Cada devolução de venda reduz a receita do grupo identificado na entrada. O grupo Demais clientes reúne CNPJs não optantes, enquadramentos não confirmados e outros documentos.${adjustmentNote}</p></section>`;
+    </table></div><p class="hint mt">O Novo total inclui os descontos, o frete e os abatimentos de cada linha. A participação de cada grupo usa o saldo após devoluções do período.</p>
+    ${closing.grossRevenueCents === 0 && summary.newTotalCents > 0 ? '<p class="warning info">Nenhum valor foi classificado como venda ou serviço de venda neste arquivo. Confira as naturezas antes de identificar compradores ou usar o saldo como receita.</p>' : ''}
+    <details class="revenue-reconciliation-details"><summary>Conferir por competência</summary><div class="purchase-table"><table>
+    <thead><tr><th>Mês</th><th>Novo total das saídas</th><th>(−) Devoluções de venda</th><th>Saldo após devoluções</th></tr></thead><tbody>${months}</tbody></table></div></details>
+    ${csvAction?'<div class="revenue-reconciliation-actions"><button type="button" id="purchase-revenue-csv">Baixar fechamento CSV</button><p id="purchase-revenue-download-status" role="status" aria-live="polite"></p></div>':''}</section>`;
 }

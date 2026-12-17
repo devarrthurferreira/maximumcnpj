@@ -1,8 +1,8 @@
-# Maximum CNPJ · v0.77.7
+# Maximum CNPJ · v0.77.8
 
 ## Para quem sua empresa vende?
 
-O resumo de saídas mostra vendas e serviços, devoluções de venda e receita por grupo de clientes. As devoluções registradas nas entradas reduzem o grupo correspondente. Os percentuais usam a receita total considerada. Quando a DRE publicada usa os mesmos relatórios, competências e valores de origem, os ajustes entram em uma linha própria sem atribuição de cliente. O relatório detalhado mantém os dados originais para conferência. O PDF e o CSV de fechamento incluem o quadro de clientes.
+O quadro usa **Novo total das saídas − devoluções de venda**. Em cada linha, o Novo total é o valor bruto (Q) menos o desconto (Y), mais o frete (AA), menos o abatimento (AB). Todas as linhas do arquivo de saídas compõem a base. Cada devolução de venda do arquivo de entradas vinculado reduz o saldo do grupo do documento uma única vez. A tela, a impressão, o PDF e o CSV permitem conferir o saldo por competência. Os percentuais usam o saldo do período. A conferência fiscal por natureza e a DRE têm bases próprias.
 
 ## v0.77.6
 

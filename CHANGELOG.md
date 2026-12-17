@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.8] - 2026-12-17
+
+- O resumo de saídas por cliente soma a coluna Novo total de todas as linhas e deduz o Novo total das devoluções de venda nas entradas. O saldo por grupo e competência fecha com o período na tela, na impressão, no PDF e no CSV.
+
 ## [0.77.7] - 2026-12-17
 
 - Concilia o resumo de saídas por tipo de cliente com vendas, serviços, devoluções das entradas e ajustes da DRE publicada do mesmo período. A tela, a impressão, o PDF e o CSV de fechamento usam a receita considerada como base dos percentuais.

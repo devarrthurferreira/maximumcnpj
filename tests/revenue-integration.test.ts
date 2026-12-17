@@ -47,20 +47,21 @@ test('MongoDB: fechamento bruto menos devoluções usa par exato, preserva arqui
     assert.deepEqual(await routeGenerations(actor,'GET',new URL(`https://local/api/v4/generations/${generation._id}/revenue?clientId=${clientId}`),{}),closing);
     const fromRoute=await routePurchases(actor,'GET',new URL(`https://local/api/v4/sales/${sale._id}/summary?clientId=${otherClient}`),{});
     assert.deepEqual((fromRoute as any).revenueReconciliation,closing);
-    assert.deepEqual(closing.customers?.groups.map(row => [row.key, row.grossCents, row.returnsCents, row.totalCents]),
-      [['OPTANTE',0,0,0],['NAO_OPTANTE',0,0,0],['CPF',220000,40000,180000]]);
+    assert.deepEqual(closing.customers?.groups.map(row => [row.key, row.newTotalCents, row.returnsCents, row.totalCents]),
+      [['OPTANTE',0,0,0],['NAO_OPTANTE',0,0,0],['CPF',247000,40000,207000]]);
     const simulations = await collection('simulations'), publishedId = randomUUID();
     const published = scope({_id:publishedId, clientId, generationId:generation._id, analysisPublication:'PUBLISHED',
       analysisPeriod:{includedMonths:['2026-08','2026-09']}, annualRevenue:2000,
       source:{purchases:{jobId:purchase._id},sales:{jobId:sale._id},operationAudit:{grossSalesCents:200000,serviceSalesCents:20000,salesReturnsCents:40000}}});
     await simulations.insertOne(published as any);
     const adjusted = (await purchaseSummary(sale._id,true,SALES_MODE)).revenueReconciliation.customers!;
-    assert.equal(adjusted.totalCents,200000);assert.equal(adjusted.simulationId,publishedId);
-    assert.deepEqual(adjusted.groups.map(row => [row.key,row.totalCents,row.percent]),
-      [['OPTANTE',0,0],['NAO_OPTANTE',0,0],['CPF',180000,90],['ADJUSTMENT',20000,10]]);
-    assert((await revenueExport(sale._id,SALES_MODE)).content.includes('"Ajuste da DRE sem cliente identificado";0,00;0,00;200,00;200,00;10,00'));
-    await simulations.updateOne(scope({_id:publishedId}),{$set:{'source.purchases.jobId':randomUUID()}});
-    assert.equal((await purchaseSummary(sale._id,true,SALES_MODE)).revenueReconciliation.customers!.simulationId,null);
+    assert.deepEqual(adjusted, closing.customers);
+    assert.equal(adjusted.basis,'NEW_TOTAL_MINUS_SALES_RETURNS_V1');
+    assert.equal(adjusted.newTotalCents,summary.components!.totalCents);
+    assert.deepEqual(adjusted.monthly.map(row => [row.sourceMonth,row.newTotalCents,row.returnsCents,row.totalCents]),
+      [['2026-08',147000,15000,132000],['2026-09',100000,25000,75000]]);
+    assert.deepEqual(adjusted.groups.map(row => row.percent),[0,0,100]);
+    assert((await revenueExport(sale._id,SALES_MODE)).content.includes('"Total das saídas após devoluções";2470,00;-400,00;2070,00;100,00'));
     await simulations.deleteOne(scope({_id:publishedId}));
     const csv=await revenueExport(sale._id,SALES_MODE);
     assert(csv.content.includes('"Receita bruta (vendas + serviços)";2200,00'));

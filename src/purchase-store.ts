@@ -433,8 +433,8 @@ export async function reconciledPurchaseData(id: string, requireComplete = true,
   const sourceRows = await (await jobCollection('purchaseLines',job)).find(scope({jobId:id})).project({
     index:1,serviceDate:1,totalCents:1,document:1,natureCode:1,rawNatureCode:1,issExemptRental:1,description:1,documentSpecies:1,natureOperation:1,operationVersion:1,recipientUf:1,
     documentKind:1,valid:1,cnpj:1,balanceCents:1,
-    ...(mode===SALES_MODE?{operation:1,difal:1}:{anticipation:1,
-      ...Object.fromEntries(COMPONENT_FIELDS.map(field=>[field,1]))})
+    ...Object.fromEntries(COMPONENT_FIELDS.map(field=>[field,1])),
+    ...(mode===SALES_MODE?{operation:1,difal:1}:{anticipation:1})
   }).sort({index:1}).maxTimeMS(20000).toArray();
   const {difal,difalOrigin,anticipation,anticipationOrigin} = await financialTaxes('purchaseLines', id, job, true,sourceRows,resolvedClientCode);
   const grouped = await financialGroups('purchaseLines', id, job);
@@ -544,12 +544,31 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
   const textRow = (values:unknown[]) => rows.push(values.map(textCell).join(';'));
   // Only reconciled, integer monetary values bypass text escaping. Metadata always remains a text cell.
   const moneyRow = (label:string, cents:number[]) => rows.push([textCell(label), ...cents.map(moneyText)].join(';'));
-  textRow(['Fechamento da receita', closing.version]);textRow(['Empresa', summary.job.clientName || summary.job.clientCode || summary.job.clientId]);
+  textRow([mode === SALES_MODE ? 'Fechamento das saídas' : 'Fechamento da receita', closing.version]);textRow(['Empresa', summary.job.clientName || summary.job.clientCode || summary.job.clientId]);
   textRow(['Geração', closing.generationId || '']);textRow(['Empresa ID', closing.clientId || '']);
   textRow(['Relatório de vendas', closing.salesJobId || '']);textRow(['Relatório de compras', closing.purchaseJobId || '']);
   textRow(['Situação', closing.status]);textRow(['Observação', closing.reason || 'Receita de origem conciliada; devoluções abatidas uma única vez.']);
   if (closing.available) {
-    textRow(['Período', `${closing.period!.startMonth} a ${closing.period!.endMonth}`]);textRow([]);textRow(['Composição', 'Valor (R$)']);
+    textRow(['Período', `${closing.period!.startMonth} a ${closing.period!.endMonth}`]);textRow([]);
+    if (mode === SALES_MODE && closing.customers) {
+      const summary = closing.customers;
+      textRow(['Para quem sua empresa vende?']);
+      textRow(['Grupo do documento', 'Novo total das saídas (R$)', '(-) Devoluções de venda (R$)', 'Saldo após devoluções (R$)', 'Participação (%)']);
+      const customerRow = (label:string, row:{newTotalCents:number;returnsCents:number;totalCents:number}, percent:number|null) => {
+        const values = [row.newTotalCents, -row.returnsCents, row.totalCents].map(moneyText);
+        rows.push([textCell(label), ...values, percent === null ? '' : percent.toFixed(2).replace('.', ',')].join(';'));
+      };
+      for (const group of summary.groups) customerRow(CUSTOMER_REVENUE_LABELS[group.key], group, group.percent);
+      customerRow('Total das saídas após devoluções', summary, summary.totalCents > 0 ? 100 : null);
+      textRow([]);textRow(['Competência','Novo total das saídas (R$)','(-) Devoluções de venda (R$)','Saldo após devoluções (R$)',
+        ...summary.groups.map(group => CUSTOMER_REVENUE_LABELS[group.key] + ' — saldo (R$)')]);
+      for (const month of summary.monthly) moneyRow(month.sourceMonth, [month.newTotalCents, -month.returnsCents, month.totalCents,
+        ...month.groups.map(group => group.totalCents)]);
+      if (closing.grossRevenueCents === 0 && summary.newTotalCents > 0)
+        textRow(['Naturezas do arquivo', 'Nenhum valor foi classificado como venda ou serviço de venda. Confira a origem antes de usar o saldo como receita.']);
+      textRow([]);textRow(['Conferência fiscal por natureza']);
+    }
+    textRow(['Composição', 'Valor (R$)']);
     moneyRow('Vendas de mercadorias', [closing.grossSalesCents!]);moneyRow('Serviços de venda', [closing.serviceSalesCents!]);
     moneyRow('Receita bruta (vendas + serviços)', [closing.grossRevenueCents!]);
     moneyRow('(-) Devoluções de venda no relatório de compras', [-closing.salesReturnsCents!]);
@@ -557,18 +576,6 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
     textRow(['Competência', 'Vendas de mercadorias (R$)', 'Serviços de venda (R$)', 'Receita bruta (R$)', 'Devoluções de venda — dedução (R$)', 'Receita após devoluções (R$)']);
     for (const month of closing.monthly) moneyRow(month.sourceMonth, [month.grossSalesCents, month.serviceSalesCents,
       month.grossRevenueCents, -month.salesReturnsCents, month.revenueAfterReturnsCents]);
-    if (mode === SALES_MODE && closing.customers) {
-      const {groups, totalCents, adjustmentCents} = closing.customers;
-      textRow([]);textRow(['Para quem sua empresa vende?']);
-      textRow(['Clientes', 'Vendas e serviços (R$)', 'Devoluções de venda (R$)', 'Ajustes da DRE (R$)', 'Receita considerada (R$)', 'Participação (%)']);
-      const customerRow = (label:string, amounts:number[], percent:number|null) => {
-        rows.push([textCell(label), ...amounts.map(moneyText), percent === null ? '' : percent.toFixed(2).replace('.', ',')].join(';'));
-      };
-      for (const group of groups) {
-        customerRow(CUSTOMER_REVENUE_LABELS[group.key], [group.grossCents, -group.returnsCents, group.adjustmentCents, group.totalCents], group.percent);
-      }
-      customerRow('Total da receita por cliente', [closing.grossRevenueCents!, -closing.salesReturnsCents!, adjustmentCents, totalCents], totalCents > 0 ? 100 : null);
-    }
     textRow([]);textRow(['Base', 'Operações VENDA, serviços 9000 e locação 9005002, menos DEVOLUCAO_VENDA do relatório de compras, pela competência da coluna H.']);
     textRow(['Conferência', 'Valores calculados por Q - Y + AA - AB. Outras operações e devoluções de compra não integram esta receita. Os totais dos arquivos originais são preservados.']);
   }

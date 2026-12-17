@@ -5,7 +5,7 @@ import {assertGenerationNotDeleted} from './generation-deletion.ts';
 import {PURCHASE_MODE, SALES_MODE, reportPeriod, exactCents, exactSignedCents, financialReportingStatus, reconciledSignedPercentages, type FinancialMode} from './purchase-domain.ts';
 import {sameReportCompetences} from './report-competence.ts';
 import {classifyOperationNature, classifySalesNature, normalizeOperationNature} from './operation-catalog.ts';
-import {reconcileRevenueMonths, unavailableRevenueReconciliation, type RevenueMetadata, type RevenueReconciliation, type CustomerRevenueGroup} from '../public/revenue-reconciliation.js';
+import {reconcileRevenueMonths, unavailableRevenueReconciliation, type RevenueMetadata, type RevenueReconciliation, CUSTOMER_REVENUE_LABELS, type SalesAudiencePeriod} from '../public/revenue-reconciliation.js';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const slots = {PURCHASES_V1: ['purchaseJobId', 'purchaseJobIds'], SALES_V1: ['salesJobId', 'salesJobIds']} as const;
@@ -84,11 +84,27 @@ async function companyRevenue(generation:Doc, company:Doc, read:RevenueSummaryRe
   return revenueFromPair(purchases, sales, ids);
 }
 
-async function revenueFromPair(purchases:ReportData, sales:ReportData, ids:RevenueMetadata):Promise<RevenueReconciliation> {
+function audienceGroups() {
+  return new Map(Object.keys(CUSTOMER_REVENUE_LABELS).map(key => [key, {key, newTotalCents:0, returnsCents:0}]));
+}
+
+function closeAudience(buckets:ReturnType<typeof audienceGroups>):SalesAudiencePeriod {
+  const amounts = Array.from(buckets.values());
+  const newTotalCents = amounts.reduce((sum, row) => exactCents(sum + row.newTotalCents), 0);
+  const returnsCents = amounts.reduce((sum, row) => exactCents(sum + row.returnsCents), 0);
+  const totalCents = exactSignedCents(newTotalCents - returnsCents);
+  const balances = amounts.map(row => exactSignedCents(row.newTotalCents - row.returnsCents));
+  const shares = reconciledSignedPercentages(balances, totalCents);
+  const groups = amounts.map((row, index) => ({...row, totalCents:balances[index], percent:totalCents > 0 ? shares[index] : null}));
+  return {newTotalCents, returnsCents, totalCents, groups};
+}
+
+function revenueFromPair(purchases:ReportData, sales:ReportData, ids:RevenueMetadata):RevenueReconciliation {
   if (purchases.summary.calculationVersion !== 'NET_V2' || sales.summary.calculationVersion !== 'NET_V2') return unavailableRevenueReconciliation(
     'Os relatórios precisam conservar a base Q − Y + AA − AB para este fechamento.', ids);
   const checkedRows = ({summary,rows}:ReportData) => {
-    need(rows.length === summary.totals.lines && rows.every((row,index) => row.index === index) &&
+    need(rows.length === summary.totals.lines && rows.every((row,index) => row.index === index &&
+      row.totalCents === exactCents(row.grossCents) - exactCents(row.discountCents) + exactCents(row.freightCents) - exactCents(row.abatementCents)) &&
       rows.reduce((total,row) => exactCents(total + exactCents(row.totalCents)), 0) === summary.job.purchaseInput.totalCents &&
       rows.reduce((total,row) => exactSignedCents(total + (summary.job.mode === SALES_MODE ? row.balanceCents ?? row.totalCents : row.totalCents)), 0) === summary.totals.totalCents,
       'Linhas ou valores do fechamento divergem do relatório conciliado.', 409, 'REVENUE_INCONSISTENT');
@@ -107,10 +123,8 @@ async function revenueFromPair(purchases:ReportData, sales:ReportData, ids:Reven
   const monthly = Array.from({length:pp.months}, (_, index) => ({sourceMonth:new Date(Date.UTC(year, month - 1 + index, 1)).toISOString().slice(0,7),
     grossSalesCents:0, serviceSalesCents:0, salesReturnsCents:0}));
   const byMonth = new Map(monthly.map(row => [row.sourceMonth, row]));
-  const groups:CustomerRevenueGroup[] = ['OPTANTE','NAO_OPTANTE','CPF'].map(key => ({
-    key, grossCents:0, returnsCents:0, adjustmentCents:0, totalCents:0, percent:null
-  }));
-  const byGroup = new Map(groups.map(group => [group.key, group]));
+  const periodGroups = audienceGroups();
+  const monthlyGroups = new Map(monthly.map(row => [row.sourceMonth, audienceGroups()]));
   for (const [rows, mode, statuses] of [[purchaseRows,PURCHASE_MODE,purchases.statuses], [salesRows,SALES_MODE,sales.statuses]] as const) {
     for (const row of rows) {
       const target = byMonth.get(row.serviceDate.slice(0,7))!;
@@ -120,35 +134,22 @@ async function revenueFromPair(purchases:ReportData, sales:ReportData, ids:Reven
       const operation=mode===SALES_MODE?classifySalesNature(nature):classifyOperationNature(row.natureCode);
       const field = mode === SALES_MODE ? operation === 'VENDA' ? 'grossSalesCents' : operation === 'SERVICO_VENDA' ? 'serviceSalesCents' : null :
         operation === 'DEVOLUCAO_VENDA' ? 'salesReturnsCents' : null;
-      if (!field) continue;
-      target[field] = exactCents(target[field] + row.totalCents);
+      if (field) target[field] = exactCents(target[field] + row.totalCents);
+      if (mode !== SALES_MODE && field !== 'salesReturnsCents') continue;
       const key = financialReportingStatus({valid:row.valid, documentKind:row.documentKind, status:statuses.get(row.cnpj)}, SALES_MODE);
-      const group = byGroup.get(key)!;
-      const amount = field === 'salesReturnsCents' ? 'returnsCents' : 'grossCents';
-      group[amount] = exactCents(group[amount] + row.totalCents);
+      const amount = mode === SALES_MODE ? 'newTotalCents' : 'returnsCents';
+      for (const buckets of [periodGroups, monthlyGroups.get(target.sourceMonth)!]) {
+        const group = buckets.get(key)!;
+        group[amount] = exactCents(group[amount] + row.totalCents);
+      }
     }
   }
   const closing = reconcileRevenueMonths(monthly, ids);
-  // A published adjustment belongs only to the same pair, period and revenue evidence.
-  const published = await (await collection('simulations')).findOne(scope({
-    clientId:ids.clientId, generationId:ids.generationId, 'source.sales.jobId':ids.salesJobId,
-    'source.purchases.jobId':ids.purchaseJobId, 'analysisPeriod.includedMonths':monthly.map(row => row.sourceMonth),
-    'source.operationAudit.grossSalesCents':closing.grossSalesCents, 'source.operationAudit.serviceSalesCents':closing.serviceSalesCents,
-    'source.operationAudit.salesReturnsCents':closing.salesReturnsCents, analysisPublication:'PUBLISHED', deletedAt:{$exists:false}
-  }), {projection:{annualRevenue:1}, sort:{createdAt:-1,_id:-1}});
-  const documentTotal = closing.revenueAfterReturnsCents!;
-  const totalCents = published ? publishedRevenueCents(published.annualRevenue) : documentTotal;
-  const adjustmentCents = exactSignedCents(totalCents - documentTotal);
-  if (adjustmentCents) groups.push({key:'ADJUSTMENT', grossCents:0, returnsCents:0, adjustmentCents, totalCents:0, percent:null});
-  for (const group of groups) group.totalCents = exactSignedCents(group.grossCents - group.returnsCents + group.adjustmentCents);
-  const shares = reconciledSignedPercentages(groups.map(group => group.totalCents), totalCents);
-  groups.forEach((group,index) => { group.percent = totalCents > 0 ? shares[index] : null; });
-  return {...closing, customers:{groups, totalCents, adjustmentCents, simulationId:published?._id ?? null}};
-}
-
-function publishedRevenueCents(value:unknown) {
-  need(typeof value === 'number' && Number.isFinite(value), 'Receita da DRE publicada inválida.', 409, 'REVENUE_INCONSISTENT');
-  const amount = exactSignedCents(Math.round(value * 100));
-  need(Math.abs(value - amount / 100) < 0.000001, 'A receita publicada não fecha em centavos.', 409, 'REVENUE_INCONSISTENT');
-  return amount;
+  const totals = closeAudience(periodGroups);
+  const audienceMonths = monthly.map(row => ({sourceMonth:row.sourceMonth, ...closeAudience(monthlyGroups.get(row.sourceMonth)!)}));
+  need(totals.newTotalCents === sales.summary.components?.totalCents && totals.returnsCents === closing.salesReturnsCents &&
+    audienceMonths.every((item,index) => item.returnsCents === monthly[index].salesReturnsCents) &&
+    audienceMonths.reduce((sum, item) => exactSignedCents(sum + item.totalCents), 0) === totals.totalCents,
+    'O Novo total das saídas e as devoluções por cliente divergem dos documentos.', 409, 'REVENUE_INCONSISTENT');
+  return {...closing, customers:{basis:'NEW_TOTAL_MINUS_SALES_RETURNS_V1', ...totals, monthly:audienceMonths}};
 }

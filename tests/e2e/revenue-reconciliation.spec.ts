@@ -111,15 +111,23 @@ for(const type of ['PURCHASES','SALES'])test(`geração que selecionou apenas ${
   await expect(panel.locator('[data-revenue-status]')).toHaveAttribute('data-revenue-status','unavailable');await expect(panel).toContainText('O fechamento da receita exige compras e vendas');await expect(panel.locator('[data-revenue-value]')).toHaveText(['—','—','—']);expect(generationReads).toEqual([]);
 });
 
-test('o resumo de saídas soma os grupos e o ajuste da DRE após uma devolução',async({page})=>{
-  const revenue={...closing(15000),customers:{totalCents:125000,adjustmentCents:20000,simulationId:'published',groups:[
-    {key:'CPF',grossCents:120000,returnsCents:15000,adjustmentCents:0,totalCents:105000,percent:84},
-    {key:'ADJUSTMENT',grossCents:0,returnsCents:0,adjustmentCents:20000,totalCents:20000,percent:16}
-  ]}};
+test('o resumo usa o Novo total integral e abate as devoluções no grupo e no mês',async({page})=>{
+  const groups=[
+    {key:'OPTANTE',newTotalCents:20000,returnsCents:0,totalCents:20000,percent:16},
+    {key:'NAO_OPTANTE',newTotalCents:0,returnsCents:0,totalCents:0,percent:0},
+    {key:'CPF',newTotalCents:120000,returnsCents:15000,totalCents:105000,percent:84}
+  ];
+  const totals={newTotalCents:140000,returnsCents:15000,totalCents:125000,groups};
+  const revenue={...closing(15000),customers:{basis:'NEW_TOTAL_MINUS_SALES_RETURNS_V1',...totals,
+    monthly:[{sourceMonth:'2026-08',...totals}]}};
   await mount(page,{sales:true,revenue});
   await page.goto(`/purchases.html?type=SALES&client=${clientId}&job=${salesJobId}`);
-  const table=page.locator('[data-sales-audience="available"]');
-  await expect(table.getByRole('row',{name:/Pessoas físicas/})).toContainText('1.050,00');
-  await expect(table.getByRole('row',{name:/sem cliente identificado/})).toContainText('16,00%');
-  await expect(table.locator('tfoot')).toContainText('1.250,00');
+  const panel=page.locator('[data-sales-audience="available"]');
+  await expect(panel.getByRole('row',{name:/Pessoas físicas/})).toContainText('1.050,00');
+  await expect(panel.getByRole('row',{name:/Optantes do Simples/})).toContainText('16,00%');
+  await expect(panel.locator('tfoot')).toContainText('1.400,00');
+  await expect(panel.locator('tfoot')).toContainText('1.250,00');
+  await panel.getByText('Conferir por competência').click();
+  await expect(panel.getByRole('row',{name:/08\/2026/})).toContainText('1.250,00');
+  await expect(panel.getByRole('button',{name:'Baixar fechamento CSV'})).toHaveCount(1);
 });

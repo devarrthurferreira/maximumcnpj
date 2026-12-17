@@ -165,7 +165,7 @@ def generation_metadata(db, generation_id, workspace, part=1):
                     tax_totals['importedReports'] += int(meta.get(f'{tax_key}Origin') == 'IMPORTED')
         closing = revenue_from_pair(reports.get('PURCHASES'), reports.get('SALES'),
             {'generationId': generation_id, 'clientId': company['clientId'],
-             'purchaseJobId': company.get('purchaseJobId'), 'salesJobId': company.get('salesJobId')}, db, workspace)
+             'purchaseJobId': company.get('purchaseJobId'), 'salesJobId': company.get('salesJobId')})
         reports = {key: {**report, 'revenueReconciliation': closing} for key, report in reports.items()}
         sections.append({'company': company, 'reports': reports, 'revenueReconciliation': closing})
     # Keep the internal purchases list for consumers of older generation metadata.

@@ -245,7 +245,7 @@ class RevenueMongoTests(unittest.TestCase):
     def metadata(self):
         return purchase_metadata(self.db, self.db.lookupJobs.find_one({'_id': SALE}), WORKSPACE)
 
-    def test_customer_summary_includes_matched_published_adjustment_once(self):
+    def test_customer_summary_uses_full_new_total_minus_returns_independently_of_dre(self):
         published = {'_id': str(uuid.uuid4()), 'workspaceId': WORKSPACE, 'clientId': CLIENT, 'generationId': GENERATION,
                      'analysisPublication': 'PUBLISHED', 'annualRevenue': 2000,
                      'source': {'sales': {'jobId': SALE}, 'purchases': {'jobId': PURCHASE},
@@ -254,16 +254,17 @@ class RevenueMongoTests(unittest.TestCase):
         self.db.simulations.insert_one(published)
         sale = self.metadata()
         customer = sale['revenueReconciliation']['customers']
-        self.assertEqual(customer['simulationId'], published['_id'])
+        self.assertEqual((customer['newTotalCents'], customer['returnsCents'], customer['totalCents']), (235000, 40000, 195000))
+        self.assertEqual([row['totalCents'] for row in customer['monthly']], [120000, 75000])
         self.assertEqual([(row['key'], row['totalCents'], row['percent']) for row in customer['groups']],
-                         [('OPTANTE', 0, 0), ('NAO_OPTANTE', 0, 0), ('CPF', 180000, 90), ('ADJUSTMENT', 20000, 10)])
+                         [('OPTANTE', 0, 0), ('NAO_OPTANTE', 0, 0), ('CPF', 195000, 100)])
         self.assertEqual(sum(row['totalCents'] for row in customer['groups']), customer['totalCents'])
         with fitz.open(stream=render_purchase_pdf(sale), filetype='pdf') as pdf:
             first = ' '.join(pdf[0].get_text().split())
             self.assertIn('Para quem sua empresa vende?', first)
-            self.assertIn('R$ 2.000,00', first)
+            self.assertIn('R$ 1.950,00', first)
         self.db.simulations.update_one({'_id': published['_id']}, {'$set': {'analysisPeriod.includedMonths': ['2026-09']}})
-        self.assertIsNone(self.metadata()['revenueReconciliation']['customers']['simulationId'])
+        self.assertEqual(self.metadata()['revenueReconciliation']['customers'], customer)
 
     def test_reconciliation_projection_preserves_full_fixed_asset_nature(self):
         for index, raw in ((0, '5.551.002'), (4, '5551.003')):

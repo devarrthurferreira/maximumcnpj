@@ -754,7 +754,14 @@ def purchase_story(meta, width, styles):
           f'A observação salva não comprova o regime na data da {"venda" if sales else "compra"} nem a atualização fiscal da base. '
           'Referência fiscal não informada. Este PDF lê o snapshot reconciliado e não faz nova consulta.', 'small'),
     ]
-    story += revenue_story(meta.get('revenueReconciliation'), width, styles)
+    closing = meta.get('revenueReconciliation')
+    if sales and (closing or {}).get('customers'):
+        months = closing['customers']['monthly']
+        rows = [['Competência', 'Novo total das saídas', '(-) Devoluções de venda', 'Saldo após devoluções']]
+        rows.extend([[row['sourceMonth'], money(row['newTotalCents']), money(-row['returnsCents']), money(row['totalCents'])]
+                     for row in months])
+        story += [p('Saldo de saídas por competência', 'heading'), purchase_table(rows, (.19, .27, .27, .27), width, styles)]
+    story += revenue_story(closing, width, styles, 'Fechamento da receita fiscal por natureza' if sales else 'Fechamento da receita')
     return story
 
 
@@ -764,18 +771,18 @@ def customer_revenue_story(closing, width, styles):
     summary = (closing or {}).get('customers')
     if not summary:
         return story + [p((closing or {}).get('reason') or 'Distribuição da receita indisponível sem um par de relatórios conciliado.', 'small')]
-    rows = [['Clientes', 'Vendas e serviços', 'Devoluções', 'Ajustes da DRE', 'Receita considerada', 'Participação']]
+    rows = [['Grupo do documento', 'Novo total das saídas', '(-) Devoluções de venda', 'Saldo após devoluções', 'Participação']]
     for group in summary['groups']:
-        rows.append([CUSTOMER_LABELS[group['key']], money(group['grossCents']), money(-group['returnsCents']),
-                     money(group['adjustmentCents']), money(group['totalCents']),
-                     percent(group['percent']) if group['percent'] is not None else '—'])
-    rows.append(['TOTAL', money(closing['grossRevenueCents']), money(-closing['salesReturnsCents']),
-                 money(summary['adjustmentCents']), money(summary['totalCents']),
-                 percent(100) if summary['totalCents'] > 0 else '—'])
-    story += [purchase_table(rows, (.25, .17, .14, .15, .17, .12), width, styles, True, padding=5), Spacer(1, 4),
-              p('Cada devolução de venda é abatida uma vez no grupo do documento de entrada. Demais clientes inclui '
-                'CNPJs não optantes, enquadramentos não confirmados e outros documentos. ' +
-                ('Receita conciliada com a DRE publicada do mesmo período.' if summary['simulationId'] else 'Base de receita dos documentos.'), 'small')]
+        rows.append([CUSTOMER_LABELS[group['key']], money(group['newTotalCents']), money(-group['returnsCents']),
+                     money(group['totalCents']), percent(group['percent']) if group['percent'] is not None else '—'])
+    rows.append(['TOTAL', money(summary['newTotalCents']), money(-summary['returnsCents']),
+                 money(summary['totalCents']), percent(100) if summary['totalCents'] > 0 else '—'])
+    story += [purchase_table(rows, (.27, .21, .19, .21, .12), width, styles, True, padding=5), Spacer(1, 4),
+              p('O quadro soma o Novo total de todas as saídas (Q - Y + AA - AB) e abate as devoluções de venda '
+                'registradas nas entradas de cada grupo. Os percentuais usam o saldo após devoluções do período.', 'small')]
+    if closing['grossRevenueCents'] == 0 and summary['newTotalCents'] > 0:
+        story.append(p('Nenhum valor foi classificado como venda ou serviço de venda neste arquivo. '
+                       'Confira as naturezas antes de identificar compradores ou usar o saldo como receita.', 'small'))
     return story
 
 
