@@ -7,7 +7,10 @@ export function difalDirectionSelection(policy,direction) {
   if(!['entry','exit'].includes(direction))throw new TypeError('Direção do DIFAL inválida.');
   if(policy===undefined)return null;
   const current=upgradeDifalPolicy(policy);
-  const selected=regimes.filter(([id])=>current.enabled[id]&&current.operations[id][direction]);
+  const selected=regimes.filter(([id])=>{
+    const enabled=direction==='exit'&&current.outgoingChoice!==undefined?current.outgoingChoice==='INCLUDE':current.enabled[id];
+    return enabled&&current.operations[id][direction];
+  });
   return {direction,enabled:selected.length>0,regimeIds:selected.map(([id])=>id),
     regimeNames:selected.map(([,name])=>name),label:selected.map(([,name])=>name).join(' e ')};
 }

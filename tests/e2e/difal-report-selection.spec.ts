@@ -12,14 +12,15 @@ function reportCsv(sales=true){
   row[0]=rawLine.document;row[7]='15/08/2026';row[8]=rawLine.name;row[9]='SP';row[11]=sales?'6108':'2102';row[14]=sales?'Venda':'Compra';row[15]='1';row[16]='150,00';
   return Buffer.from([header,row].map(cells=>cells.join(';')).join('\r\n'));
 }
-async function mount(page:Page,{sales=true,completed=true,policy=selection()}:{sales?:boolean;completed?:boolean;policy?:any}={}){
+async function mount(page:Page,{sales=true,completed=true,policy=selection(),companyCode=company.code}:{sales?:boolean;completed?:boolean;policy?:any;companyCode?:string}={}){
+  const selectedCompany={...company,code:companyCode};
   const type=sales?'SALES':'PURCHASES',name=sales?'sales':'purchases';
-  const job={_id:jobId,generationId,clientId,clientCode:company.code,clientName:company.name,type,mode:sales?'SALES':'PURCHASES',status:'COMPLETED',calculationVersion:'NET_V2',operationVersion:'NATURE_OPERATIONS_2026_10_V1',difalVersion:difal.version,anticipationVersion:anticipation.version,issuerUf:'MG',fileName:'930-relatorio.csv',createdAt:'2026-10-23T12:00:00Z',expectedRows:1,uploaded:1};
-  const generation={_id:generationId,requiredReports:['PURCHASES','SALES'],companies:[{...company,...(policy===undefined?{}:{difalPolicy:policy}),...(completed?{[sales?'sales':'purchase']:job,[sales?'salesJobId':'purchaseJobId']:jobId}:{})}]};
+  const job={_id:jobId,generationId,clientId,clientCode:selectedCompany.code,clientName:selectedCompany.name,type,mode:sales?'SALES':'PURCHASES',status:'COMPLETED',calculationVersion:'NET_V2',operationVersion:'NATURE_OPERATIONS_2026_10_V1',difalVersion:difal.version,anticipationVersion:anticipation.version,issuerUf:'MG',fileName:'930-relatorio.csv',createdAt:'2026-10-23T12:00:00Z',expectedRows:1,uploaded:1};
+  const generation={_id:generationId,requiredReports:['PURCHASES','SALES'],companies:[{...selectedCompany,...(policy===undefined?{}:{difalPolicy:policy}),...(completed?{[sales?'sales':'purchase']:job,[sales?'salesJobId':'purchaseJobId']:jobId}:{})}]};
   const row={...rawLine,natureCode:sales?'6108':'2102',operation:sales?'VENDA':'COMPRAS',reportingStatus:sales?'CPF':'NAO_OPTANTE',difal:{eligible:false,baseCents:0,amountCents:0,reason:'OUTGOING_DISABLED'},anticipation:{eligible:true,baseCents:15000,amountCents:1098,reason:'ELIGIBLE'}};
   const summary={job,...(policy===undefined?{}:{difalPolicy:policy}),calculationVersion:'NET_V2',difal:sales?difal:undefined,anticipation:sales?undefined:anticipation,totals:{lines:1,totalCents:15000,uniqueDocuments:1,uniqueCnpjs:0,nonCnpjDocumentCount:1,nonCnpjLines:1},reportingGroups:[{status:sales?'CPF':'NAO_OPTANTE',count:1,lines:1,totalCents:15000,countPercent:100,valuePercent:100}]};
   await page.route('**/api/auth/session',r=>r.fulfill({json:{user:{_id:'report-selection',role:'operator',name:'Teste'}}}));
-  await page.route('**/api/v4/clients',r=>r.fulfill({json:{items:[company]}}));
+  await page.route('**/api/v4/clients',r=>r.fulfill({json:{items:[selectedCompany]}}));
   await page.route(`**/api/v4/generations/${generationId}`,r=>r.fulfill({json:generation}));
   await page.route(new RegExp(`/api/v4/${name}(?:[/?]|$)`),r=>{
     const path=new URL(r.request().url()).pathname;
@@ -28,7 +29,7 @@ async function mount(page:Page,{sales=true,completed=true,policy=selection()}:{s
     if(path.endsWith('/results')||path.endsWith('/lines'))return r.fulfill({json:{items:[row],page:1,total:1,pageSize:100,...(policy===undefined?{}:{difalPolicy:policy})}});
     return r.fulfill({json:job});
   });
-  return {summary,generation,job};
+  return {summary,generation,job,row};
 }
 
 test('saída desmarcada não aparece como DIFAL ativo na prévia de vendas',async({page},info)=>{
@@ -73,6 +74,25 @@ for(const sales of [false,true])test(`escolha antiga de saída não reativa DIFA
   await expect(panel.locator(sales?'[data-difal-amount]':'[data-anticipation-amount]')).toContainText(sales?'0,00':'10,98');
   await page.getByLabel('Visualização').selectOption('lines');await expect(page.locator('#purchase-result-list [data-tax-cell-amount]')).toContainText(sales?'0,00':'10,98');
   await expect(page.locator('#purchase-result-list [data-tax-cell-scope]')).toContainText(sales?'Saída desativada':'Simples híbrido');
+});
+
+test('856 separa o valor das vendas no relatório da escolha de saída na DRE',async({page})=>{
+  const policy={...selection(false,true,false,false),outgoingChoice:'INCLUDE'};
+  policy.enabled.pure=false;
+  const {summary,row}=await mount(page,{policy,companyCode:'856'});
+  Object.assign(summary,{outgoingDifalEligible:true});
+  summary.difal={...difal,version:'DIFAL_ESTIMATE_V7',eligibleLines:1,baseCents:15000,amountCents:1500};
+  row.difal={eligible:true,baseCents:15000,amountCents:1500,reason:'ELIGIBLE'};
+  await page.goto(`/purchases.html?type=SALES&client=${clientId}&job=${jobId}`);
+  const panel=page.locator('#purchase-report-view .purchase-difal');
+  await expect(panel.locator('[data-difal-amount]')).toContainText('15,00');
+  await page.getByLabel('Visualização').selectOption('lines');
+  await expect(page.locator('#purchase-result-list [data-tax-cell-amount]')).toContainText('15,00');
+  policy.outgoingChoice='EXCLUDE';
+  await page.reload();
+  await expect(panel.locator('[data-difal-amount]')).toContainText('0,00');
+  await panel.locator('[data-tax-origin] summary').click();
+  await expect(panel.locator('[data-difal-raw-amount]')).toContainText('15,00');
 });
 
 test('entrada continua selecionada quando a saída está desmarcada nos dois cenários',async({page})=>{

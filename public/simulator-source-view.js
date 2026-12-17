@@ -1,4 +1,5 @@
 import {resolveDifalApplication,OUTGOING_DIFAL_MESSAGE} from './simulator-engine.js';
+import {DIFAL_OPT_IN_VERSION} from './difal.js';
 import {difalDirectionSelection} from './difal-policy.js';
 import {RBT12_SCHEDULE_VERSIONS} from './simulator-rbt12.js';
 import {managerialRbt12,rbt12Method} from './simulator-dre-rbt12.js';
@@ -24,14 +25,14 @@ export function renderPartialDataNotice(snapshot){
 }
 
 /** Amounts in BRL. Editing uses the selected source estimate; history reads saved DRE cells only. */
-export function buildDifalApplicationView({direction,policy,reports=[],row=null,rbt12ByMonth={},rbt12=null,currentCents=null,totalCents=null,sourceEstimate=null,icmsOutside=false,snapshot=null,monthIndex=0}) {
+export function buildDifalApplicationView({direction,policy,reports=[],row=null,rbt12ByMonth={},rbt12=null,currentCents=null,totalCents=null,sourceEstimate=null,icmsOutside=false,outgoingDifalEligible=false,snapshot=null,monthIndex=0}) {
   if(!['entry','exit'].includes(direction))throw new TypeError('Direção do DIFAL inválida.');
   const field=direction==='exit'?'difal':'icmsAnticipation',sourceKey=direction==='exit'?'difal':'anticipation';
   const caption=direction==='exit'?'DIFAL de saída':'DIFAL de entrada';
   if(snapshot){
     const saved=snapshot.result;
     if(!Array.isArray(saved?.regimes))return null;
-    const disabled=direction==='exit'&&saved.outgoingDifalDisabled===true;
+    const disabled=direction==='exit'&&saved.outgoingDifalDisabled===true&&snapshot.source?.outgoingDifalEligible!==true;
     const capturedSelection=saved.regimeSelection!==undefined?saved.regimeSelection:snapshot.draft?.regimeSelection!==undefined?snapshot.draft.regimeSelection:snapshot.engineInput?.regimeSelection;
     const selectedIds=capturedSelection===undefined?null:resolveRegimeSelection(capturedSelection).selected;
     const monthly=saved.method==='REPORT_MONTHS_V1',number=saved.analysisPeriod?.version==='JAN_SEP_V1'?Number(saved.analysisPeriod.includedMonths?.[monthIndex]?.slice(5)):monthIndex+1,selected=monthly?saved.monthlyResults?.find(item=>item.month===number):null;
@@ -62,26 +63,31 @@ export function buildDifalApplicationView({direction,policy,reports=[],row=null,
       outgoingDisabled:disabled&&values.every(item=>item.total===0&&(item.current===0||item.current===null))};
   }
   const parsedSelection=difalDirectionSelection(policy,direction);
-  const selection=direction==='exit'?{...parsedSelection,regimeIds:[],label:'Saída desativada'}:parsedSelection;
+  const disabled=direction==='exit'&&!outgoingDifalEligible;
+  const excluded=direction==='exit'&&policy?.outgoingChoice!=='INCLUDE';
+  const selection=disabled||excluded?{regimeIds:[],label:disabled?'Saída desativada':'Não incluir'}:parsedSelection;
   if(!selection)return null;
-  const apply=(id,estimate,reference)=>{
-    if(direction==='exit')return {value:0,excluded:false,blocked:false,pending:false,preview:false,message:OUTGOING_DIFAL_MESSAGE};
+  const apply=(id,estimate,reference,eligibleSource)=>{
+    if(disabled)return {value:0,excluded:false,blocked:false,pending:false,preview:false,message:OUTGOING_DIFAL_MESSAGE};
     if(!selection.regimeIds.includes(id))return {value:0,excluded:true,blocked:false,pending:false,preview:false,message:`${caption} não incluído por escolha.`};
+    if(direction==='exit'&&(!eligibleSource||estimate?.version!==DIFAL_OPT_IN_VERSION))
+      return {value:null,excluded:false,blocked:false,pending:true,preview:false,message:'Aguardando a estimativa das vendas elegíveis desta empresa.'};
+    if(direction==='exit'&&icmsOutside)return {value:0,excluded:false,blocked:true,pending:false,preview:false,message:'Zerado automaticamente: ICMS fora do DAS.'};
     const known=typeof reference==='number'&&Number.isFinite(reference);
-    const application=known?resolveDifalApplication({policy,regimeId:id,rbt12:reference,icmsOutside}):null;
-    if(application?.blocked)return {value:0,excluded:false,blocked:true,pending:false,preview:false,message:application.message};
+    const application=known?resolveDifalApplication({policy,regimeId:id,rbt12:reference,icmsOutside,outgoingDifalEligible}):null;
+    if(application?.blocked||(direction==='exit'&&application?.salesDifal===false))return {value:0,excluded:false,blocked:true,pending:false,preview:false,message:application.message};
     const amount=estimate?.amountCents,pending=!!estimate?.pendingLines,onlyPending=pending&&!estimate.eligibleLines;
     return {value:Number.isSafeInteger(amount)&&!onlyPending?amount/100:null,excluded:false,blocked:false,pending,preview:!known,
       message:pending?'Estimativa parcial: confira as UFs pendentes.':!Number.isSafeInteger(amount)?'Estimativa de origem indisponível.':!known?'Prévia selecionada; confirme a RBT12 para aplicar os bloqueios.':`${caption} incluído neste cenário.`};
   };
   const values=difalRegimes.map(([id,name])=>{
-    const current=reports.length?row?apply(id,row[sourceKey],rbt12ByMonth[row.sourceMonth]):{value:null,message:'Mês sem dados importados.'}:apply(id,{...sourceEstimate,amountCents:currentCents},rbt12);
-    const period=reports.length?reports.map(item=>apply(id,item[sourceKey],rbt12ByMonth[item.sourceMonth])):[apply(id,{...sourceEstimate,amountCents:totalCents},rbt12)];
+    const current=reports.length?row?apply(id,row[sourceKey],rbt12ByMonth[row.sourceMonth],row.outgoingDifalEligible===true):{value:null,message:'Mês sem dados importados.'}:apply(id,{...sourceEstimate,amountCents:currentCents},rbt12,outgoingDifalEligible);
+    const period=reports.length?reports.map(item=>apply(id,item[sourceKey],rbt12ByMonth[item.sourceMonth],item.outgoingDifalEligible===true)):[apply(id,{...sourceEstimate,amountCents:totalCents},rbt12,outgoingDifalEligible)];
     return {id,name,...current,current:current.value,total:summed(period.map(item=>item.value)),pending:!!current.pending||period.some(item=>item.pending),preview:!!current.preview||period.some(item=>item.preview)};
   });
   const currentMonth=row?.sourceMonth||null;
   return {direction,caption,values,historical:false,selection,currentMonth,
-    outgoingDisabled:direction==='exit'};
+    outgoingDisabled:disabled};
 }
 
 export function difalApplicationSummary(view,period='current') {

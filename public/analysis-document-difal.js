@@ -1,4 +1,4 @@
-import {DIFAL_VERSION,DIFAL_RATE_PERCENT,isDifalVersion} from './difal.js';
+import {DIFAL_RATE_PERCENT,isDifalVersion,isOutgoingDifalCompany,outgoingDifalReferenceVersion} from './difal.js';
 import {ANTICIPATION_VERSION,ANTICIPATION_RATE_PERCENT,isAnticipationVersion} from './icms-anticipation.js';
 import {isAnalysisMonth,reportMonthsInPeriod} from './analysis-period.js';
 
@@ -24,14 +24,14 @@ function checkedPeriod(period,current) {
 }
 
 /** Display the server's checked estimate, without recalculating tax in the browser. */
-export function documentDifalSummary({job,type,jobId,clientId,generationId,policy,regimeSelection,choice}) {
+export function documentDifalSummary({job,type,jobId,clientId,generationId,companyCode}) {
   if(!['PURCHASES','SALES'].includes(type)||!jobId||!clientId||!generationId||
      job?.status!=='COMPLETED'||job._id!==jobId||job.clientId!==clientId||job.generationId!==generationId||
      job.mode!==(type==='PURCHASES'?'PURCHASES_V1':'SALES_V1'))return null;
-  const entry=type==='PURCHASES';
+  const entry=type==='PURCHASES',scoped=!entry&&isOutgoingDifalCompany(companyCode);
 
   const taxKey=entry?'anticipation':'difal',currentKey=entry?'currentAnticipation':'currentDifal';
-  const current=Object.hasOwn(job,currentKey),expectedVersion=entry?ANTICIPATION_VERSION:DIFAL_VERSION;
+  const current=Object.hasOwn(job,currentKey),expectedVersion=entry?ANTICIPATION_VERSION:outgoingDifalReferenceVersion(companyCode);
   const summary=current?job[currentKey]:job.purchaseInput?.[taxKey];
   const version=current?expectedVersion:job[entry?'anticipationVersion':'difalVersion'];
   const period=current?job[currentKey+'Period']:job.reportPeriod;
@@ -39,9 +39,9 @@ export function documentDifalSummary({job,type,jobId,clientId,generationId,polic
   const safePeriod=checkedPeriod(period,current);
   const knownVersion=entry?isAnticipationVersion:isDifalVersion;
   const label=entry?'DIFAL de entrada':'DIFAL de saída';
-  const context=entry?'Antecipação de ICMS · estimativa do arquivo':safePeriod?
+  const context=entry?'Antecipação de ICMS · estimativa do arquivo':scoped?'Estimativa gerencial de saída · 10% por venda elegível de mercadoria a CPF de outra UF':safePeriod?
     `DIFAL de saída desativado · janeiro a setembro de ${singleYear}`:'DIFAL de saída desativado pela regra da análise';
-  const presentation={label,context,...(entry?{}:OUTGOING_DIFAL_APPLICATION)};
+  const presentation={label,context,...(entry||scoped?{}:OUTGOING_DIFAL_APPLICATION)};
   const unavailable=note=>({...presentation,state:'unavailable',amountCents:null,note});
   if(job[currentKey+'State']==='loading')return {...presentation,state:'reading',amountCents:null,
     note:'Conferindo as operações de janeiro a setembro. Aguarde a resposta do relatório.'};
@@ -49,6 +49,7 @@ export function documentDifalSummary({job,type,jobId,clientId,generationId,polic
     error:job[currentKey+'Error']};
   if(!summary)return unavailable('O relatório ainda não tem uma estimativa confirmada. Atualize a leitura.');
   if(!safePeriod)return unavailable('Não foi possível confirmar as competências de janeiro a setembro. Confira o período do relatório.');
+  if(scoped&&(!current||job.currentDifalEligible!==true))return unavailable('Confira a estimativa deste relatório para a empresa vinculada.');
   if(summary.version!==expectedVersion||!knownVersion(summary.version)||(version!==undefined&&version!==summary.version))
     return unavailable('A estimativa deste relatório precisa ser conferida pela regra atual. Atualize a leitura.');
   if(
@@ -57,7 +58,7 @@ export function documentDifalSummary({job,type,jobId,clientId,generationId,polic
      summary.eligibleLines===0&&(summary.baseCents>0||summary.amountCents>0))
     return unavailable('A estimativa retornou dados incompletos ou inconsistentes. Tente atualizar a leitura.');
   const totals={baseCents:summary.baseCents,eligibleLines:summary.eligibleLines,pendingLines:summary.pendingLines};
-  if(!entry){
+  if(!entry&&!scoped){
     if(['amountCents','baseCents','eligibleLines','pendingLines'].some(key=>summary[key]!==0))
       return unavailable('A estimativa de saída não corresponde à regra atual. Atualize a leitura.');
     return {...presentation,...totals,state:'ready',amountCents:0,note:OUTGOING_DIFAL_APPLICATION.applicationNote};
@@ -88,18 +89,18 @@ function trimEstimates() {
   }
 }
 /** Fetch checked Jan–Sep estimates independently; failures never become confirmed zero. */
-export async function loadDocumentDifal(generation,{clientId,request,onUpdate=()=>{},force=false,cacheScope=''}={}) {
+export async function loadDocumentDifal(generation,{clientId,companyCode,request,onUpdate=()=>{},force=false,cacheScope=''}={}) {
   const companies=generation?.companies?.filter(company=>company.clientId===clientId);
   if(companies?.length!==1)return;
   const company=companies[0];
   await Promise.all([
-    ['sales','salesJobId','SALES_V1','difal','difalVersion',DIFAL_VERSION,'currentDifal'],
+    ['sales','salesJobId','SALES_V1','difal','difalVersion',outgoingDifalReferenceVersion(companyCode),'currentDifal'],
     ['purchases','purchaseJobId','PURCHASES_V1','anticipation','anticipationVersion',ANTICIPATION_VERSION,'currentAnticipation']
   ].map(async ([slot,idKey,mode,taxKey,versionKey,currentVersion,currentKey])=>{
     const companySlot=slot==='purchases'?'purchase':slot,job=company[companySlot];
     if(!job||job._id!==company[idKey]||job.clientId!==clientId||job.generationId!==generation._id||
        job.mode!==mode||job.status!=='COMPLETED')return;
-    const input={job,type:slot==='purchases'?'PURCHASES':'SALES',jobId:job._id,clientId,generationId:generation._id};
+    const input={job,type:slot==='purchases'?'PURCHASES':'SALES',jobId:job._id,clientId,generationId:generation._id,companyCode};
     const fingerprint=()=>JSON.stringify([cacheScope,job._id,job.completedAt,job[versionKey],currentVersion,
       clientId,generation._id,job.reportPeriod,job.purchaseInput?.[taxKey]]);
     const key=fingerprint();
@@ -112,7 +113,7 @@ export async function loadDocumentDifal(generation,{clientId,request,onUpdate=()
       cached.promise=Promise.resolve().then(()=>request('/api/v4/'+slot+'/'+encodeURIComponent(job._id)+'/difal-period')).then(result=>{
         if(result?.jobId!==job._id||result.clientId!==clientId||result.generationId!==generation._id)
           throw Object.assign(new Error('A resposta não corresponde ao relatório desta empresa. Atualize a leitura.'),{code:'DIFAL_SUMMARY_IDENTITY'});
-        const checked=documentDifalSummary({...input,job:{...job,[currentKey]:result[taxKey],[currentKey+'Period']:result.period,[currentKey+'State']:'ready'}});
+        const checked=documentDifalSummary({...input,job:{...job,...(slot==='sales'?{currentDifalEligible:result.outgoingDifalEligible===true}:{}),[currentKey]:result[taxKey],[currentKey+'Period']:result.period,[currentKey+'State']:'ready'}});
         if(!usable(checked))throw Object.assign(new Error(checked?.note||'Não foi possível confirmar a estimativa retornada. Atualize a leitura.'),{code:'DIFAL_SUMMARY_INVALID'});
         entry.value=structuredClone(result);trimEstimates();return entry.value;
       }).catch(error=>{if(currentEstimates.get(key)===entry)currentEstimates.delete(key);throw error;});
@@ -123,7 +124,7 @@ export async function loadDocumentDifal(generation,{clientId,request,onUpdate=()
     try {
       const result=cached.value||await cached.promise;
       if(company[idKey]!==job._id||company[companySlot]!==job||fingerprint()!==key||job[currentKey+'RequestKey']!==key)return;
-      Object.assign(job,{[currentKey]:structuredClone(result[taxKey]),[currentKey+'Period']:structuredClone(result.period),[currentKey+'State']:'ready',[currentKey+'Error']:null,[currentKey+'Scope']:cacheScope});
+      Object.assign(job,{...(slot==='sales'?{currentDifalEligible:result.outgoingDifalEligible===true}:{}),[currentKey]:structuredClone(result[taxKey]),[currentKey+'Period']:structuredClone(result.period),[currentKey+'State']:'ready',[currentKey+'Error']:null,[currentKey+'Scope']:cacheScope});
     }catch(error){
       if(company[idKey]!==job._id||company[companySlot]!==job||fingerprint()!==key||job[currentKey+'RequestKey']!==key)return;
       Object.assign(job,{[currentKey]:null,[currentKey+'Period']:null,[currentKey+'State']:'error',[currentKey+'Error']:estimateError(error)});

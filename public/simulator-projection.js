@@ -81,13 +81,24 @@ export function annualizeReports(fields, reportMonths) {
     timeline: Array.from({length: PROJECTION_MONTHS}, (_, i) => ({month: i + 1,
       salesCents: totals.sales.monthlyCents, purchasesCents: totals.purchases.monthlyCents}))};
 }
-/** Current analyses disable outgoing DIFAL; original estimates remain in the immutable source. */
-export function projectDifal(summary, reportMonths, sourceJobId) {
+/** Only the current company-scoped source may provide an outgoing estimate for a new calculation. */
+export function projectDifal(summary, reportMonths, sourceJobId, outgoingDifalEligible = false) {
   if (summary == null) return null;
   months(reportMonths);
-  if (!summary || typeof summary !== 'object' || Array.isArray(summary) || !['DIFAL_ESTIMATE_V1','DIFAL_ESTIMATE_V2','DIFAL_ESTIMATE_V3','DIFAL_ESTIMATE_V4','DIFAL_ESTIMATE_V5','DIFAL_ESTIMATE_V6'].includes(summary.version) || summary.ratePercent !== 10 ||
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary) || !['DIFAL_ESTIMATE_V1','DIFAL_ESTIMATE_V2','DIFAL_ESTIMATE_V3','DIFAL_ESTIMATE_V4','DIFAL_ESTIMATE_V5','DIFAL_ESTIMATE_V6','DIFAL_ESTIMATE_V7'].includes(summary.version) || summary.ratePercent !== 10 ||
       typeof sourceJobId !== 'string' || !sourceJobId || typeof summary.issuerUf !== 'string') throw new TypeError('Referência do DIFAL inválida.');
   for (const key of ['amountCents', 'baseCents', 'pendingLines', 'eligibleLines']) cents(summary[key]);
+  if (outgoingDifalEligible === true) {
+    if (summary.version !== 'DIFAL_ESTIMATE_V7' || summary.amountCents > summary.baseCents ||
+        (summary.eligibleLines === 0 && (summary.baseCents || summary.amountCents))) {
+      throw new TypeError('Estimativa de DIFAL de saída da Metalum não confirmada para o relatório.');
+    }
+    const monthlyCents = safeBigInt(roundedDivision(BigInt(summary.amountCents), BigInt(reportMonths)));
+    return {version: DIFAL_PROJECTION_VERSION, sourceJobId, sourceVersion: summary.version,
+      outgoingDifalEligible:true, outgoingDisabled:false, sourceAmountCents:summary.amountCents, sourceBaseCents:summary.baseCents,
+      reportMonths, ratePercent:summary.ratePercent, pendingLines:summary.pendingLines, eligibleLines:summary.eligibleLines,
+      issuerUf:summary.issuerUf, monthlyCents, annualCents:annual(monthlyCents)};
+  }
   return {version: DIFAL_PROJECTION_VERSION, sourceJobId, sourceVersion: 'DIFAL_ESTIMATE_V6',outgoingDisabled:true,
     sourceAmountCents: 0, sourceBaseCents: 0, reportMonths,
     ratePercent: summary.ratePercent, pendingLines: 0, eligibleLines: 0,

@@ -307,3 +307,29 @@ test('escopos de sessão não compartilham cache nem deixam resposta antiga sobr
  assert.equal(calls,2);assert.equal(documentDifalSummary(f.input).amountCents,7320);
  hold.release();await old;assert.equal(documentDifalSummary(f.input).amountCents,7320);
 });
+
+test('856 confere a saída nas linhas atuais e preserva o zero da importação histórica',async()=>{
+  const input=options();
+  input.companyCode='856';
+  const original=structuredClone(source(input));
+  const generation={_id:input.generationId,companies:[{clientId:input.clientId,salesJobId:input.jobId,sales:input.job}]};
+  const response={jobId:input.jobId,clientId:input.clientId,generationId:input.generationId,outgoingDifalEligible:true,
+    period:{version:'JAN_SEP_V1',sourceYear:2026,complete:true,includedMonths:['2026-01']},
+    difal:{...original,version:'DIFAL_ESTIMATE_V7',amountCents:1500,baseCents:15000,eligibleLines:1,pendingLines:0}};
+  let calls=0;
+  const read=async()=>loadDocumentDifal(generation,{clientId:input.clientId,companyCode:input.companyCode,cacheScope:'scoped-sale',
+    request:async()=>{calls++;return response;}});
+  assert.equal(documentDifalSummary(input).amountCents,null);
+  await read();await read();
+  assert.equal(calls,1);
+  assert.equal(documentDifalSummary(input).amountCents,1500);
+  assert.deepEqual(source(input),original);
+  assert.equal(documentDifalSummary({...input,companyCode:'857'}).amountCents,null);
+  input.job.currentDifal.pendingLines=1;
+  assert.equal(documentDifalSummary(input).state,'partial');
+  Object.assign(input.job.currentDifal,{amountCents:0,baseCents:0,eligibleLines:0});
+  assert.equal(documentDifalSummary(input).state,'pending');
+  assert.equal(documentDifalSummary(input).amountCents,null);
+  input.job.currentDifalEligible=false;
+  assert.equal(documentDifalSummary(input).state,'unavailable');
+});

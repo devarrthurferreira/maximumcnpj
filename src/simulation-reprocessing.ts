@@ -23,7 +23,7 @@ import {promoteReprocessedAnalysis,prepareAnalysisDre,generateAnalysis,ANALYSIS_
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 import {incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
 import {presumedBaseEligibility,priorPendingSnapshotIds,priorPendingSnapshotReasons} from './simulation-model-upgrade.ts';
-import {DIFAL_VERSION} from './difal.ts';
+import {DIFAL_OPT_IN_VERSION,DIFAL_VERSION,isOutgoingDifalCompany} from './difal.ts';
 import {OPERATION_CATALOG_VERSION} from './operation-catalog.ts';
 
 
@@ -95,7 +95,10 @@ export function planReprocessing(original: any, source: any, workspaceId: string
   // their exact legacy policy, while the new draft records the current directions.
   try { draft.difalPolicy = upgradeDifalPolicy(Object.hasOwn(draft, 'difalPolicy') ? draft.difalPolicy : original.source?.difalPolicy); }
   catch (error) { throw new AppError(409, 'REPROCESS_ADJUSTMENT', error instanceof Error ? error.message : 'Opções de DIFAL inválidas.'); }
-  for(const id of ['pure','hybrid'])draft.difalPolicy.operations[id].exit=false;
+  const scopedOutgoing=isOutgoingDifalCompany(source.company?.code) && source.outgoingDifalEligible===true;
+  if(draft.difalPolicy.outgoingChoice==='INCLUDE')
+    pending(scopedOutgoing,'DIFAL_SOURCE_MISSING','A fonte não confirma a estimativa de DIFAL de saída desta empresa.');
+  else for(const id of ['pure','hybrid'])draft.difalPolicy.operations[id].exit=false;
   const oldSplit = original.source?.revenueSplit?.version === 'SALES_SERVICES_V1';
   if(!oldSplit)pending(!Object.hasOwn(original.source,'revenueSplit') &&
     !Object.hasOwn(original.source.fields || {},'serviceRevenueCents') && original.baselineServiceRevenue == null &&
@@ -191,7 +194,7 @@ export function planReprocessing(original: any, source: any, workspaceId: string
   for (const [index, report] of source.monthlyReports.entries()) {
     const input = computed.engineInput.months[index].input;
     const applications = computed.result.monthlyResults[index].result.regimes.filter((regime: any) => regime.available).map((regime: any) => resolveDifalApplication({
-      policy: draft.difalPolicy, regimeId: regime.id, rbt12: input.rbt12, icmsOutside: input.icmsOutside
+      policy: draft.difalPolicy, regimeId: regime.id, rbt12: input.rbt12, icmsOutside: input.icmsOutside, outgoingDifalEligible:scopedOutgoing
     }));
     // A pending estimate matters only in a month and regime that can apply it.
     // Eligibility is independent of its amount: pending rows can have zero cents.
@@ -363,11 +366,13 @@ async function inventory(batch: Doc,mode:BatchMode) {
 
 function currentSourceVersions(snapshot: Doc) {
   const source=snapshot.source, modelVersion=source?.analysisPeriod?.version===JAN_SEP_POLICY?JAN_SEP_MODEL_VERSION:MODEL_VERSION;
+  const scopedOutgoing=isOutgoingDifalCompany(source?.company?.code) && source?.outgoingDifalEligible===true;
+  const version=scopedOutgoing?DIFAL_OPT_IN_VERSION:DIFAL_VERSION;
   return snapshot.modelVersion===modelVersion && snapshot.result?.version===modelVersion &&
-    source?.operationVersion===OPERATION_CATALOG_VERSION && source.sales?.difal?.version===DIFAL_VERSION &&
-    snapshot.difalProjection?.sourceVersion===DIFAL_VERSION && Array.isArray(source.monthlyReports) &&
+    source?.operationVersion===OPERATION_CATALOG_VERSION && source.sales?.difal?.version===version &&
+    snapshot.difalProjection?.sourceVersion===version && Array.isArray(source.monthlyReports) &&
     source.monthlyReports.length===snapshot.reportMonths && source.monthlyReports.every((row:any)=>
-      row.operationVersion===OPERATION_CATALOG_VERSION && row.difal?.version===DIFAL_VERSION);
+      row.operationVersion===OPERATION_CATALOG_VERSION && row.difal?.version===version && (row.outgoingDifalEligible===true)===scopedOutgoing);
 }
 
 async function currentAnalysisForRefresh(original: Doc, allowedIds: string[]) {

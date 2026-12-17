@@ -7,7 +7,7 @@ import {renderRevenueReconciliation} from './revenue-reconciliation-view.js';
 import {assertSpreadsheetSize,SPREADSHEET_LIMIT_MIB,formatCnpj,REPORTING_LABELS} from './domain.js';
 import {assertMatchingPurchaseCompetences,assertAnalysisPurchaseCompetences} from './purchase-model.js';
 import {estimatePayloadBytes} from './import-payload-size.js';
-import {BRAZIL_UFS as brazilianUfs, calculateDifal, DIFAL_VERSION, DIFAL_CPF_CNPJ_VERSION, isDifalVersion, isPendingDifal, normalizeUf, summarizeDifal} from './difal.js';
+import {BRAZIL_UFS as brazilianUfs, calculateDifal, DIFAL_VERSION, DIFAL_OPT_IN_VERSION, DIFAL_CPF_CNPJ_VERSION, isDifalVersion, isOutgoingDifalCompany, isPendingDifal, normalizeUf, summarizeDifal} from './difal.js';
 import {OPERATION_CATALOG_VERSION,isIssExemptRentalNature} from './operation-catalog.js';
 import {PURCHASE_SELECTION_VERSION, selectPurchaseLine} from './purchase-selection.js';
 import {ANTICIPATION_VERSION, ANTICIPATION_SERVICE_EXCLUSION_VERSION, ANTICIPATION_CPF_CNPJ_VERSION, ANTICIPATION_PREVIOUS_VERSION, isAnticipationVersion, calculateAnticipation, summarizeAnticipation} from './icms-anticipation.js';
@@ -64,7 +64,7 @@ async function api(url, method = 'GET', data) {
 }
 
 function issuerUfField() {
-  return `<div class="purchase-issuer-field"><label for="purchase-issuer-uf">UF do estabelecimento ${sales ? 'emitente' : 'comprador'}</label><select id="purchase-issuer-uf" aria-describedby="purchase-issuer-help" disabled><option value="">Selecione a UF para calcular ${sales ? 'identificar a empresa' : 'a antecipação de ICMS'}</option>${brazilianUfs.map(uf => `<option value="${uf}">${uf}</option>`).join('')}</select><p id="purchase-issuer-help" class="hint">Confira a UF da empresa selecionada. A UF do ${sales ? 'destinatário' : 'fornecedor'} vem da coluna J (Estado). ${sales?'O DIFAL de saída permanece zerado na regra desta análise.':'Sem uma UF válida, compras potencialmente elegíveis ficam pendentes de cálculo.'}</p></div>`;
+  return `<div class="purchase-issuer-field"><label for="purchase-issuer-uf">UF do estabelecimento ${sales ? 'emitente' : 'comprador'}</label><select id="purchase-issuer-uf" aria-describedby="purchase-issuer-help" disabled><option value="">Selecione a UF da empresa</option>${brazilianUfs.map(uf => `<option value="${uf}">${uf}</option>`).join('')}</select><p id="purchase-issuer-help" class="hint">Confira a UF da empresa selecionada. A UF do ${sales ? 'destinatário' : 'fornecedor'} vem da coluna J (Estado). ${sales?'A conferência da saída usa a UF do destinatário e a regra configurada para a empresa.':'Sem uma UF válida, compras potencialmente elegíveis ficam pendentes de cálculo.'}</p></div>`;
 }
 function bindIssuerUf() {
   if (!$('#purchase-issuer-uf')) return;
@@ -103,11 +103,16 @@ function reportDifalPolicy(preview=false) {
   }
   return company?.difalPolicy;
 }
-function reportTaxSelection(direction,preview=false){return difalDirectionSelection(reportDifalPolicy(preview),direction);}
+function reportTaxSelection(direction,preview=false){
+  const policy=reportDifalPolicy(preview),selection=difalDirectionSelection(policy,direction);
+  if(direction==='exit'&&selection&&policy?.outgoingChoice!=='INCLUDE')
+    return {...selection,enabled:false,regimeIds:[],regimeNames:[],label:''};
+  return selection;
+}
 function selectionSummary(selection){
   return [['pure','Simples puro'],['hybrid','Simples híbrido']].map(([id,name])=>`${name}: ${selection.regimeIds.includes(id)?'incluído':'não incluído'}`).join(' · ');
 }
-const difalReasons = {OUTGOING_DISABLED:'DIFAL de saída desativado na regra desta análise',ELIGIBLE:'Venda interestadual elegível na regra histórica',NOT_SALE:'Operação não é venda de mercadoria',INELIGIBLE_NATURE:'Natureza não elegível',NOT_CPF:'Destinatário não identificado por CPF',NOT_CPF_OR_CNPJ:'Destinatário não identificado por CPF ou CNPJ válido',MISSING_ISSUER_UF:'UF do emitente ausente ou inválida',MISSING_RECIPIENT_UF:'UF do destinatário ausente ou inválida',SAME_UF:'Emitente e destinatário na mesma UF',INVALID_TOTAL:'Valor da venda inválido'};
+const difalReasons = {OUTGOING_DISABLED:'DIFAL de saída desativado na regra desta análise',ELIGIBLE:'Venda interestadual elegível',NOT_SALE:'Operação não é venda de mercadoria',INELIGIBLE_NATURE:'Natureza não elegível',NOT_CPF:'Destinatário não identificado por CPF',NOT_CPF_OR_CNPJ:'Destinatário não identificado por CPF ou CNPJ válido',MISSING_ISSUER_UF:'UF do emitente ausente ou inválida',MISSING_RECIPIENT_UF:'UF do destinatário ausente ou inválida',SAME_UF:'Emitente e destinatário na mesma UF',INVALID_TOTAL:'Valor da venda inválido'};
 const anticipationReasons = {CPF_EXCLUDED:'Fornecedor CPF excluído da antecipação na regra desta análise',NOT_CNPJ:'Fornecedor sem CNPJ válido; operação não elegível',ELIGIBLE:'Compra interestadual elegível',NOT_PURCHASE:'Natureza fora das operações de compra',SERVICE_PURCHASE_EXCLUDED:'Serviço de prefixo 8000 excluído da antecipação; valor preservado nas compras',NOT_CPF:'Fornecedor não identificado por CPF',NOT_CPF_OR_CNPJ:'Fornecedor não identificado por CPF ou CNPJ válido',MISSING_ISSUER_UF:'UF do estabelecimento comprador ausente ou inválida',MISSING_RECIPIENT_UF:'UF do fornecedor ausente ou inválida',SAME_UF:'Estabelecimento e fornecedor na mesma UF',INVALID_TOTAL:'Valor da compra inválido'};
 function sourceTaxCell(result,origin,direction){
   if(!result)return 'Indisponível';
@@ -115,8 +120,12 @@ function sourceTaxCell(result,origin,direction){
   const pending=direction==='exit'?isPendingDifal(result):['MISSING_ISSUER_UF','MISSING_RECIPIENT_UF'].includes(result.reason),reasons=direction==='exit'?difalReasons:anticipationReasons;
   return `${pending?'Pendente':result.eligible?money(result.amountCents):'Não se aplica'}<small>${esc(reasons[result.reason]||'Cálculo indisponível')}</small>${origin==='DERIVED_FROM_SNAPSHOT'?'<small>Calculado dos dados salvos</small>':''}`;
 }
+function outgoingCompany(){
+  return isOutgoingDifalCompany(S.clients.find(client=>client._id===S.company)?.code);
+}
 function selectedTaxCell(result,origin,direction,preview){
-  if(direction==='exit')return result?.reason==='OUTGOING_DISABLED'&&result.amountCents===0
+  if(direction==='exit'&&preview&&outgoingCompany())return '<span data-tax-cell-amount>A conferir após a leitura</span>';
+  if(direction==='exit'&&(preview||S.summary?.outgoingDifalEligible!==true||S.summary?.difal?.version!==DIFAL_OPT_IN_VERSION))return result?.reason==='OUTGOING_DISABLED'&&result.amountCents===0
     ? `<span data-tax-cell-amount>${money(0)}</span><small data-tax-cell-scope>Saída desativada, inclusive nas vendas interestaduais para CPF.</small>`
     : '<span data-tax-cell-amount>Indisponível</span><small data-tax-cell-scope>Atualize o relatório para conferir a regra atual de saída.</small>';
   const selection=reportTaxSelection(direction,preview),raw=sourceTaxCell(result,origin,direction);
@@ -129,7 +138,9 @@ function difalCell(result,origin,preview=false){return selectedTaxCell(result,or
 function anticipationCell(result,origin,preview=false){return selectedTaxCell(result,origin,'entry',preview);}
 function selectedTaxPanel(value,preview,origin,direction){
   const outgoing=direction==='exit',selection=reportTaxSelection(direction,preview),valid=outgoing?isDifalVersion(value?.version):isAnticipationVersion(value?.version);
-  if(outgoing){
+  if(outgoing&&preview&&outgoingCompany())
+    return '<section class="card purchase-difal" data-tax-direction="exit"><h2>DIFAL de saída</h2><p>O relatório concluído apresenta a estimativa das vendas de mercadorias para CPF de outra UF. A inclusão na DRE segue a escolha de cada regime.</p></section>';
+  if(outgoing&&(S.summary?.outgoingDifalEligible!==true||value?.version!==DIFAL_OPT_IN_VERSION)){
     const confirmed=valid&&value?.version===DIFAL_VERSION&&['amountCents','baseCents','eligibleLines','pendingLines'].every(key=>value[key]===0);
     return `<section class="card purchase-difal is-excluded" data-tax-selection="disabled" data-tax-direction="exit" data-tax-reason="${confirmed?'OUTGOING_DISABLED':'UNAVAILABLE'}" aria-label="DIFAL sobre vendas" aria-live="polite"><div><h2>DIFAL de saída</h2><strong class="purchase-money" data-difal-amount>${confirmed?money(0):'Indisponível'}</strong></div><div>${confirmed?'<p data-difal-empty role="status">Não possui DIFAL de saída. Cálculo de saída desativado nesta análise, inclusive nas vendas interestaduais para CPF.</p><p>As vendas permanecem integralmente na receita. A antecipação de compras segue sua configuração independente.</p>':'<p>Indisponível neste histórico. Não foi possível conferir o resumo pela regra atual de saída. Atualize a leitura do relatório.</p>'}</div></section>`;
   }

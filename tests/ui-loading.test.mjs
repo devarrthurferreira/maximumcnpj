@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {loadingMarkup} from '../public/ui-loading.js';
-import {includesEntry,captureEntryInclusions} from '../public/analysis-difal-inclusion.js';
+import {includesEntry,captureEntryInclusions,selectOutgoingDifal} from '../public/analysis-difal-inclusion.js';
 import {defaultDifalPolicy} from '../public/simulator-engine.js';
 globalThis.document={querySelector:()=>({})};
 const {renderDifalChoice}=await import('../public/analyses-view.js');
@@ -36,4 +36,15 @@ test('tela simplificada mantém uma opção por regime e não presume a escolha 
 });
 test('estilos de carregamento oferecem movimento reduzido',()=>{
   assert.match(readFileSync(new URL('../public/ui-loading.css',import.meta.url),'utf8'),/prefers-reduced-motion:reduce/);
+});
+
+test('Gerar e Não gerar saída não mudam os regimes de entrada nem ativam uma escolha antiga',()=>{
+  const legacy=defaultDifalPolicy();legacy.enabled.pure=false;legacy.operations.hybrid.exit=true;
+  const enabled=selectOutgoingDifal(legacy,['pure']);
+  assert.equal(enabled.outgoingChoice,'INCLUDE');assert.equal(enabled.operations.pure.exit,true);assert.equal(enabled.operations.hybrid.exit,false);
+  assert.equal(enabled.enabled.pure,false);assert.deepEqual(enabled.enabled,legacy.enabled);
+  const off=selectOutgoingDifal(enabled,[]);
+  assert.equal(off.outgoingChoice,'EXCLUDE');assert.equal(off.operations.pure.exit,false);
+  assert.equal(off.operations.hybrid.entry,true);assert.equal(legacy.outgoingChoice,undefined);
+  assert.throws(()=>selectOutgoingDifal(enabled,['actual']));
 });

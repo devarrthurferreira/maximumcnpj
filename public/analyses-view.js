@@ -8,7 +8,7 @@ import {renderSection22} from './simulator-extrato-view.js';
 import {renderRbt12Schedule} from './simulator-source-view.js';
 import {ACCOUNTING_FIELDS,normalizeAccountingMonth,accountingSummary,analysisGuidance,accountingSourceMonths,analysisPeriodFor,scopedAccountingMonths,usesFixedAnalysisPeriod} from './analyses-guidance.js';
 import {renderCommercialComposition} from './simulator-commercial-view.js';
-import {BRAZIL_UFS,normalizeUf} from './difal.js';
+import {BRAZIL_UFS,normalizeUf,isOutgoingDifalCompany} from './difal.js';
 import {assessAnalysisDifal} from './analysis-difal-assessment.js';
 import {documentDifalSummary} from './analysis-document-difal.js';
 import {renderFinancialAlerts} from './financial-alerts-view.js';
@@ -164,7 +164,7 @@ function renderDocumentDifal(summary,type) {
   return `<div class="analysis-document-difal${summary.state==='ready'?'':' is-pending'}" data-analysis-document-difal="${type}" data-difal-state="${summary.state}"${disabled?' data-difal-application-state="disabled"':''} role="status"><div class="analysis-document-difal-heading"><span>${esc(summary.label)}</span><strong data-analysis-document-difal-amount>${esc(amount)}</strong></div><small>${esc(summary.context)}</small>${summary.note?`<p${evidencePending?' data-difal-evidence-note':''}>${esc(evidencePending?difalEvidenceNote(summary):summary.note)}</p>`:''}</div>`;
 }
 
-export function renderFiscalReports({analysis,generation,canWrite,generationUnavailable=false,documentUploads={},documentIssuerUf,fiscalDraft,configDraft,fiscalDifalChoice}) {
+export function renderFiscalReports({analysis,generation,canWrite,generationUnavailable=false,documentUploads={},documentIssuerUf}) {
   const data=analysis.fiscal.data,company=generation&&generation._id===data.generationId&&!generationUnavailable?generation.companies?.find(item=>item.clientId===analysis.clientId):null;
   const slots=[['PURCHASES','Entradas','Compras e devoluções de venda.','purchase','purchaseJobId'],['SALES','Saídas','Vendas de mercadorias e serviços.','sales','salesJobId']];
   const issuerUf=normalizeUf(documentIssuerUf??analysis.company?.uf),needsDocument=slots.some(([,,,key])=>company?.[key]?.status!=='COMPLETED');
@@ -181,7 +181,7 @@ export function renderFiscalReports({analysis,generation,canWrite,generationUnav
     if(href&&job&&(complete||!canWrite))action=`<a class="analysis-button" href="${href}">${complete?'Conferir relatório':'Conferir leitura'} →</a>`;
     const repairs=Array.isArray(upload.repairs)?upload.repairs.length:Number(upload.repairs)||0;
     const difal=renderDocumentDifal(documentDifalSummary({job,type,jobId,clientId:analysis.clientId,generationId:data.generationId,
-      policy:(fiscalDraft||data).difalPolicy,regimeSelection:(configDraft||analysis.config).regimeSelection,choice:fiscalDifalChoice}),type);
+      companyCode:analysis.company?.code}),type);
     const details=`${canSelect&&!running?`<p class="analysis-document-hint">${job?.status==='UPLOADING'?'Selecione o mesmo arquivo para continuar.':'Arraste o arquivo ou selecione acima.'}<br>CSV, XLSX ou XLS · até ${SPREADSHEET_LIMIT_MIB} MiB e 80.000 linhas. Relatórios grandes podem levar mais tempo para leitura e processamento.</p>`:''}${type==='SALES'?'<p class="analysis-document-hint">No ICMS, a coluna D (Espécie) identifica as NFC-e como vendas internas, mesmo quando a UF do cliente é outra.</p>':''}${upload.progress?`<p class="analysis-document-progress" data-analysis-document-progress="${type}" role="status" aria-live="polite">${esc(upload.progress)}</p>`:''}${upload.error?`<p class="analysis-document-error" data-analysis-document-error="${type}" role="alert">${esc(upload.error)}</p>`:''}${repairs?`<p class="analysis-document-hint">${repairs} linha(s) alinhada(s) automaticamente, preservando os valores originais.</p>`:''}`;
     return `<article class="analysis-document analysis-document-inline${canSelect?' is-uploadable':''}${complete?' is-complete':''}${running?' is-loading':''}" data-analysis-document="${type}" ${canSelect?`data-analysis-document-drop="${type}"`:''} aria-busy="${running}"><span class="analysis-document-icon">${icon('report')}</span><div class="analysis-document-copy"><h3>${label}</h3><p>${description}</p>${fileName?`<p class="analysis-document-filename">${esc(fileName)}</p>`:''}${badge(state)}${difal}</div>${action?`<div class="analysis-document-actions">${action}</div>`:''}${details?`<div class="analysis-document-upload-details">${details}</div>`:''}</article>`;
   }).join('')}</div>${canWrite?`<details class="analysis-document-options"><summary>Outras opções dos documentos</summary><div class="analysis-actions"><button type="button" id="analysis-start-import">${generationUnavailable?'Preparar nova importação':data.generationId?'Substituir os relatórios fiscais':'Preparar importação de entradas e saídas'}</button></div><p class="analysis-note">A última DRE salva continua disponível até atualizar o resultado. Os relatórios importados permanecem disponíveis. Os relatórios conservam as opções de DIFAL desta importação; a simulação usa as escolhas atuais após concluir o Fiscal.</p></details>`:''}${company&&generation?._id===data.generationId&&!generationUnavailable?`<p class="analysis-document-history"><a href="/generations.html?${new URLSearchParams({id:data.generationId,analysis:analysis.id,client:analysis.clientId})}">Conferir todos os relatórios desta empresa →</a></p>`:''}</div>`;
@@ -241,13 +241,23 @@ export function renderDifalAssessment(assessment) {
     const note=item.note||item.context||'Estimativa dos documentos de janeiro a setembro.';
     const disabled=direction==='exit'&&(item.applicationState==='disabled'||item.state==='disabled');
     const evidencePending=disabled&&item.state!=='disabled';
-    const status=disabled?(item.applicationLabel||states.disabled):states[item.state]||states.unavailable;
+    const outgoingStates={available:'Saída identificada',none:'Sem saída elegível no relatório'};
+    const status=disabled?(item.applicationLabel||states.disabled):(direction==='exit'&&outgoingStates[item.state])||states[item.state]||states.unavailable;
     const explanation=disabled?`${evidencePending?`<p class="analysis-difal-source-note" data-difal-evidence-note>${esc(difalEvidenceNote({...item,note}))}</p>`:''}<details class="analysis-difal-rule"><summary>Entender a saída</summary><p>${esc(item.applicationNote||note)}</p></details>`:`<p class="analysis-difal-source-note">${esc(note)}</p>`;
-    return `<article class="analysis-difal-${direction}" data-difal-assessment="${direction}" data-difal-state="${esc(item.state)}"${disabled?' data-difal-application-state="disabled"':''}><div class="analysis-difal-result-heading"><h3>${direction==='entry'?'DIFAL de entrada':'DIFAL de saída'}</h3><strong>${item.state==='reading'?'<span class="max-loading-spinner" aria-hidden="true"></span>':''}${esc(status)}</strong></div>${item.amountCents!==null&&item.amountCents!==undefined?`<p data-difal-detected-amount>${money(item.amountCents/100)}</p>`:''}${item.eligibleLines!==null&&item.eligibleLines!==undefined&&direction==='entry'?`<p class="analysis-difal-base">${esc(item.eligibleLines)} operação(ões) elegível(is) · Base: ${money(item.baseCents/100)}</p>`:''}${explanation}</article>`;
+    return `<article class="analysis-difal-${direction}" data-difal-assessment="${direction}" data-difal-state="${esc(item.state)}"${disabled?' data-difal-application-state="disabled"':''}><div class="analysis-difal-result-heading"><h3>${direction==='entry'?'DIFAL de entrada':'DIFAL de saída'}</h3><strong>${item.state==='reading'?'<span class="max-loading-spinner" aria-hidden="true"></span>':''}${esc(status)}</strong></div>${item.amountCents!==null&&item.amountCents!==undefined?`<p data-difal-detected-amount>${money(item.amountCents/100)}</p>`:''}${item.eligibleLines!==null&&item.eligibleLines!==undefined&&!disabled?`<p class="analysis-difal-base">${esc(item.eligibleLines)} operação(ões) elegível(is) · Base: ${money(item.baseCents/100)}</p>`:''}${explanation}</article>`;
   }).join('')}</div>`;
 }
 
-export function renderDifalChoice(selection,policy,{prefix='analysis',choice,assessment,reading=false}={}) {
+function outgoingDifalOptions(selected,policy) {
+  const saved=policy?.outgoingChoice==='INCLUDE'?selected.filter(id=>policy?.operations?.[id]?.exit):[];
+  const options=[[],...selected.map(id=>[id]),...(selected.length===2?[selected]:[])];
+  return `<label for="analysis-outgoing-difal">DIFAL de saída na DRE<select id="analysis-outgoing-difal" data-outgoing-difal-choice aria-describedby="analysis-outgoing-difal-note">${options.map(ids=>{
+    const value=ids.join(','),label=ids.length?'Gerar no '+ids.map(id=>REGIME_LABELS[id]).join(' e no '):'Não gerar';
+    return `<option value="${esc(value)}" ${value===saved.join(',')?'selected':''}>${esc(label)}</option>`;
+  }).join('')}</select></label><p id="analysis-outgoing-difal-note" class="analysis-note">O relatório mostra a estimativa das vendas. Com Não gerar, a saída fica em R$ 0,00 na DRE.</p>`;
+}
+
+export function renderDifalChoice(selection,policy,{prefix='analysis',choice,assessment,reading=false,companyCode}={}) {
   const selected=resolveRegimeSelection(selection).selected.filter(id=>['pure','hybrid'].includes(id));
   if(!selected.length)return '';
   const decision=choice===undefined?(selected.some(id=>policy?.enabled?.[id])?'yes':'no'):choice;
@@ -261,6 +271,7 @@ export function renderDifalChoice(selection,policy,{prefix='analysis',choice,ass
     <fieldset class="analysis-difal-question" ${canChoose?'':'disabled hidden'} aria-describedby="${esc(prefix)}-difal-summary"><legend>Incluir este DIFAL de entrada na DRE?</legend><div class="analysis-difal-choice-options">${[['yes','Sim'],['no','Não']].map(([value,label])=>`<label for="${esc(prefix)}-difal-${value}"><input id="${esc(prefix)}-difal-${value}" type="radio" name="${esc(prefix)}-difal-choice" value="${value}" data-difal-choice="${value}" data-difal-context="${esc(prefix)}" ${decision===value?'checked':''}><span>${label}</span></label>`).join('')}</div></fieldset>
     <p class="analysis-difal-summary" id="${esc(prefix)}-difal-summary" role="status" aria-live="polite" ${canChoose?'':'hidden'}>${esc(difalChoiceSummary(selection,policy,choice))}</p>
     <details class="analysis-difal-details" id="${esc(prefix)}-difal-details" ${decision==='yes'&&canChoose?'open':'hidden'}><summary>Escolher regimes</summary>${difalOptions(selection,policy,prefix)}</details>
+    ${prefix==='analysis'&&isOutgoingDifalCompany(companyCode)?outgoingDifalOptions(selected,policy):''}
     ${prefix==='analysis'?`<div class="analysis-actions"><button type="button" id="analysis-difal-documents">Conferir relatórios</button><button type="button" id="analysis-difal-retry" ${reading?'disabled':''}>${reading?'Conferindo…':'Atualizar leitura'}</button></div>`:''}
   </section>`;
 }
@@ -305,7 +316,7 @@ function fiscalPanel(options) {
       ${wizardStep('rbt12','RBT12 / PGDAS-D · opcional','',extratoPanel({...options,draft}))}
       ${wizardStep('documents','Relatórios de entradas e saídas','Importe e confira somente as competências disponíveis entre janeiro e setembro.',`<div id="analysis-fiscal-period">${renderAnalysisPeriod(options,{compact:true})}</div><div id="analysis-fiscal-evidence">${renderFiscalEvidence(options)}</div><div id="analysis-fiscal-documents-view">${renderFiscalReports(options)}</div><div id="analysis-inline-rbt12-view">${renderInlineRbt12(options)}</div><div id="analysis-commercial-composition">${renderFiscalComposition(options)}</div>${tax}`)}
       ${wizardStep('cbs-ibs','Redução de CBS/IBS','Selecione a redução aplicável a esta empresa.',consumptionRate)}
-      ${wizardStep('difal','Conferir DIFAL','Veja a leitura e confirme o que entra na DRE.',`<div id="analysis-difal-view">${renderDifalChoice(analysis.config.regimeSelection,draft.difalPolicy,{choice:options.fiscalDifalChoice,assessment:assessAnalysisDifal(options)})||'<p class="analysis-note">Os regimes selecionados não utilizam a antecipação de entrada nesta análise.</p>'}</div>`)}
+      ${wizardStep('difal','Conferir DIFAL','Veja a leitura e confirme o que entra na DRE.',`<div id="analysis-difal-view">${renderDifalChoice(analysis.config.regimeSelection,draft.difalPolicy,{choice:options.fiscalDifalChoice,assessment:assessAnalysisDifal(options),companyCode:analysis.company?.code})||'<p class="analysis-note">Os regimes selecionados não utilizam a antecipação de entrada nesta análise.</p>'}</div>`)}
     </fieldset></div>${wizardFooter({canWrite,sector:'fiscal',analysisId:analysis.id,finalAction:canWrite?`<button type="submit" name="intent" value="complete" class="analysis-button" ${configDirty?'disabled':''}>Salvar e concluir</button><button type="submit" name="intent" value="generate" class="primary" ${configDirty?'disabled':''}>Salvar e gerar DRE</button>`:''})}</form>`;
   return wizardFrame('fiscal','Fiscal',analysis.company?.name||'Documentos e tributação.',form);
 }

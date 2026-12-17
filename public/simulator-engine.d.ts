@@ -25,7 +25,7 @@ export const DIFAL_POLICY_VERSION: 'DIFAL_SCENARIOS_V2';
 export type SimulationRegimeId = RegimeId;
 export type DifalOperations = {entry:boolean;exit:boolean};
 export type LegacyDifalPolicy = {version:'DIFAL_SCENARIOS_V1';enabled:Record<SimulationRegimeId,boolean>};
-export type CurrentDifalPolicy = {version:'DIFAL_SCENARIOS_V2';enabled:{pure:boolean;hybrid:boolean;presumed:false;actual:false};operations:Record<'pure'|'hybrid',DifalOperations>};
+export type CurrentDifalPolicy = {version:'DIFAL_SCENARIOS_V2';outgoingChoice?:'INCLUDE'|'EXCLUDE';enabled:{pure:boolean;hybrid:boolean;presumed:false;actual:false};operations:Record<'pure'|'hybrid',DifalOperations>};
 export type DifalPolicy = LegacyDifalPolicy | CurrentDifalPolicy;
 export type DifalApplication = {
   version:'DIFAL_SCENARIOS_V1'|'DIFAL_SCENARIOS_V2'; enabled:boolean; blocked:boolean;
@@ -39,7 +39,7 @@ export type DifalApplication = {
 export function defaultDifalPolicy(): CurrentDifalPolicy;
 export function parseDifalPolicy(value:unknown): DifalPolicy;
 export function upgradeDifalPolicy(value?:unknown): CurrentDifalPolicy;
-export function resolveDifalApplication(input:{policy?:DifalPolicy;regimeId:SimulationRegimeId;rbt12:number|null;icmsOutside?:boolean}): DifalApplication & {version:'DIFAL_SCENARIOS_V2';operations:DifalOperations};
+export function resolveDifalApplication(input:{policy?:DifalPolicy;regimeId:SimulationRegimeId;rbt12:number|null;icmsOutside?:boolean;outgoingDifalEligible?:boolean}): DifalApplication & {version:'DIFAL_SCENARIOS_V2';operations:DifalOperations};
 export const CALCULATOR_SOURCE_COMMIT: string;
 export const TAX_SOURCES: ReadonlyArray<{label: string; url: string}>;
 export const FINANCIAL_VALUE_FIELDS: readonly ('financialExpenses'|'financialIncome')[];

@@ -1,4 +1,12 @@
-# Maximum CNPJ · v0.77.3
+# Maximum CNPJ · v0.77.4
+
+## DIFAL de saída por escolha da empresa 856
+
+Na etapa Fiscal da análise da empresa de código 856, **Gerar** permite selecionar Simples Puro, Híbrido ou ambos. A estimativa gerencial usa 10% do valor líquido de cada venda elegível de mercadoria para CPF de outra UF, com arredondamento por lançamento e soma por competência. As linhas sem UF suficiente para decidir a incidência aparecem como pendentes. O percentual é uma premissa da simulação.
+
+**Não gerar** e a ausência de escolha explícita mantêm a saída em R$ 0,00. A decisão sobre o DIFAL de entrada é independente. As outras empresas continuam com a saída desativada. A leitura da estimativa não publica uma DRE. Para substituir o resultado corrente, confira as competências e os regimes antes de confirmar **Atualizar e salvar DRE**.
+
+## v0.77.3
 
 ## ISS no Lucro Presumido e no Lucro Real
 

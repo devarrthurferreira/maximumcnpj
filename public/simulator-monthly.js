@@ -1,5 +1,5 @@
 import {assessQuarterlyIncomeTaxes,JAN_SEP_INCOME_TAX_METHOD,presumedActivityCoefficient,PRESUMED_COEFFICIENT_FORMULA,PRESUMED_EXCESS_FORMULA,PRESUMED_INCREASE_FORMULA} from './simulator-income-tax.js';
-import {REPORT_GROUPS} from './simulator-projection.js';
+import {REPORT_GROUPS,projectDifal} from './simulator-projection.js';
 import {calculateSimulation, draftToInput, DEFAULT_RATES, REGULAR_ISS_POLICY_VERSION, postedTaxes, SIMULATION_VALUE_FIELDS, REVENUE_CONTEXT_VERSION, SIMPLES_DIAGNOSTIC_VERSION, RENTAL_ISS_POLICY_VERSION} from './simulator-engine.js';
 import {regularIssRounding} from './simulator-cbs-ibs.js';
 import {sumPosted} from './simulator-decimal.js';
@@ -127,6 +127,19 @@ export function monthlyProjection(reports){
 }
 export function monthlyDifal(reports,sourceJobId){
   monthlyProjection(reports);
+  if(reports.some(row=>row.outgoingDifalEligible===true)){
+    const months=reports.map(row=>{
+      check(row.outgoingDifalEligible===true&&row.difal?.version==='DIFAL_ESTIMATE_V7',
+        'Confira a origem do DIFAL de saída da Metalum em todas as competências.');
+      projectDifal(row.difal,1,sourceJobId,true);
+      return {...row.difal,sourceMonth:row.sourceMonth,month:row.month};
+    });
+    const totals=Object.fromEntries(['amountCents','baseCents','eligibleLines','pendingLines'].map(key=>[key,sum(months.map(row=>row[key]))]));
+    check(Object.values(totals).every(Number.isSafeInteger),'Total do DIFAL de saída acima do limite seguro.');
+    return {version:'DIFAL_MONTHS_V1',sourceJobId,sourceVersion:'DIFAL_ESTIMATE_V7',outgoingDifalEligible:true,
+      outgoingDisabled:false,sourceAmountCents:totals.amountCents,sourceBaseCents:totals.baseCents,annualCents:totals.amountCents,
+      ratePercent:10,issuerUf:months[0].issuerUf,reportMonths:months.length,eligibleLines:totals.eligibleLines,pendingLines:totals.pendingLines,months};
+  }
   return {version:'DIFAL_MONTHS_V1',sourceJobId,sourceVersion:'DIFAL_ESTIMATE_V6',outgoingDisabled:true,sourceAmountCents:0,sourceBaseCents:0,
     annualCents:0,ratePercent:10,issuerUf:reports[0].difal?.issuerUf||'',reportMonths:reports.length,eligibleLines:0,pendingLines:0,
     months:reports.map(row=>({sourceMonth:row.sourceMonth,month:row.month,version:'DIFAL_ESTIMATE_V6',ratePercent:10,
@@ -208,8 +221,10 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
   const issRounding=analysisPeriod?regularIssRounding(taxableServices,DEFAULT_RATES.iss):null;
   const monthlyResults=prepared.map(({row,index,groups,values})=>{
     const rentalCents=row.issExemptRentalCents??0;
-    const d={...draft,...(rentalCents?{issExemptRentalRevenue:rentalCents/100}:{}),...(rbt12Schedule?{rbt12:rbt12Schedule.rows[index].rbt12Cents===null?null:rbt12Schedule.rows[index].rbt12Cents/100}:{}),values},difal={version:'DIFAL_DRE_V1',monthlyCents:0,annualCents:0,
-      sourceAmountCents:0,reportMonths:1,pendingLines:0};
+    const d={...draft,...(rentalCents?{issExemptRentalRevenue:rentalCents/100}:{}),...(rbt12Schedule?{rbt12:rbt12Schedule.rows[index].rbt12Cents===null?null:rbt12Schedule.rows[index].rbt12Cents/100}:{}),values};
+    const sale=difalProjection.months[index];
+    const difal={version:'DIFAL_DRE_V1',sourceVersion:difalProjection.sourceVersion,outgoingDifalEligible:difalProjection.outgoingDifalEligible===true,
+      monthlyCents:sale.amountCents,annualCents:sale.amountCents*12,sourceAmountCents:sale.amountCents,reportMonths:1,pendingLines:sale.pendingLines};
     const anticipation=row.anticipation?{version:'ICMS_ANTICIPATION_DRE_V1',monthlyCents:row.anticipation.amountCents,annualCents:row.anticipation.amountCents*12,
       sourceAmountCents:row.anticipation.amountCents,sourceBaseCents:row.anticipation.baseCents,reportMonths:1,pendingLines:row.anticipation.pendingLines}:null;
     const raw=calculateSimulation(d,difal,anticipation,revenueContext,row.icmsOperations??null,issRounding?.[index]??0),engineInput=draftToInput(d,difal,anticipation,revenueContext,row.icmsOperations??null);
@@ -314,7 +329,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     const choices=regime.difalApplication.months;
     const simple=['pure','hybrid'].includes(regime.id),operations=regime.difalApplication.operations;
     memory.push({id:`difal.option.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Opção de DIFAL do cenário',formula:'Escolha somente no Simples Puro e Híbrido, preservada em todas as competências; bloqueios automáticos são avaliados por mês.',value:!simple?'Não aplicável':regime.difalApplication.enabled?'Incluir':'Excluir',unit:'text'},
-      {id:`difal.operations.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Operações de DIFAL selecionadas',formula:'A seleção controla a antecipação das compras; o DIFAL de saída permanece desativado e a origem é preservada.',value:!simple?'Não aplicável':['entry','exit'].filter(operation=>operations[operation]).map(operation=>operation==='entry'?'Entrada':'Saída').join(' e ')||'Nenhuma',unit:'text'},
+      {id:`difal.operations.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Operações de DIFAL selecionadas',formula:first.outgoingDifalDisabled?'A seleção controla a antecipação das compras; o DIFAL de saída permanece desativado e a origem é preservada.':'A seleção controla as operações aplicadas a cada cenário e preserva a origem.',value:!simple?'Não aplicável':['entry','exit'].filter(operation=>operations[operation]).map(operation=>operation==='entry'?'Entrada':'Saída').join(' e ')||'Nenhuma',unit:'text'},
       {id:`difal.status.${regime.id}`,section:`DIFAL · ${regime.name}`,label:'Aplicação por competência',formula:'Cada mês usa sua RBT12 e conserva o motivo de inclusão, exclusão ou bloqueio.',value:choices.map(item=>`${item.sourceMonth}: ${item.message}`).join(' '),unit:'text'});
   }
   const warningGroups=new Map();
@@ -347,7 +362,7 @@ export function calculateMonthlySimulation(draft,reports,monthlyInputs,sourceJob
     const nfceBase=reports.reduce((total,row)=>total+row.salesSpecies.nfceBaseCents,0);
     memory.push({id:'icms.nfceSales',section:'Apuração de ICMS',label:'Vendas NFC-e classificadas como internas',formula:`${nfceLines} linha(s) identificada(s) pela espécie na coluna D. A UF original do destinatário é preservada; no ICMS, a venda usa a UF da empresa.`,value:nfceBase/100,unit:'currency'});
   }
-  warnings.push({code:'actual-months',severity:'info',title:'Valores por competência',detail:`Compras, vendas e serviços seguem cada mês da coluna H.${hasSimples?` O DIFAL de saída permanece desativado. A antecipação das compras respeita as opções de cada regime. ${rbt12Schedule?'As janelas completas seguem a regra da competência de origem. A comparação sinaliza as estimativas com histórico parcial.':first.rbt12Source==='NOT_PROVIDED'?'RBT12 não informada; os cenários do Simples permanecem sem cálculo confirmado.':'RBT12 fixa informada para o cenário.'}`:''} ${analysisPeriod?'O consolidado é a soma efetiva de janeiro a setembro. Outubro a dezembro permanecem fora do cálculo; a referência de RBT12 usa seu próprio período legal.':'Total anual é a soma dos meses importados. Meses fora do período não têm dados.'} Não há compensação automática de créditos entre competências.`});
+  warnings.push({code:'actual-months',severity:'info',title:'Valores por competência',detail:`Compras, vendas e serviços seguem cada mês da coluna H.${hasSimples?` ${first.outgoingDifalDisabled?'O DIFAL de saída permanece desativado.':'A estimativa de saída segue as vendas elegíveis de cada competência.'} A antecipação das compras respeita as opções de cada regime. ${rbt12Schedule?'As janelas completas seguem a regra da competência de origem. A comparação sinaliza as estimativas com histórico parcial.':first.rbt12Source==='NOT_PROVIDED'?'RBT12 não informada; os cenários do Simples permanecem sem cálculo confirmado.':'RBT12 fixa informada para o cenário.'}`:''} ${analysisPeriod?'O consolidado é a soma efetiva de janeiro a setembro. Outubro a dezembro permanecem fora do cálculo; a referência de RBT12 usa seu próprio período legal.':'Total anual é a soma dos meses importados. Meses fora do período não têm dados.'} Não há compensação automática de créditos entre competências.`});
   if(analysisPeriod)warnings.push({code:'monthly-model-scope',severity:'info',title:'IRPJ e CSLL acumulados de janeiro a setembro',
     detail:'Simulação gerencial. Cada mês registra a variação da provisão acumulada. O limite do adicional é de R$ 20.000 por competência incluída. O Lucro Real usa o resultado acumulado positivo, sem ajustes fiscais ou estoques. Confira a apuração fiscal separadamente.'});
   else warnings.push({code:'monthly-model-scope',severity:'info',title:'Escopo do cálculo por competência',detail:'IRPJ e CSLL acumulam as bases do trimestre; a DRE mensal reconhece a diferença da provisão, inclusive reversões. O limite do adicional é R$ 60.000 por trimestre, sem redução por meses ausentes. Compras/CMV simplificam o custo; o Lucro Real é gerencial, sem estoques, ajustes fiscais ou compensação de prejuízos. Fechamentos incompletos permanecem pendentes.'});

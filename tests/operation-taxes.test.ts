@@ -5,7 +5,7 @@ import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {OPERATION_CATALOG_GROUPS} from '../src/operation-catalog.ts';
-import {calculateDifal,summarizeDifal,DIFAL_VERSION,DIFAL_CPF_ONLY_VERSION,DIFAL_CPF_CNPJ_VERSION,DIFAL_CATALOG_VERSION} from '../src/difal.ts';
+import {calculateDifal,summarizeDifal,DIFAL_VERSION,DIFAL_OPT_IN_VERSION,outgoingDifalReferenceVersion,DIFAL_CPF_ONLY_VERSION,DIFAL_CPF_CNPJ_VERSION,DIFAL_CATALOG_VERSION} from '../src/difal.ts';
 import {calculateAnticipation,summarizeAnticipation,ANTICIPATION_VERSION,ANTICIPATION_SERVICE_EXCLUSION_VERSION,ANTICIPATION_CPF_CNPJ_VERSION,ANTICIPATION_PREVIOUS_VERSION,ANTICIPATION_LEGACY_VERSION} from '../src/icms-anticipation.ts';
 
 const sale={totalCents:100_005,document:'12345678901',issuerUf:'MG',recipientUf:'SP'};
@@ -21,6 +21,20 @@ test('DIFAL V5 usa catálogo VENDA e UF real; e preserva regras V1/V2/V3/V4',()=
   assert.equal(historicalDifal({...sale,natureCode:'6102',recipientUf:'MG'}).reason,'SAME_UF');
   assert.equal(historicalDifal({...sale,natureCode:'6102',document:'12345678000199'}).reason,'NOT_CPF');
   assert.equal(summarizeDifal([{...sale,natureCode:'6102',recipientUf:''}],'MG',DIFAL_CPF_ONLY_VERSION).pendingLines,1);
+});
+test('referência exclusiva da empresa 856 conserva V6 e apura por venda interestadual a CPF',()=>{
+  for(const code of ['856',856])assert.equal(outgoingDifalReferenceVersion(code),DIFAL_OPT_IN_VERSION);
+  for(const code of [undefined,null,'0856','856 - METALUM','857'])assert.equal(outgoingDifalReferenceVersion(code),DIFAL_VERSION);
+  const row={...sale,natureCode:'6.108.001',totalCents:15_005};
+  assert.equal(calculateDifal(row).reason,'OUTGOING_DISABLED');
+  assert.deepEqual(calculateDifal(row,DIFAL_OPT_IN_VERSION),{eligible:true,baseCents:15_005,amountCents:1501,reason:'ELIGIBLE'});
+  for(const exception of [{recipientUf:'MG'},{document:'11222333000181'},{documentSpecies:'NFC-e'},
+    ...['9000','6202','6949','5551.001','6551','6353','5933'].map(natureCode=>({natureCode}))]){
+    assert.equal(calculateDifal({...row,...exception},DIFAL_OPT_IN_VERSION).eligible,false);
+  }
+  const data=[row,row,{...row,recipientUf:''}];
+  assert.deepEqual(summarizeDifal(data,'MG',DIFAL_OPT_IN_VERSION),{version:DIFAL_OPT_IN_VERSION,ratePercent:10,issuerUf:'MG',
+    eligibleLines:2,baseCents:30_010,amountCents:3002,pendingLines:1});
 });
 test('antecipação V5 usa somente COMPRAS, 7,32% por linha e pendências explícitas',()=>{
   const purchase={...sale,document:'11222333000181'};

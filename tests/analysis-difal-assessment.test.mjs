@@ -140,3 +140,23 @@ test('contrato fiscal valida a decisão, sem aceitar texto arbitrário ou prefer
 test('Fiscal confere documentos antes de perguntar sobre inclusão',()=>{
  assert.deepEqual(WIZARD_STEPS.fiscal.map(step=>step.id),['regimes','rbt12','documents','cbs-ibs','difal']);
 });
+
+test('a 856 mostra a estimativa de saída e oferece geração explícita por regime, independente da entrada',()=>{
+ const f=fixture();f.analysis.company={code:'856'};
+ const job=f.generation.companies[0].sales;
+ job.currentDifalEligible=true;
+ job.currentDifalPeriod={version:'JAN_SEP_V1',sourceYear:2025,complete:true,includedMonths:['2025-01']};
+ job.currentDifal={version:'DIFAL_ESTIMATE_V7',issuerUf:'MG',ratePercent:10,amountCents:1000,baseCents:10000,eligibleLines:1,pendingLines:0};
+ const assessment=assessAnalysisDifal(f),policy=defaultDifalPolicy();
+ assert.equal(assessment.exit.state,'available');assert.equal(assessment.exit.amountCents,1000);
+ // Older direction flags have no effect without an explicit outgoing choice.
+ policy.operations.hybrid.exit=true;
+ const initial=renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'856'});
+ assert.match(initial,/<option value="" selected>Não gerar/);
+ assert.match(initial,/Saída identificada/);assert.match(initial,/10,00/);
+ policy.outgoingChoice='INCLUDE';
+ const saved=renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'856'});
+ assert.match(saved,/<option value="hybrid" selected>Gerar no Simples híbrido/i);
+ assert.match(saved,/value="no"[^>]*checked/);
+ assert.doesNotMatch(renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'857'}),/data-outgoing-difal-choice/);
+});

@@ -1,4 +1,5 @@
 import {ISSUANCE_POLICY} from './issuance-purchases.ts';
+import {checkOutgoingDifalScope} from './analysis-contract.ts';
 import { collection, scope, audit } from './store.ts';
 import type { Doc } from './store.ts';
 import {presumedTaxChange} from './simulation-model-upgrade.ts';
@@ -287,6 +288,10 @@ async function createSimulationSnapshot(actor: LookupActor, input: unknown, repr
   const draft: SimulationDraft = {...submittedDraft,
     ...(submittedDraft.regimeSelection?{regimeSelection:issuedSelection(submittedDraft.regimeSelection)}:{}),
     difalPolicy: upgradeDifalPolicy(submittedDraft.difalPolicy ?? source.difalPolicy)};
+  checkOutgoingDifalScope(draft.difalPolicy,source.company.code);
+  if(draft.difalPolicy?.version==='DIFAL_SCENARIOS_V2' && draft.difalPolicy.outgoingChoice==='INCLUDE')
+    need(source.outgoingDifalEligible===true && source.monthlyReports?.length && source.monthlyReports.every(row=>row.outgoingDifalEligible),
+      'Confira a estimativa de saída vinculada à empresa antes de gerar a DRE.',409,'DIFAL_SOURCE_MISSING');
   if (source.periodBasis === 'COLUMN_H') {
     need(source.reportMonths === reportMonths && source.period && reportMonths === source.period.months,
       'O período da simulação deve corresponder ao intervalo identificado na coluna H dos relatórios.', 409, 'SIMULATION_PERIOD');

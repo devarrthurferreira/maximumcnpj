@@ -20,9 +20,9 @@ async function api(request:APIRequestContext,baseURL:string,method:string,path:s
   const response=await request.fetch(path,{method,...(data===undefined?{}:{data}),headers:{Origin:new URL(baseURL).origin}});
   expect(response.ok(),path+': '+await response.text()).toBe(true);return response.json();
 }
-async function fresh(request:APIRequestContext,baseURL:string,account:any){
+async function fresh(request:APIRequestContext,baseURL:string,account:any,companyCode?:string){
   await api(request,baseURL,'POST','/api/auth/login',{email:account.email,password:account.password});
-  const code=String(Number.parseInt(randomUUID().replaceAll('-','').slice(0,11),16));
+  const code=companyCode??String(Number.parseInt(randomUUID().replaceAll('-','').slice(0,11),16));
   const company=(await api(request,baseURL,'POST','/api/v4/clients/import',{rows:[{code,name:'Conferência sintética '+code,uf:'MG'}]})).items[0];
   return (await api(request,baseURL,'POST','/api/v4/analyses',{clientId:company.id,year:2027,regimeSelection:{version:'REGIME_SELECTION_V1',selected:['pure','hybrid']},difalChoice:null})).analysis;
 }
@@ -78,9 +78,53 @@ test('DIFAL pela leitura: valor antes da escolha, Não persistido e atualizaçã
   const after=(await api(page.request,baseURL!,'GET',`/api/v4/analyses/${analysis.id}?summary=1`)).analysis.fiscal;
   expect(after).toEqual(before);await expect(page.locator('#analysis-difal-no')).toBeChecked();
   await expect(page.locator('[data-analysis-difal-operation="exit"]')).toHaveCount(0);
+  await expect(page.locator('#analysis-outgoing-difal')).toHaveCount(0);
   await page.screenshot({path:info.outputPath('difal-detected-before-choice.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:info.outputPath('difal-detected-mobile.png'),fullPage:true});
   await expect(page.locator('#analysis-wizard')).toBeVisible();
+});
+
+test('856 separa a estimativa da venda e a escolha de gerar saída, inclusive após reabrir',async({page,baseURL,account})=>{
+  const initial=await fresh(page.request,baseURL!,account,'856');
+  const analysis=await reports(page.request,baseURL!,initial);
+  const path=`/api/v4/analyses/${analysis.id}`;
+  await api(page.request,baseURL!,'PATCH',path+'/accounting',{
+    expectedSectorRevision:analysis.accounting.revision,expectedConfigRevision:analysis.config.revision,complete:true,
+    data:{months:Array.from({length:9},(_,i)=>({sourceMonth:`2025-0${i+1}`,salariesCents:0,benefitsCents:0,
+      rentCents:0,cardExpensesCents:0,adminExpensesCents:0,financialExpensesCents:0,financialIncomeCents:0}))}
+  });
+  await api(page.request,baseURL!,'PATCH',path+'/fiscal',{
+    expectedSectorRevision:analysis.fiscal.revision,expectedConfigRevision:analysis.config.revision,complete:false,
+    data:{...analysis.fiscal.data,rbt12Source:'MANUAL',rbt12:100000,rbt12ManualConfirmed:true}
+  });
+  await page.goto(url(analysis.id));
+  const outgoing=page.locator('#analysis-outgoing-difal');
+  const estimate=detected(page,'exit').locator('[data-difal-detected-amount]');
+  await expect(estimate).toHaveText('R$ 200,00');
+  await expect(outgoing).toHaveValue('');
+  await page.locator('#analysis-difal-no').check();
+  for(const selected of [['hybrid'],['pure'],['pure','hybrid'],[]]){
+    await outgoing.selectOption(selected.join(','));
+    const saving=page.waitForResponse(response=>response.request().method()==='PATCH'&&new URL(response.url()).pathname===path+'/fiscal');
+    await page.locator('button[value="complete"]').click();
+    const response=await saving;
+    expect(response.ok(),await response.text()).toBe(true);
+    await page.reload();
+    await expect(outgoing).toHaveValue(selected.join(','));
+    await expect(estimate).toHaveText('R$ 200,00');
+    await expect(page.locator('#analysis-difal-no')).toBeChecked();
+    const current=(await api(page.request,baseURL!,'GET',path+'?summary=1')).analysis;
+    expect(current.fiscal.data.difalPolicy).toMatchObject({
+      outgoingChoice:selected.length?'INCLUDE':'EXCLUDE',
+      operations:{pure:{exit:selected.includes('pure')},hybrid:{exit:selected.includes('hybrid')}}
+    });
+    const {simulation}=await api(page.request,baseURL!,'POST',path+'/generate',{
+      requestId:randomUUID(),expectedRevision:current.revision
+    });
+    expect(simulation.source.sales.difal.amountCents).toBe(20000);
+    const amounts=Object.fromEntries(simulation.result.regimes.map((r:any)=>[r.id,r.dre.difal]));
+    expect(amounts).toMatchObject({pure:selected.includes('pure')?-200:0,hybrid:selected.includes('hybrid')?-200:0});
+  }
 });
 
 test('DIFAL pela leitura: CPF excluído confirma zero sem selecionar Não pelo usuário',async({page,baseURL,account})=>{

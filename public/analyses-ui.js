@@ -1,12 +1,12 @@
 import {loadingMarkup,createLoadingScreen} from './ui-loading.js';
-import {includesEntry,captureEntryInclusions} from './analysis-difal-inclusion.js';
+import {includesEntry,captureEntryInclusions,selectOutgoingDifal} from './analysis-difal-inclusion.js';
 import {assessAnalysisDifal,savedDifalChoice} from './analysis-difal-assessment.js';
 import {loadDocumentDifal} from './analysis-document-difal.js';
 import {mountNavigation} from './navigation.js';
 import {analysisRequest} from './analyses-api.js';
 import {readFiscalDocument,uploadFiscalDocument} from './analysis-document-upload.js';
 import {isReadyToFinalize} from './purchase-finalization.js';
-import {normalizeUf} from './difal.js';
+import {normalizeUf,isOutgoingDifalCompany} from './difal.js';
 import {defaultRegimeSelection,parseRegimeSelection,requiresSimplesReference,REGIME_SELECTION_VERSION} from './regime-selection.js';
 import {defaultDifalPolicy,parseDifalPolicy} from './simulator-engine.js';
 import {buildRbt12Schedule,buildSimulationRbt12Schedule} from './simulator-rbt12.js';
@@ -438,7 +438,9 @@ function difalChoice(policy,selection) {return selectedDifalRegimes(selection).s
 function captureDifalPolicy(prefix,base) {
   const panel=$('#'+prefix+'-difal-panel');
   let policy=clone(base||defaultDifalPolicy());
-  for(const id of ['pure','hybrid'])policy.operations[id].exit=false;
+  if(prefix!=='analysis'||!isOutgoingDifalCompany(S.analysis?.company?.code)){
+    for(const id of ['pure','hybrid'])policy.operations[id].exit=false;
+  }
   if(!panel)return parseDifalPolicy(policy);
   policy=captureEntryInclusions(policy,[...panel.querySelectorAll('[data-difal-include]')].map(input=>[input.dataset.difalInclude,input.checked]));
   return parseDifalPolicy(policy);
@@ -510,7 +512,7 @@ function validateDifalChoice(prefix,selection,policy,{required=false}={}) {
   if(difalChoice(policy,selection)==='yes'&&!selectedDifalRegimes(selection).some(id=>policy.enabled[id]&&policy.operations[id].entry)){
     const details=$('#'+prefix+'-difal-details');if(details){details.hidden=false;details.open=true;}
     const field=$('#'+prefix+'-difal-panel [data-analysis-difal-operation]:not(:disabled)');revealWizardField(field);field?.focus();
-    throw new Error('Escolha entrada para incluir a antecipação de compras, ou marque Não para gerar sem DIFAL. A saída permanece zerada.');
+    throw new Error('Escolha entrada para incluir a antecipação de compras, ou marque Não para excluir a entrada.');
   }
 }
 function bindCompanyResults() {
@@ -677,7 +679,7 @@ function readGenerationDifal(record,generation,{force=false}={}) {
     generation?._id===record.fiscal.data.generationId&&difalCacheScope()===cacheScope;
   if(!active())return;
   // Run only when adopting a generation or a completed upload, never from rendering.
-  void loadDocumentDifal(generation,{clientId:record.clientId,request:analysisRequest,force,cacheScope,onUpdate:()=>{
+  void loadDocumentDifal(generation,{clientId:record.clientId,companyCode:record.company?.code,request:analysisRequest,force,cacheScope,onUpdate:()=>{
     if(active())refreshEvidence();
   }});
 }
@@ -1136,7 +1138,7 @@ function refreshDifalAssessment() {
   const assessment=assessAnalysisDifal(detailOptions());
   const reading=S.metadataState==='loading'||Object.values(assessment).some(item=>item.state==='reading');
   host.innerHTML=renderDifalChoice(S.analysis.config.regimeSelection,S.fiscalDraft.difalPolicy,
-    {choice:S.fiscalDifalChoice,assessment,reading})||'<p>Os regimes selecionados não utilizam antecipação de entrada.</p>';
+    {choice:S.fiscalDifalChoice,assessment,reading,companyCode:S.analysis.company?.code})||'<p>Os regimes selecionados não utilizam antecipação de entrada.</p>';
   refreshDifalControls('analysis',S.fiscalDraft.difalPolicy,S.analysis.config.regimeSelection,S.fiscalDifalChoice);
   if(open&&$('#analysis-difal-details')&&!$('#analysis-difal-details').hidden)$('#analysis-difal-details').open=true;
   const documents=$('#analysis-difal-documents');if(documents)documents.onclick=()=>setWizardStep('documents');
@@ -1158,6 +1160,9 @@ function bindFiscal() {
   refreshDifalControls('analysis',S.fiscalDraft.difalPolicy,S.analysis.config.regimeSelection,S.fiscalDifalChoice===undefined?difalChoice(S.fiscalDraft.difalPolicy,S.analysis.config.regimeSelection):S.fiscalDifalChoice);
   $('#analysis-fiscal-form').oninput=event=>{
     if(event.target.name==='regime'||event.target.id==='analysis-fiscal-year'){markDirty('config');return;}
+    if(event.target.matches('[data-outgoing-difal-choice]')&&isOutgoingDifalCompany(S.analysis.company?.code)){
+      S.fiscalDraft.difalPolicy=selectOutgoingDifal(S.fiscalDraft.difalPolicy,event.target.value?event.target.value.split(','):[]);
+    }
     if(event.target.matches('[data-difal-choice],[data-analysis-difal-enabled],[data-analysis-difal-operation]'))changeDifal('analysis',event.target);
     markDirty('fiscal');
     if(event.target.id==='analysis-rbt12'&&$('#analysis-rbt12-confirm'))$('#analysis-rbt12-confirm').checked=false;

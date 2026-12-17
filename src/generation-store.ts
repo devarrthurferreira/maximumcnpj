@@ -35,6 +35,7 @@ function companyDifalPolicies(value: unknown, clientIds: string[]) {
     'Informe a empresa e as opções de DIFAL, sem campos adicionais.');
     const clientId = uuid(entry.clientId);
     need(clientIds.includes(clientId) && !policies.has(clientId), 'As opções de DIFAL devem corresponder a uma única empresa selecionada.');
+    need(!Object.hasOwn(entry.difalPolicy||{},'outgoingChoice'),'Escolha gerar o DIFAL de saída na análise ou no simulador da empresa.');
     try { policies.set(clientId, parseDifalPolicy(entry.difalPolicy)); }
     catch (error) { throw new AppError(400, 'VALIDATION', error instanceof Error ? error.message : 'Opções de DIFAL inválidas.'); }
   }

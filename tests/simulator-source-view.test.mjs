@@ -270,6 +270,33 @@ test('saída desativada independe de UF, CPF, estimativa antiga ou falta de esti
   }
 });
 
+test('saída opcional usa a fonte da empresa e o aceite de cada regime independentemente da entrada',()=>{
+  const policy=defaultDifalPolicy(),reports=difalReports();
+  for(const report of reports){
+    report.outgoingDifalEligible=true;
+    report.difal.version='DIFAL_ESTIMATE_V7';
+  }
+  policy.enabled.pure=false;
+  policy.operations.pure.exit=true;
+  const view=()=>sourceView('exit',policy,reports,{outgoingDifalEligible:true});
+  const totals=()=>view().values.map(row=>row.total);
+  assert.deepEqual(totals(),[0,0],'uma opção de direção antiga não autoriza gerar');
+  policy.outgoingChoice='INCLUDE';
+  assert.deepEqual(totals(),[300,0]);
+  assert.deepEqual(difalDirectionSelection(policy,'exit').regimeIds,['pure']);
+  assert.deepEqual(sourceView('entry',policy,reports).values.map(row=>row.total),[0,109.8]);
+  assert.deepEqual(sourceView('exit',policy,reports).values.map(row=>row.total),[0,0],'outra empresa permanece sem saída');
+  const html=renderDifalAppliedSource({view:view()});
+  assert.match(html,/300,00/);assert.doesNotMatch(html,/data-difal-disabled/);
+  assert(sourceView('exit',policy,reports,{outgoingDifalEligible:true,icmsOutside:true}).values.every(row=>row.total===0));
+  reports[1].difal={...reports[1].difal,eligibleLines:0,amountCents:0,pendingLines:1};
+  assert.equal(totals()[0],null,'uma UF ausente não vira zero confirmado');
+  reports[1].difal.version='DIFAL_ESTIMATE_V6';
+  assert.equal(totals()[0],null,'a origem desativada não confirma a estimativa');
+  policy.outgoingChoice='EXCLUDE';
+  assert.deepEqual(totals(),[0,0]);
+});
+
 test('histórico real 1.17 mantém saída positiva; marcador de versão nova só explica células capturadas zeradas',()=>{
   const historical=legacyOutgoingDreFixture(),before=structuredClone(historical),policy=defaultDifalPolicy();
   const old=sourceView('exit',policy,[],{snapshot:historical});

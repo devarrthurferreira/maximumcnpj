@@ -1,10 +1,10 @@
 import {buildAnalysisPeriod,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 import {MongoNetworkError,MongoOperationTimeoutError,MongoServerError,MongoServerSelectionError} from 'mongodb';
 import {isStorageQuotaError} from './mongo-connections.ts';
-import {reportDifalPolicy} from './report-difal-policy.ts';
+import {reportDifalContext} from './report-difal-policy.ts';
 import {reportRevenueReconciliation, generationRevenueReconciliation} from './report-revenue.ts';
 import {ANTICIPATION_VERSION,ANTICIPATION_RATE_PERCENT,calculateAnticipation,isAnticipationVersion,summarizeAnticipation,type AnticipationSummary,type AnticipationOrigin} from './icms-anticipation.ts';
-import { calculateDifal, salesOperation, normalizeUf, summarizeDifal, DIFAL_VERSION, DIFAL_RATE_PERCENT, isDifalVersion, type DifalSummary, type DifalOrigin } from './difal.ts';
+import { calculateDifal, salesOperation, normalizeUf, summarizeDifal, DIFAL_VERSION, DIFAL_OPT_IN_VERSION, outgoingDifalReferenceVersion, DIFAL_RATE_PERCENT, isDifalVersion, type DifalSummary, type DifalOrigin } from './difal.ts';
 import {OPERATION_CATALOG_VERSION, normalizeOperationNature, classifyOperationNature, isRental9005002} from './operation-catalog.ts';
 import { PURCHASE_SELECTION_VERSION, selectPurchaseLine, summarizePurchaseSelection, type PurchaseSelectionSummary } from './purchase-selection.ts';
 import { normalizeCnpj, safeCell } from './domain.ts';
@@ -65,7 +65,7 @@ function validateOperationSnapshot(job: Doc, rows: Record<string,any>[], allowMi
   'Natureza ou classificação divergente do snapshot. Emissão bloqueada.',409,'OPERATION_SNAPSHOT');
 }
 /** Recompute from source fields and compare every persisted estimate before exposing it. */
-async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false,sourceRows?:Record<string,any>[]):Promise<{difal:DifalSummary|null;difalOrigin:DifalOrigin;anticipation:AnticipationSummary|null;anticipationOrigin:AnticipationOrigin}> {
+async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false,sourceRows?:Record<string,any>[],resolvedClientCode?:unknown):Promise<{difal:DifalSummary|null;difalOrigin:DifalOrigin;anticipation:AnticipationSummary|null;anticipationOrigin:AnticipationOrigin}> {
   need(job.operationVersion===undefined||job.operationVersion===OPERATION_CATALOG_VERSION,
     'Versão do catálogo de naturezas desconhecida. Emissão bloqueada.',409,'OPERATION_VERSION');
   need(job.anticipationVersion===undefined||job.mode===PURCHASE_MODE&&isAnticipationVersion(job.anticipationVersion),
@@ -74,8 +74,9 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
   const salesTax=job.mode===SALES_MODE&&job.difalVersion!==undefined;
   const purchaseTax=job.mode===PURCHASE_MODE&&job.anticipationVersion!==undefined;
   const derivePurchase=deriveLegacy&&job.mode===PURCHASE_MODE&&job.anticipationVersion!==ANTICIPATION_VERSION&&calculationVersion(job)==='NET_V2';
-  const deriveSales=deriveLegacy&&job.mode===SALES_MODE&&job.difalVersion!==DIFAL_VERSION&&calculationVersion(job)==='NET_V2';
-  if(salesTax)need(isDifalVersion(job.difalVersion),'Versão do DIFAL desconhecida. Reimporte as vendas.',409,'DIFAL_VERSION');
+  const salesVersion=outgoingDifalReferenceVersion(resolvedClientCode);
+  const deriveSales=deriveLegacy&&job.mode===SALES_MODE&&job.difalVersion!==salesVersion&&calculationVersion(job)==='NET_V2';
+  if(salesTax)need(isDifalVersion(job.difalVersion)&&job.difalVersion!==DIFAL_OPT_IN_VERSION,'Versão do DIFAL desconhecida. Reimporte as vendas.',409,'DIFAL_VERSION');
   if(!catalog&&!salesTax&&!purchaseTax&&!derivePurchase&&!deriveSales)return {difal:null,difalOrigin:'UNAVAILABLE',anticipation:null,anticipationOrigin:'UNAVAILABLE'};
   const rows=sourceRows ?? await (await jobCollection(name,job)).find(scope({jobId:id})).project({totalCents:1,natureCode:1,rawNatureCode:1,issExemptRental:1,description:1,documentSpecies:1,operation:1,document:1,recipientUf:1,
     ...(catalog?{natureOperation:1,operationVersion:1}:{}),...(salesTax?{difal:1}:{}),...(purchaseTax?{anticipation:1}:{})}).maxTimeMS(20000).toArray();
@@ -96,10 +97,10 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
       'Antecipação de ICMS divergente dos dados da compra. Emissão bloqueada.',409,'ANTICIPATION_SNAPSHOT');
     }
   }
-  // Current outgoing DIFAL is disabled over a reconciled file, even when an old
-  // import lacks eligibility fields. This does not bypass the historical or
-  // operation checks above, nor the financial/period checks of its caller.
+  // V6 does not depend on eligibility fields. A V7 reference needs a retained
+  // nature and buyer for each line. Missing UFs on otherwise eligible lines remain pending.
   const canDeriveSales=deriveSales&&rows.length===job.expectedRows&&
+    (salesVersion!==DIFAL_OPT_IN_VERSION||rows.every(row=>typeof row.document==='string'&&/^\d{4}$/.test(row.natureCode)))&&
     (job.issuerUf===undefined||typeof job.issuerUf==='string'&&job.issuerUf===normalizeUf(job.issuerUf));
   const canDerivePurchase=derivePurchase&&rows.length===job.expectedRows&&
     (job.issuerUf===undefined||typeof job.issuerUf==='string'&&job.issuerUf===normalizeUf(job.issuerUf))&&
@@ -114,7 +115,7 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
     if(historicalAnticipation)need(sameTaxSummary(historicalAnticipation,job.purchaseInput?.anticipation),
       'Resumo da antecipação de ICMS divergente do snapshot. Emissão bloqueada.',409,'ANTICIPATION_SNAPSHOT');
   }
-  return {difal:deriveSales?(canDeriveSales?summarizeDifal(rows.map(row=>({...row,totalCents:row.totalCents,operation:undefined})),job.issuerUf,DIFAL_VERSION):null):historicalDifal,
+  return {difal:deriveSales?(canDeriveSales?summarizeDifal(rows.map(row=>({...row,totalCents:row.totalCents,operation:undefined})),job.issuerUf,salesVersion):null):historicalDifal,
     difalOrigin:deriveSales?(canDeriveSales?'DERIVED_FROM_SNAPSHOT':'UNAVAILABLE'):salesTax?'IMPORTED':'UNAVAILABLE',
     anticipation:derivePurchase?(canDerivePurchase?summarizeAnticipation(rows.map(row=>({...row,totalCents:row.totalCents})),job.issuerUf,ANTICIPATION_VERSION):null):historicalAnticipation,
     anticipationOrigin:derivePurchase?(canDerivePurchase?'DERIVED_FROM_SNAPSHOT':'UNAVAILABLE'):purchaseTax?'IMPORTED':'UNAVAILABLE'};
@@ -125,7 +126,7 @@ export async function currentSalesDifal(summary: Awaited<ReturnType<typeof recon
 }
 type DocumentEstimate = {
   jobId:string;clientId:string;generationId?:string;period:ReturnType<typeof buildAnalysisPeriod>;
-  anticipation?:AnticipationSummary;difal?:DifalSummary;
+  anticipation?:AnticipationSummary;difal?:DifalSummary;outgoingDifalEligible?:true;
 };
 type DocumentTaxKey = 'anticipation'|'difal';
 const DOCUMENT_CACHE_MAX_TIME_MS=2000;
@@ -137,7 +138,7 @@ function unavailableDocumentCache(error:unknown):boolean {
     error instanceof MongoServerError&&(error.code===50||error.code===262);
 }
 function validDocumentEstimate(value:any,job:Doc,taxKey:DocumentTaxKey):value is DocumentEstimate {
-  const entry=taxKey==='anticipation',version=entry?ANTICIPATION_VERSION:DIFAL_VERSION,rate=entry?ANTICIPATION_RATE_PERCENT:DIFAL_RATE_PERCENT;
+  const entry=taxKey==='anticipation',version=entry?ANTICIPATION_VERSION:outgoingDifalReferenceVersion(job.clientCode),rate=entry?ANTICIPATION_RATE_PERCENT:DIFAL_RATE_PERCENT;
   if(!value||value.jobId!==job._id||value.clientId!==job.clientId||
     (value.generationId??null)!==(job.generationId??null))return false;
   const tax=value[taxKey];
@@ -146,7 +147,8 @@ function validDocumentEstimate(value:any,job:Doc,taxKey:DocumentTaxKey):value is
     !Number.isSafeInteger(job.expectedRows)||tax.eligibleLines+tax.pendingLines>job.expectedRows||
     !Number.isSafeInteger(job.purchaseInput?.totalCents)||tax.baseCents>job.purchaseInput.totalCents||tax.amountCents>tax.baseCents||
     !tax.eligibleLines&&(tax.baseCents!==0||tax.amountCents!==0))return false;
-  if(!entry&&['baseCents','amountCents','eligibleLines','pendingLines'].some(key=>tax[key]!==0))return false;
+  if((value.outgoingDifalEligible===true)!==(version===DIFAL_OPT_IN_VERSION))return false;
+  if(version===DIFAL_VERSION&&['baseCents','amountCents','eligibleLines','pendingLines'].some(key=>tax[key]!==0))return false;
   try{
     assertCompleteAnalysisPeriod(value.period);
     const period=buildAnalysisPeriod(job.reportPeriod,job.reportPeriod);
@@ -155,10 +157,10 @@ function validDocumentEstimate(value:any,job:Doc,taxKey:DocumentTaxKey):value is
     // an independent exact check. Historical versions must retain their old tax.
     if(!period.excludedMonths.length&&job[entry?'anticipationVersion':'difalVersion']===version&&
       !sameTaxSummary(tax,job.purchaseInput?.[taxKey]))return false;
-    if(entry){
+    if(entry||version===DIFAL_OPT_IN_VERSION){
       // The file tax rounds each line separately. Its sum can differ from the
       // unrounded aggregate by at most half a cent for each eligible line.
-      const difference=BigInt(tax.amountCents)*10000n-BigInt(tax.baseCents)*732n;
+      const difference=BigInt(tax.amountCents)*10000n-BigInt(tax.baseCents)*(entry?732n:1000n);
       const bound=BigInt(tax.eligibleLines)*5000n;
       if(difference < -bound||difference > bound)return false;
     }
@@ -166,7 +168,7 @@ function validDocumentEstimate(value:any,job:Doc,taxKey:DocumentTaxKey):value is
   return true;
 }
 async function cachedDocumentEstimate<T extends DocumentEstimate>(job:Doc,taxKey:DocumentTaxKey,read:()=>Promise<T>):Promise<T>{
-  const id=job._id,version=taxKey==='anticipation'?ANTICIPATION_VERSION:DIFAL_VERSION;
+  const id=job._id,version=taxKey==='anticipation'?ANTICIPATION_VERSION:outgoingDifalReferenceVersion(job.clientCode);
   const signature=digest(JSON.stringify(['DOCUMENT_TAX_PERIOD_V2',scope().workspaceId,job.mode,id,job.clientId,job.generationId,
     job.completedAt,job.calculationVersion,job.operationVersion,job.anticipationVersion,job.difalVersion,job.issuerUf,
     job.storageVersion,job.storageSlot,job.expectedRows,job.summary,job.reportPeriod,job.purchaseInput,version,'JAN_SEP_V1']));
@@ -216,7 +218,9 @@ async function cachedDocumentEstimate<T extends DocumentEstimate>(job:Doc,taxKey
 }
 /** Read-only Jan–Sep estimate for the analysis document card. Whole-file snapshots stay intact. */
 export async function currentSalesDocumentDifal(id: string) {
-  const job=await purchaseJob(id,SALES_MODE);
+  const original=await purchaseJob(id,SALES_MODE);
+  const owner=await reportDifalContext(original);
+  const job={...original,clientCode:owner.clientCode} as Doc;
   need(job.status==='COMPLETED','Conclua o relatório de vendas.',409,'INCOMPLETE');
   return cachedDocumentEstimate(job,'difal',async()=>{
     const {summary:checked,rows}=await reconciledPurchaseData(id,true,SALES_MODE);
@@ -229,8 +233,11 @@ export async function currentSalesDocumentDifal(id: string) {
       typeof row.serviceDate==='string'&&/^20\d{2}-(0[1-9]|1[0-2])-\d{2}$/.test(row.serviceDate)),
       'Datas ou linhas incompletas para selecionar janeiro a setembro.',409,'DIFAL_PERIOD');
     const selected=rows.filter(row=>period.includedMonths.includes(row.serviceDate.slice(0,7)));
+    const version=checked.difal.version;
+    need(version===outgoingDifalReferenceVersion(owner.clientCode),'O vínculo da saída mudou durante a leitura. Atualize o relatório.',409,'GENERATION_INCONSISTENT');
     return {jobId:id,clientId:checked.job.clientId as string,generationId:checked.job.generationId as string|undefined,
-      difal:summarizeDifal(selected.map(row=>({...row,totalCents:row.totalCents})),checked.job.issuerUf),period};
+      ...(version===DIFAL_OPT_IN_VERSION?{outgoingDifalEligible:true as const}:{}),
+      difal:summarizeDifal(selected.map(row=>({...row,totalCents:row.totalCents,operation:undefined})),checked.job.issuerUf,version),period};
   });
 }
 /** Read-only Jan–Sep estimate for the analysis document card. Whole-file snapshots stay intact. */
@@ -416,7 +423,7 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
 
 /** Internal reconciliation only. Never include rows or provider statuses in a public response. */
 export async function reconciledPurchaseData(id: string, requireComplete = true, mode: FinancialMode = PURCHASE_MODE) {
-  const job = await purchaseJob(id, mode), difalPolicy = await reportDifalPolicy(job);
+  const job = await purchaseJob(id,mode),{policy:difalPolicy,clientCode:resolvedClientCode}=await reportDifalContext(job);
   if (requireComplete) need(job.status === 'COMPLETED', `Conclua a consulta para emitir o relatório de ${financialLabel(mode)}.`, 409, 'INCOMPLETE');
   need(job.summary && job.purchaseInput, 'Resumo financeiro ausente.', 409, 'INCOMPLETE');
   const version = calculationVersion(job), formula = purchaseFormula(version);
@@ -428,7 +435,7 @@ export async function reconciledPurchaseData(id: string, requireComplete = true,
     ...(mode===SALES_MODE?{operation:1,difal:1}:{anticipation:1,
       ...Object.fromEntries(COMPONENT_FIELDS.map(field=>[field,1]))})
   }).sort({index:1}).maxTimeMS(20000).toArray();
-  const {difal,difalOrigin,anticipation,anticipationOrigin} = await financialTaxes('purchaseLines', id, job, true,sourceRows);
+  const {difal,difalOrigin,anticipation,anticipationOrigin} = await financialTaxes('purchaseLines', id, job, true,sourceRows,resolvedClientCode);
   const grouped = await financialGroups('purchaseLines', id, job);
   const components = version === 'NET_V2' ? componentTotals(grouped) : null;
   const period = job.reportPeriod ? await financialPeriod('purchaseLines', id, job,sourceRows) : null;
@@ -509,7 +516,7 @@ export async function reconciledPurchaseData(id: string, requireComplete = true,
     purchaseSelection = summarizePurchaseSelection(sourceRows.map(row => ({...row, totalCents: row.totalCents, status: indexed.get(row.cnpj)?.status})),
       {origin: 'DERIVED_FROM_SNAPSHOT', includeGroups: true, calculationVersion: version});
   }
-  const summary = {job, ...(difalPolicy === undefined ? {} : {difalPolicy}), ...(mode === SALES_MODE ? {difal,difalOrigin, serviceGroups, servicesTotalCents} : {}), ...(mode===PURCHASE_MODE?{anticipation,anticipationOrigin,purchaseSelection}:{}), calculationVersion: version, formula, components, period, operationTotals: operationTotals.map(row => ({operation: row._id, lines: row.lines, totalCents: exactCents(row.totalCents), balanceCents: exactSignedCents(row.balanceCents)})),
+  const summary = {job, ...(difal?.version===DIFAL_OPT_IN_VERSION?{outgoingDifalCompanyCode:resolvedClientCode}:{}), ...(difalPolicy === undefined ? {} : {difalPolicy}), ...(mode === SALES_MODE ? {difal,difalOrigin,...(difal?.version===DIFAL_OPT_IN_VERSION?{outgoingDifalEligible:true as const}:{}),serviceGroups,servicesTotalCents} : {}), ...(mode===PURCHASE_MODE?{anticipation,anticipationOrigin,purchaseSelection}:{}), calculationVersion: version, formula, components, period, operationTotals: operationTotals.map(row => ({operation: row._id, lines: row.lines, totalCents: exactCents(row.totalCents), balanceCents: exactSignedCents(row.balanceCents)})),
     reportingGroups: reportingGroups(groups, uniqueDocuments, totalCents, {count: nonCnpjDocumentCount, lines: lines - cnpjLines, totalCents: nonCnpjCents}, excludedByKind.get('CPF') || {count: 0, lines: 0, totalCents: 0}, mode),
     totals: {lines, uniqueCnpjs: valid.length, uniqueDocuments, nonCnpjDocumentCount, cnpjLines, nonCnpjLines: lines - cnpjLines, totalCents, cnpjCents, nonCnpjCents}, groups, excluded,
     denominators: {count: 'Documentos distintos do relatório, incluindo CPF, CNO e inválidos. Cada linha sem documento conta separadamente.', value: `Soma de ${formula} de todas as linhas do relatório. Apenas optantes confirmados entram em Simples; ${mode === SALES_MODE ? 'CPF tem grupo próprio nas vendas; os demais, incluindo não confirmados e outros documentos, integram Não optantes.' : 'todo o restante integra Não optantes no agrupamento gerencial.'}`},
@@ -610,7 +617,7 @@ async function financialPage(id: string, status: string, page: number, pageSize:
     // line, never an estimate recalculated from a document's combined amount.
     const sourceRows=await lines.aggregate([
       {$match:{...scope({jobId:id}),$expr:{$in:[documentIdentity(),items.map((row:any)=>row._id)]}}},
-      {$project:{identity:documentIdentity(),document:1,totalCents:1,natureCode:1,recipientUf:1,description:1}}
+      {$project:{identity:documentIdentity(),document:1,totalCents:1,natureCode:1,recipientUf:1,description:1,documentSpecies:1}}
     ],{maxTimeMS:20000}).toArray();
     for(const row of sourceRows){
       const group=derivedGroups.get(row.identity)||[];group.push(row);derivedGroups.set(row.identity,group);
@@ -629,10 +636,10 @@ async function financialPage(id: string, status: string, page: number, pageSize:
           'Linhas do imposto divergentes do relatório.',409,mode===SALES_MODE?'DIFAL_SNAPSHOT':'ANTICIPATION_SNAPSHOT');
         const inputs=sourceRows.map(source=>({...source,totalCents:source.totalCents}));
         const {baseCents,amountCents,eligibleLines,pendingLines}=mode===SALES_MODE?
-          summarizeDifal(inputs,taxSummary.issuerUf):summarizeAnticipation(inputs,taxSummary.issuerUf);
+          summarizeDifal(inputs,taxSummary.issuerUf,view.difal!.version):summarizeAnticipation(inputs,taxSummary.issuerUf);
         row[tax]={baseCents,amountCents,eligibleLines,pendingLines};
       }else row[tax]=mode===SALES_MODE?
-        calculateDifal({...row,operation:undefined,issuerUf:taxSummary.issuerUf}):calculateAnticipation({...row,issuerUf:taxSummary.issuerUf});
+        calculateDifal({...row,operation:undefined,issuerUf:taxSummary.issuerUf},view.difal!.version):calculateAnticipation({...row,issuerUf:taxSummary.issuerUf});
     }else if(taxOrigin!=='IMPORTED')row[tax]=null;
     if (mode === PURCHASE_MODE) {
       const selection = view.purchaseSelection;

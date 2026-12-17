@@ -1,5 +1,10 @@
 # Histórico de alterações
 
+## [0.77.4] - 2026-12-17
+
+- Disponibiliza a estimativa gerencial de DIFAL de saída para a empresa de código 856, mediante escolha explícita por regime. O servidor deriva a referência mensal das vendas vinculadas à empresa.
+- Preserva a opção de não gerar, as regras de entrada, os relatórios de origem e as versões históricas. A DRE, o CSV e o PDF usam o resultado da escolha registrada.
+
 ## [0.77.3] - 2026-12-16
 
 - Corrige o ISS do Lucro Presumido e do Lucro Real sobre os serviços tributáveis da DRE. Mantém as regras do Simples e a exclusão de locações sem ISS.

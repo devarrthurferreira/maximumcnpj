@@ -55,6 +55,32 @@ test('DIFAL de saída permanece zerado ao ajustar período, despesas e vendas me
   const screenshot=info.outputPath('difal-disabled-simulator-mobile.png');await card.screenshot({path:screenshot});await info.attach('DIFAL de saída desativado',{path:screenshot,contentType:'image/png'});
 });
 
+test('856 permite gerar somente no regime selecionado e voltar a não gerar',async({page})=>{
+  const report=source();
+  report.company.code='856';report.outgoingDifalEligible=true;
+  report.sales.difal.version='DIFAL_ESTIMATE_V7';
+  await setup(page,report);await page.goto(url);
+  const card=page.locator('#simulator-difal');
+  const applied=(regime:string)=>card.locator(`[data-difal-applied-regime="${regime}"] [data-difal-applied-month]`);
+  await expect(applied('pure')).toContainText('0,00');
+  await page.locator('#difal-enabled-pure').uncheck();
+  await page.locator('#difal-exit-pure').check();
+  await expect(applied('pure')).toContainText('15,00');
+  await expect(applied('hybrid')).toContainText('0,00');
+  await page.reload();
+  await expect(page.locator('#difal-exit-pure')).toBeChecked();
+  await expect(applied('pure')).toContainText('15,00');
+  await page.locator('#difal-exit-pure').uncheck();
+  await expect(applied('pure')).toContainText('0,00');
+  await expect(card.locator('[data-difal-application-status]')).toContainText('Não incluído');
+  await page.locator('#difal-exit-pure').check();
+  report.difalPolicy={version:'DIFAL_SCENARIOS_V2',outgoingChoice:'EXCLUDE',
+    enabled:{pure:false,hybrid:true,presumed:false,actual:false},operations:{pure:{entry:true,exit:false},hybrid:{entry:true,exit:false}}};
+  await page.reload();
+  await expect(applied('pure')).toContainText('0,00');
+  await expect(page.locator('#difal-exit-pure')).not.toBeChecked();
+});
+
 test('UF pendente, fonte antiga positiva e ausência de resumo não reativam o DIFAL de saída',async({page})=>{
   const report=source();report.sales.difal.pendingLines=2;
   await setup(page,report);await page.goto(url);

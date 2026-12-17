@@ -1,4 +1,4 @@
-"""Saved zero-exit DIFAL revisions must change the amounts, not just their label."""
+"""PDF and CSV preserve the outgoing DIFAL actually applied to each saved regime."""
 import copy
 import csv
 import hashlib
@@ -46,21 +46,42 @@ corrected.reprocessing={version:REPROCESS_VERSION,originalId:previous._id,comple
 for(const row of corrected.source.monthlyReports){
   row.difal={...row.difal,version:'DIFAL_ESTIMATE_V6',baseCents:0,amountCents:0,eligibleLines:0,pendingLines:0};
 }
-Object.assign(corrected,calculateMonthlySimulation(corrected.draft,corrected.source.monthlyReports,
-  corrected.monthlyInputs,corrected.source.sales.jobId,null,corrected.analysisPeriod));
+function rebuild(s) {
+  Object.assign(s,calculateMonthlySimulation(s.draft,s.source.monthlyReports,
+    s.monthlyInputs,s.source.sales.jobId,null,s.analysisPeriod));
+  s.source.projection=s.projection;
+  s.modelVersion=s.result.version;
+  s.annualRevenue=s.result.annualRevenue;
+  s.bestRegimeId=s.result.bestRegimeId;
+  s.monthlyDre=buildMonthlyDre(s.result,s.year,s.rbt12Manual,s.source.period);
+}
 corrected.source.sales.difal={...corrected.source.monthlyReports[0].difal};
-corrected.source.projection=corrected.projection;
-corrected.modelVersion=corrected.result.version;
-corrected.annualRevenue=corrected.result.annualRevenue;
-corrected.bestRegimeId=corrected.result.bestRegimeId;
-corrected.monthlyDre=buildMonthlyDre(corrected.result,corrected.year,corrected.rbt12Manual,corrected.source.period);
-const csv=Object.fromEntries(Object.entries({previous,corrected}).map(([key,s])=>{
+rebuild(corrected);
+const selected=structuredClone(previous);
+selected.company.code=selected.source.company.code='856';
+selected.source.outgoingDifalEligible=true;
+selected.draft.difalPolicy.outgoingChoice='INCLUDE';
+selected.draft.difalPolicy.operations.hybrid.exit=false;
+for(const row of selected.source.monthlyReports){
+  row.outgoingDifalEligible=true;
+  row.difal.version='DIFAL_ESTIMATE_V7';
+}
+const reports=selected.source.monthlyReports;
+selected.source.sales.difal={...reports[0].difal};
+for(const field of ['amountCents','baseCents','eligibleLines','pendingLines']){
+  selected.source.sales.difal[field]=reports.reduce((sum,row)=>sum+row.difal[field],0);
+}
+rebuild(selected);
+const declined=structuredClone(selected);
+declined.draft.difalPolicy.outgoingChoice='EXCLUDE';
+rebuild(declined);
+const csv=Object.fromEntries(Object.entries({previous,corrected,selected}).map(([key,s])=>{
   const presentation=buildDrePresentation({result:s.result,calendar:s.monthlyDre,source:s.source,
     monthlyGroups:s.monthlyGroups,projection:s.projection,reportMonths:s.reportMonths,
     engineInput:s.engineInput,taxSources:s.taxSources,rbt12Source:s.rbt12Source});
   return [key,buildDreCsv({presentation,period:'complete',company:s.company,year:s.year,showPercent:false})];
 }));
-process.stdout.write(JSON.stringify({previous,corrected,csv,currentWithOriginalExit}));
+process.stdout.write(JSON.stringify({previous,corrected,selected,declined,csv,currentWithOriginalExit}));
 """
     result = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT,
                             capture_output=True, text=True, check=True, timeout=30)
@@ -244,6 +265,28 @@ class DreDifalZeroTests(unittest.TestCase):
         with self.assertRaises(ReportError) as caught:
             validate_dre_snapshot(previous)
         self.assertEqual(caught.exception.code, 'DRE_SNAPSHOT_INVALID')
+
+    def test_outgoing_opt_in_is_applied_once_in_the_saved_pdf_and_csv(self):
+        data = snapshots()
+        selected, excluded = data['selected'], data['declined']
+        validate_dre_snapshot(selected)
+        validate_dre_snapshot(excluded)
+        included = {row['id']: row for row in selected['result']['regimes']}
+        # The nine synthetic sales summaries carry R$ 84 * month of eligible tax.
+        self.assertEqual(included['pure']['dre']['difal'], -3780)
+        self.assertEqual([included[key]['dre']['difal'] for key in ('hybrid', 'presumed', 'actual')], [0] * 3)
+        for baseline in excluded['result']['regimes']:
+            regime = included[baseline['id']]
+            delta = 3780 if baseline['id'] == 'pure' else 0
+            self.assertAlmostEqual(regime['dre']['netProfit'], baseline['dre']['netProfit'] - delta, places=2)
+            self.assertAlmostEqual(regime['totalTaxes'], baseline['totalTaxes'] + delta, places=2)
+            self.assertEqual(regime['dre']['icmsAnticipation'], baseline['dre']['icmsAnticipation'])
+        annex = assert_statement(self, render(selected), selected)
+        self.assertIn('DIFAL 3.780,00 0,00 0,00 0,00', annex)
+        self.assertIn('DIFAL 0,00 0,00 0,00 0,00', assert_statement(self, render(excluded), excluded))
+        csv_rows = csv.reader(io.StringIO(data['csv']['selected']), delimiter=';')
+        tax_row = next(row for row in csv_rows if len(row) > 5 and row[0] == 'Impostos' and row[2] == 'DIFAL')
+        self.assertEqual(tax_row[5:9], ['3780,00', '0,00', '0,00', '0,00'])
 
 
 @unittest.skipUnless(os.getenv('REPORT_TEST_MONGO') == '1', 'MongoDB descartável não solicitado')

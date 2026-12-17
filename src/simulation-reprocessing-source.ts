@@ -180,8 +180,13 @@ export async function rebuildSimulationSource(snapshot: Doc): Promise<Source & {
   warnings.push('A revisão calcula ICMS por natureza e UF: serviços 8000 ficam fora da antecipação e do crédito, sem sair dos custos. Devoluções de venda reduzem o débito; compras elegíveis compõem o crédito, com premissas de 18% interna e 12% interestadual.');
   const icmsPending=monthlyReports!.reduce((total,row)=>total+row.icmsOperations.sales.pendingLines+row.icmsOperations.purchases.pendingLines+row.icmsOperations.salesReturns.pendingLines,0);
   if(icmsPending)warnings.push(`${icmsPending} operações de ICMS dependem da UF histórica; os regimes com ICMS fora do DAS ficam pendentes, sem presumir endereço atual.`);
-  return {...original,generationId:snapshot.generationId,clientId:snapshot.clientId,
-    company:structuredClone(snapshot.company||original.company),fields,revenueSplit:{version:'SALES_SERVICES_V1'},
+  // Only the reconciled jobs can establish eligibility on a new revision.
+  const {outgoingDifalEligible:_previousEligibility,...verifiedOriginal}=original;
+  const company=structuredClone(snapshot.company||original.company);
+  if(!company.code&&sales.outgoingDifalCompanyCode)company.code=sales.outgoingDifalCompanyCode;
+  return {...verifiedOriginal,...(monthlyReports![0]?.outgoingDifalEligible?{outgoingDifalEligible:true as const}:{}),
+    generationId:snapshot.generationId,clientId:snapshot.clientId,
+    company,fields,revenueSplit:{version:'SALES_SERVICES_V1'},
     operationVersion:OPERATION_CATALOG_VERSION,operationAudit,projection,monthlyReports,
     ...(original.analysisPeriod?{importedOperationAudit:aggregateOperationAudit(importedMonthlyReports!),
       commercialComposition:aggregateCommercialComposition(monthlyReports!.map(row=>row.commercialComposition!))}:{}),

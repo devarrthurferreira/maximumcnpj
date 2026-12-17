@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {selectOperationMonths,aggregateOperationAudit} from '../src/simulation-monthly-source.ts';
 import {baselineMonth,calculateMonthlySimulation,monthlyProjection} from '../public/simulator-monthly.js';
+import {DIFAL_OPT_IN_VERSION,DIFAL_VERSION} from '../src/difal.ts';
 import {JAN_SEP_POLICY} from '../public/analysis-period.js';
 import {buildSimulationRbt12Schedule} from '../public/simulator-rbt12.js';
 import {OPERATION_CATALOG_VERSION} from '../src/operation-catalog.ts';
@@ -17,6 +18,17 @@ const importedSale=(natureCode:string,rawNatureCode:string,totalCents:number,ser
   row(natureCode,totalCents,{rawNatureCode,serviceDate,natureOperation:'VENDA',operation:'VENDA',
     operationVersion:OPERATION_CATALOG_VERSION,documentSpecies:'NFE',balanceCents:totalCents});
 
+test('somente a fonte autorizada fornece a referência de saída por competência, inclusive mês sem venda elegível',()=>{
+  const sales=report([row('6108',12345),row('6108',55555,{documentSpecies:'NFC-e'}),row('6551',10000),
+    row('6108',20000,{serviceDate:'2026-02-01',recipientUf:'MG'})]);
+  const purchases=report([row('1102',100),row('1102',200,{serviceDate:'2026-02-01'})]);
+  const normal=selectOperationMonths(purchases,sales,'MG')!;
+  const optIn=selectOperationMonths(purchases,sales,'MG','MG',{outgoingDifalEligible:true})!;
+  assert.deepEqual(normal.map(m=>[m.difal.version,m.difal.amountCents,m.outgoingDifalEligible]),
+    [[DIFAL_VERSION,0,undefined],[DIFAL_VERSION,0,undefined]]);
+  assert.deepEqual(optIn.map(m=>[m.difal.version,m.difal.amountCents,m.outgoingDifalEligible]),
+    [[DIFAL_OPT_IN_VERSION,1235,true],[DIFAL_OPT_IN_VERSION,0,true]]);
+});
 test('imobilizado 5551, 001 e 002 fica fora da DRE e permanece no total original das saídas',()=>{
   const purchases=report([row('1102',1000),row('1202',500)]);
   const codes=['5551','5.551','5551.001','5551.002','5.551.001','5.551.002','5551001','5551002'];

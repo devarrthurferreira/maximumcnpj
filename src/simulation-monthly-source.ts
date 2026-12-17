@@ -3,7 +3,7 @@ import {scope} from './store.ts';
 import {jobCollection} from './mongo-storage.ts';
 import {need} from './security.ts';
 import {exactCents, exactSignedCents, financialReportingStatus, SALES_MODE, PURCHASE_MODE, reportPeriod} from './purchase-domain.ts';
-import {summarizeDifal, normalizeUf, salesOperation} from './difal.ts';
+import {summarizeDifal, normalizeUf, DIFAL_OPT_IN_VERSION, DIFAL_VERSION} from './difal.ts';
 import {isAnticipationVersion,summarizeAnticipation} from './icms-anticipation.ts';
 import {OPERATION_CATALOG_VERSION, classifyOperationNature, classifySalesNature, normalizeOperationNature, isIssExemptRentalNature, isRental9005002, type CatalogOperation} from './operation-catalog.ts';
 import {sameReportCompetences} from './report-competence.ts';
@@ -25,6 +25,7 @@ export type OperationMonthlyReport = MonthlyReport & {
   operationVersion: typeof OPERATION_CATALOG_VERSION; operationAudit: OperationAudit;
   /** Rental revenue, already included in serviceRevenueCents, exempt only from ISS. */
   issExemptRentalCents?: number;
+  outgoingDifalEligible?:true;
   /** Old reports may have lost code detail; never infer ISS exemption from 9000 alone. */
   unverifiedRentalNatureLines?:number;
   anticipation: ReturnType<typeof summarizeAnticipation>;
@@ -53,7 +54,7 @@ export function aggregateOperationAudit(reports: readonly OperationMonthlyReport
 }
 
 type ReconciledRows = {rows: any[]; statuses: Map<string,unknown>};
-export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean;legacyRentalSales?:boolean;reviewPurchases?:boolean};
+export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean;legacyRentalSales?:boolean;reviewPurchases?:boolean;outgoingDifalEligible?:boolean};
 /** Pure selection over frozen row values: descriptions and the old operation flag never override column D. */
 export function selectOperationMonths(purchases: ReconciledRows, sales: ReconciledRows, issuerUf?: string, purchaseIssuerUf=issuerUf, options:MonthlySourceOptions={}): OperationMonthlyReport[] | null {
   if([...purchases.rows,...sales.rows].some(row=>!row.serviceDate))return null;
@@ -62,11 +63,12 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
   const [year,month]=pp.startMonth.split('-').map(Number);
   const sourceMonths=options.periodPolicy===JAN_SEP_POLICY?[...new Set([...reportMonthsInPeriod(pp),...reportMonthsInPeriod(sp)])].sort():
     Array.from({length:pp.months},(_,index)=>new Date(Date.UTC(year,month-1+index,1)).toISOString().slice(0,7));
+  const difalVersion=options.outgoingDifalEligible===true?DIFAL_OPT_IN_VERSION:DIFAL_VERSION;
   const months: OperationMonthlyReport[]=sourceMonths.map(sourceMonth=>{
     const date=new Date(`${sourceMonth}-01T00:00:00.000Z`);
     return {sourceMonth:date.toISOString().slice(0,7),month:date.getUTCMonth()+1,
       fields:Object.fromEntries(MONTHLY_FIELDS.map(key=>[key,0])) as MonthlyReport['fields'],
-      salesLines:0,purchaseLines:0,difal:null,operationVersion:OPERATION_CATALOG_VERSION,
+      salesLines:0,purchaseLines:0,difal:null,...(options.outgoingDifalEligible?{outgoingDifalEligible:true as const}:{}),operationVersion:OPERATION_CATALOG_VERSION,
       operationAudit:emptyAudit(),issExemptRentalCents:0,unverifiedRentalNatureLines:0,anticipation:summarizeAnticipation([],purchaseIssuerUf),
       salesSpecies:{version:'SALES_SPECIES_V1',nfceLines:0,nfceBaseCents:0,missingLines:0,missingBaseCents:0},
       icmsOperations:summarizeIcmsOperations({sourceMonth:date.toISOString().slice(0,7),purchases:[],sales:[],issuerUf,purchaseIssuerUf})};
@@ -147,7 +149,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
     if(options.periodPolicy===JAN_SEP_POLICY)month.commercialComposition=summarizeCommercialMonth(month.sourceMonth,
       purchasesByMonth.get(month.sourceMonth)||[],salesByMonth.get(month.sourceMonth)||[],options.legacyAssetSales,options.legacyRentalSales);
     month.operationAudit.natures=[...auditNatures.get(month.sourceMonth)!.values()].sort((a,b)=>natureKey(a).localeCompare(natureKey(b)));
-    month.difal=summarizeDifal((salesByMonth.get(month.sourceMonth)||[]).map(row=>({...row,operation:salesOperation(row.natureCode,'')})),issuerUf);
+    month.difal=summarizeDifal((salesByMonth.get(month.sourceMonth)||[]).map(row=>({...row,operation:undefined})),issuerUf,difalVersion);
     month.anticipation=summarizeAnticipation(purchasesByMonth.get(month.sourceMonth)||[],purchaseIssuerUf);
     month.icmsOperations=summarizeIcmsOperations({sourceMonth:month.sourceMonth,purchases:purchasesByMonth.get(month.sourceMonth)||[],
       sales:salesByMonth.get(month.sourceMonth)||[],issuerUf,purchaseIssuerUf,legacyAssetSales:options.legacyAssetSales});
@@ -182,5 +184,6 @@ export async function monthlyReportSource(purchases: any, sales: any, _currentSa
   // A versioned purchase estimate must retain its own confirmed UF, including
   // an explicitly missing UF. Sales cannot silently resolve its pending rows.
   const anticipationUf=isAnticipationVersion(purchases.anticipation?.version)||isAnticipationVersion(purchases.job.anticipationVersion)?purchaseUf:purchaseUf||normalizeUf(issuerUf)||salesUf;
-  return selectOperationMonths(p,s,normalizeUf(issuerUf)||salesUf,anticipationUf,options);
+  const outgoingDifalEligible=sales.outgoingDifalEligible===true&&sales.difal?.version===DIFAL_OPT_IN_VERSION;
+  return selectOperationMonths(p,s,normalizeUf(issuerUf)||salesUf,anticipationUf,{...options,outgoingDifalEligible});
 }

@@ -638,3 +638,38 @@ test('dois meios centavos de ISS fecham em um único centavo no consolidado',()=
   assert.deepEqual(result.monthlyResults.map(row=>row.result.regimes.find(regime=>regime.id===id).dre.iss),[-50.01,-100,0]);
  }
 });
+
+test('Metalum: saída por competência exige referência atual e escolha separada da entrada',()=>{
+  const rows=reports.map(row=>({...row,outgoingDifalEligible:true,difal:{...row.difal,version:'DIFAL_ESTIMATE_V7'},
+    anticipation:{version:'ICMS_ANTICIPATION_V5',ratePercent:7.32,issuerUf:'MG',amountCents:732,baseCents:10000,eligibleLines:1,pendingLines:0}}));
+  const policy=defaultDifalPolicy();
+  policy.enabled.hybrid=false;
+  policy.operations.hybrid.exit=true;
+  const inputs=rows.map(row=>baselineMonth(row));
+  const run=(p,source=rows,extra={})=>calculateMonthlySimulation({...draft,...extra,difalPolicy:p},source,inputs,'sales');
+  const off=run({...policy,outgoingChoice:'EXCLUDE'});
+  const on=run({...policy,outgoingChoice:'INCLUDE'});
+  const hybrid=on.result.regimes.find(r=>r.id==='hybrid'),reference=off.result.regimes.find(r=>r.id==='hybrid');
+  assert.equal(on.difalProjection.sourceAmountCents,50001);
+  assert.deepEqual(on.result.monthlyResults.map(month=>month.result.regimes.find(r=>r.id==='hybrid').dre.difal),[-100,0,-400.01]);
+  close(hybrid.dre.difal,-500.01);close(hybrid.dre.netRevenue,reference.dre.netRevenue-500.01);
+  close(hybrid.annualProfit,reference.annualProfit-500.01);close(hybrid.totalTaxes,reference.totalTaxes+500.01);
+  assert.equal(hybrid.dre.icmsAnticipation,0);
+  assert.equal(on.result.regimes.find(r=>r.id==='pure').dre.icmsAnticipation,-21.96);
+  assert(on.result.regimes.filter(r=>r.id!=='hybrid').every(r=>r.dre.difal===0));
+  const calendar=buildMonthlyDre(on.result,2027),presentation=buildDrePresentation({result:on.result,calendar,source:{monthlyReports:rows},projection:on.projection});
+  const outgoing=unifiedDreRows(presentation).find(row=>row.key==='difal');
+  assert.equal(outgoing.values.hybrid,-500.01);
+  assert.deepEqual(outgoing.monthlyValues.hybrid.slice(0,3),[-100,0,-400.01]);
+  assert.match(buildDreCsv({presentation}),/-500,01/);
+  const include={...policy,outgoingChoice:'INCLUDE'};
+  const otherCompany=rows.map(({outgoingDifalEligible,...row})=>row);
+  for(const comparison of [off,run(policy),run(include,otherCompany),run(include,reports),
+    run(include,rows,{icmsOutside:true}),run(include,rows,{rbt12:null})]){
+    assert(comparison.result.regimes.every(regime=>regime.dre.difal===0));
+  }
+  assert.throws(()=>run(include,rows.map(row=>({...row,difal:null}))),/origem/);
+  const partial=run(include,rows.map((row,i)=>i?row:{...row,difal:{...row.difal,pendingLines:1}}));
+  assert(partial.result.warnings.some(w=>w.code==='difal-partial'));
+  close(partial.result.regimes.find(r=>r.id==='hybrid').dre.difal,-500.01);
+});

@@ -8,7 +8,7 @@ export type ReportFields = Record<ReportGroup, number> & {serviceRevenueCents?: 
 export type DifalProjection = {
   version: 'DIFAL_DRE_V1'; sourceJobId: string; sourceVersion: string; sourceAmountCents: number; sourceBaseCents: number;
   reportMonths: number; ratePercent: 10; pendingLines: number; eligibleLines: number; issuerUf: string;
-  monthlyCents: number; annualCents: number; outgoingDisabled?:boolean;
+  monthlyCents: number; annualCents: number; outgoingDisabled?:boolean; outgoingDifalEligible?:true;
 };
 export type ReportProjection = {
   version: string; method: string; unit: 'CENTS'; reportMonths: number; projectionMonths: 12; rounding: string;
@@ -23,5 +23,5 @@ export type ScenarioProjection = {
   annualGroupsCents: Record<ReportGroup, number>; monthly: ScenarioAmounts; annual: ScenarioAmounts;
 };
 export function annualizeReports(fields: ReportFields, reportMonths: number): ReportProjection;
-export function projectDifal(summary: {version: string; ratePercent: number; issuerUf: string; amountCents: number; baseCents: number; pendingLines: number; eligibleLines: number} | null | undefined, reportMonths: number, sourceJobId: string): DifalProjection | null;
+export function projectDifal(summary: {version: string; ratePercent: number; issuerUf: string; amountCents: number; baseCents: number; pendingLines: number; eligibleLines: number} | null | undefined, reportMonths: number, sourceJobId: string, outgoingDifalEligible?:boolean): DifalProjection | null;
 export function projectScenario(monthlyGroups: Record<ReportGroup, number>, values: Record<string, number>): ScenarioProjection;

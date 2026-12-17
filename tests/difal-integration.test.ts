@@ -10,14 +10,14 @@ import { importCatalog } from '../src/lookup-catalog.ts';
 import { createLookup, uploadLookup, finalizeLookup, processLookup, recheckLookup } from '../src/lookup-jobs.ts';
 import { SALES_MODE } from '../src/purchase-domain.ts';
 import { purchaseSummary, purchaseRows, purchaseExport, currentSalesDocumentDifal } from '../src/purchase-store.ts';
-import { DIFAL_VERSION, DIFAL_CPF_ONLY_VERSION, DIFAL_CPF_CNPJ_VERSION } from '../src/difal.ts';
+import { DIFAL_VERSION, DIFAL_OPT_IN_VERSION, DIFAL_CPF_ONLY_VERSION, DIFAL_CPF_CNPJ_VERSION } from '../src/difal.ts';
 import { createGeneration, attachGenerationSale, attachGenerationPurchase, getGeneration, deleteGeneration } from '../src/generation-store.ts';
 import { generationSimulator } from '../src/simulator-store.ts';
 import { digits } from '../src/domain.ts';
 import { createSimulation, getSimulation } from '../src/simulation-history.ts';
 import { reprocessSimulations, reprocessedSimulationId, REPROCESS_VERSION } from '../src/simulation-reprocessing.ts';
 import { projectDifal } from '../public/simulator-projection.js';
-import { calculateSimulation, draftToInput } from '../public/simulator-engine.js';
+import { calculateSimulation, draftToInput, defaultDifalPolicy } from '../public/simulator-engine.js';
 import { buildMonthlyDre } from '../public/simulator-calendar.js';
 import { buildAnalysisPeriod } from '../public/analysis-period.js';
 import { digest } from '../src/security.ts';
@@ -479,6 +479,88 @@ test('cache DIFAL mantém escopo, concorrência e exclusão da geração',
     });
   }finally{
     await(await database()).dropDatabase();await closeDatabase();resetLookupIndexes();
+    if(oldDb===undefined)delete process.env.MONGODB_DB;else process.env.MONGODB_DB=oldDb;
+    if(oldWs===undefined)delete process.env.WORKSPACE_ID;else process.env.WORKSPACE_ID=oldWs;
+  }
+});
+
+test('Metalum 856: origem V6 imutável, referência V7 em relatório, CSV, competência e simulador', {
+  skip: !process.env.MONGODB_URI, timeout:120000
+}, async()=>{
+  const oldDb=process.env.MONGODB_DB, oldWs=process.env.WORKSPACE_ID;
+  process.env.MONGODB_DB='maximum_difal_opt_in_'+randomUUID().replaceAll('-','');
+  process.env.WORKSPACE_ID='difal_opt_in';resetLookupIndexes();
+  const actor={_id:'tester',role:'admin',name:'Operador sintético',email:'test@example.test'};
+  const row=(amount:number,date:string,natureCode='6108',recipientUf='SP')=>({
+    document:'12345678900',name:'Pessoa sintética',serviceDate:date,quantity:'1',natureCode,recipientUf,
+    description:'Teste',totalCents:amount,grossCents:amount,discountCents:0,accessoryCents:0,freightCents:0,abatementCents:0
+  });
+  try{
+    const clientId=(await importCatalog(actor,[{code:'856',name:'Empresa sintética de teste',uf:'MG'}])).items[0].id;
+    const gen=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId]});
+    const sales=[row(15005,'2026-01-03'),row(15005,'2026-01-03'),row(1000,'2026-09-03','6108',''),
+      row(9000,'2026-09-03','5551.001'),row(20000,'2026-10-03')];
+    const purchases=[row(10000,'2026-01-03','1102'),row(10000,'2026-09-03','1102'),row(10000,'2026-10-03','1102')];
+    const base={clientId,issuerUf:'MG',fileName:'importacao-sintetica.csv'};
+    const saleJob=(await attachGenerationSale(actor,gen._id,{...base,expectedRows:sales.length,importId:randomUUID()})).job;
+    const buyJob=(await attachGenerationPurchase(actor,gen._id,{...base,expectedRows:purchases.length,importId:randomUUID()})).job;
+    for(const [job,rows] of [[saleJob,sales],[buyJob,purchases]] as const){
+      await uploadLookup(actor,job._id,{offset:0,rows});
+      await finalizeLookup(actor,job._id);
+    }
+    const jobs=await collection('lookupJobs');
+    // Older jobs may retain only the scoped client UUID; the generation owns both reports.
+    await jobs.updateMany(scope({_id:{$in:[saleJob._id,buyJob._id]}}),{$unset:{clientCode:''}});
+    const before=await jobs.findOne(scope({_id:saleJob._id}));
+    assert.equal(before?.purchaseInput.difal.version,DIFAL_VERSION);
+    assert.equal(before?.purchaseInput.difal.amountCents,0);
+    const summary=await purchaseSummary(saleJob._id,true,SALES_MODE);
+    assert.equal(summary.difal?.version,DIFAL_OPT_IN_VERSION);
+    assert.equal(summary.difal?.amountCents,5002);
+    const period=await currentSalesDocumentDifal(saleJob._id);
+    assert.equal(period.outgoingDifalEligible,true);
+    assert.deepEqual(period.difal,{version:DIFAL_OPT_IN_VERSION,ratePercent:10,issuerUf:'MG',eligibleLines:2,
+      pendingLines:1,baseCents:30010,amountCents:3002});
+    assert.deepEqual(await currentSalesDocumentDifal(saleJob._id),period);
+    const grouped=await purchaseRows(saleJob._id,'CPF',1,false,SALES_MODE);
+    assert.equal(grouped.items[0].difal.amountCents,5002);
+    const csv=await purchaseExport(saleJob._id,'ALL',1,SALES_MODE);
+    assert(csv.content.includes('Saída sem inclusão explícita'));
+    assert(csv.content.includes('"10";"150,05";"15,01";"ELIGIBLE"'));
+    const source=await generationSimulator(gen._id,clientId,{periodPolicy:'JAN_SEP_V1'});
+    assert.equal(source.outgoingDifalEligible,true);
+    assert.deepEqual(source.monthlyReports.map(m=>[m.sourceMonth,m.difal.amountCents,m.outgoingDifalEligible]),
+      Array.from({length:9},(_,i)=>['2026-0'+(i+1),i===0?3002:0,true]));
+    assert.equal(source.sales.difal?.amountCents,3002);
+    const monthlyInputs=source.monthlyReports.map(m=>baselineMonth(m));
+    const currentPolicy=defaultDifalPolicy();
+    currentPolicy.operations.pure.exit=true;
+    const values={serviceRevenue:0,salesRevenue:300.10,simplePurchases:0,regularPurchases:100,
+      salaries:0,benefits:0,adminExpenses:0,rent:0,cardExpenses:0};
+    for(const choice of ['INCLUDE','EXCLUDE',undefined] as const){
+      const requestedPolicy=choice?{...currentPolicy,outgoingChoice:choice}:currentPolicy;
+      const input={simulationId:randomUUID(),generationId:gen._id,clientId,title:'DIFAL de saída sintético',
+        reportMonths:9,periodConfirmed:true,periodPolicy:'JAN_SEP_V1',rbt12Source:'MANUAL',rbt12ManualConfirmed:true,
+        monthlyGroups:monthlyInputs[0].groups,monthlyInputs,draft:{year:2027,salesAnnex:1,serviceAnnex:3,rbt12:100000,
+          values,difalPolicy:requestedPolicy}};
+      const saved=await createSimulation(actor,input);
+      const reopened=await getSimulation(saved._id);
+      assert.deepEqual(reopened.draft.difalPolicy,requestedPolicy);
+      assert.equal(reopened.result.regimes.find((r:any)=>r.id==='pure').dre.difal,choice==='INCLUDE'?-30.02:0);
+      assert(reopened.result.regimes.filter((r:any)=>r.id!=='pure').every((r:any)=>r.dre.difal===0));
+      assert.equal((await createSimulation(actor,input))._id,saved._id);
+    }
+    assert.deepEqual(before,await jobs.findOne(scope({_id:saleJob._id})));
+    await (await collection('generations')).updateOne(scope({_id:gen._id}),{$unset:{'companies.0.code':''}});
+    const recovered=await generationSimulator(gen._id,clientId,{periodPolicy:'JAN_SEP_V1'});
+    assert.equal(recovered.company.code,'856');
+    assert.equal(recovered.sales.difal?.amountCents,3002);
+    assert.deepEqual(await currentSalesDocumentDifal(saleJob._id),period);
+    await jobs.updateOne(scope({_id:saleJob._id}),{$set:{clientCode:'857'}});
+    await assert.rejects(currentSalesDocumentDifal(saleJob._id),(e:any)=>e.code==='GENERATION_INCONSISTENT');
+    await assert.rejects(generationSimulator(gen._id,clientId),(e:any)=>e.code==='GENERATION_INCONSISTENT');
+  } finally {
+    await (await database()).dropDatabase();await closeDatabase();resetLookupIndexes();
     if(oldDb===undefined)delete process.env.MONGODB_DB;else process.env.MONGODB_DB=oldDb;
     if(oldWs===undefined)delete process.env.WORKSPACE_ID;else process.env.WORKSPACE_ID=oldWs;
   }

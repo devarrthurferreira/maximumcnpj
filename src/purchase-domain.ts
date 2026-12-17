@@ -1,7 +1,7 @@
 import {difalDirectionSelection} from '../public/difal-policy.js';
 import type {DifalPolicy} from '../public/simulator-engine.js';
 import {calculateAnticipation,isAnticipationVersion,isPendingAnticipation,ANTICIPATION_RATE_PERCENT,type AnticipationResult,type AnticipationSummary,type AnticipationOrigin} from './icms-anticipation.ts';
-import { calculateDifal, isPendingDifal, normalizeUf, normalizeNatureCode, salesOperation, DIFAL_VERSION, DIFAL_PREVIOUS_VERSION, isDifalVersion, DIFAL_RATE_PERCENT, type SalesOperation, type DifalResult, type DifalSummary, type DifalOrigin } from './difal.ts';
+import { calculateDifal, isPendingDifal, normalizeUf, normalizeNatureCode, salesOperation, DIFAL_OPT_IN_VERSION, DIFAL_VERSION, DIFAL_PREVIOUS_VERSION, isDifalVersion, DIFAL_RATE_PERCENT, type SalesOperation, type DifalResult, type DifalSummary, type DifalOrigin } from './difal.ts';
 import { normalizeCnpj, csvEncode } from './domain.ts';
 import { documentKind } from './lookup-domain.ts';
 import { need } from './security.ts';
@@ -214,9 +214,14 @@ function rawDifalCsvFields(job:any,row:any,view:FinancialCsvView) {
   return [...prefix,version===DIFAL_VERSION?0:DIFAL_RATE_PERCENT,pending?'':moneyText(row.difal.baseCents),pending?'':moneyText(row.difal.amountCents),
     pending?(row.difal.reason==='MISSING_ISSUER_UF'?'Pendente — UF do emitente ausente':'Pendente — UF do destinatário ausente'):row.difal.reason,version,origin];
 }
+function explicitOutgoingSelection(policy:DifalPolicy|undefined, selection:ReturnType<typeof difalDirectionSelection>) {
+  return policy?.version==='DIFAL_SCENARIOS_V2' && policy.outgoingChoice==='INCLUDE' && selection?.enabled;
+}
 function selectedTaxCsvFields(raw: (string|number)[], view: FinancialCsvView, sales: boolean) {
   if(sales && raw[6]===DIFAL_VERSION)return raw;
   const choice = difalDirectionSelection(view.difalPolicy, sales ? 'exit' : 'entry');
+  if(sales && raw[6]===DIFAL_OPT_IN_VERSION && !explicitOutgoingSelection(view.difalPolicy,choice))
+    return [...raw.slice(0, 2), '', '0,00', '0,00', 'Saída sem inclusão explícita', ...raw.slice(6)];
   // A zero in the selected columns expresses an explicit exclusion, not missing
   // fiscal evidence. Original availability and amounts remain in audit columns.
   return choice && !choice.enabled ? [...raw.slice(0, 2), '', '0,00', '0,00', 'Não incluído por escolha', ...raw.slice(6)] : raw;
@@ -224,6 +229,8 @@ function selectedTaxCsvFields(raw: (string|number)[], view: FinancialCsvView, sa
 function taxAuditCsvFields(raw: (string|number)[], view: FinancialCsvView, sales: boolean) {
   if(sales && raw[6]===DIFAL_VERSION)return ['DIFAL de saída desativado',view.difalPolicy?.version||'',...raw.slice(2,6)];
   const choice = difalDirectionSelection(view.difalPolicy, sales ? 'exit' : 'entry');
+  if(sales && raw[6]===DIFAL_OPT_IN_VERSION && !explicitOutgoingSelection(view.difalPolicy,choice))
+    return ['Saída sem inclusão explícita',view.difalPolicy?.version||'',...raw.slice(2,6)];
   return [choice ? (choice.enabled ? choice.label : 'Não incluído por escolha — Simples puro e híbrido') : 'Sem escolha registrada — estimativa de origem', view.difalPolicy?.version || '', ...raw.slice(2, 6)];
 }
 export function purchaseCsv(job: any, rows: any[], view:FinancialCsvView = {}): string {

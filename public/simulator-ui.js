@@ -21,7 +21,7 @@ import {createEmptyDraft, calculateSimulation, defaultDifalPolicy, parseDifalPol
 import {JAN_SEP_POLICY,JAN_SEP_MODEL_VERSION,assertCompleteAnalysisPeriod} from './analysis-period.js';
 import {selectAvailableRbt12Months} from './simulator-period-selection.js';
 import {financialWarningDetail,renderFinancialAlerts,visibleSourceWarnings} from './financial-alerts-view.js';
-import {DIFAL_VERSION,normalizeUf} from './difal.js';
+import {DIFAL_OPT_IN_VERSION,normalizeUf} from './difal.js';
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const moneyFormatter = new Intl.NumberFormat('pt-BR', {style:'currency',currency:'BRL'});
@@ -36,7 +36,7 @@ const IMPORTED = ['salesOptantCents','salesNonOptantCents','salesCpfCents','purc
 const MANUAL = ['serviceRevenue','salaries','benefits','adminExpenses','rent','cardExpenses','financialExpenses','financialIncome'];
 const DIFAL_REGIMES=[['pure','Simples puro'],['hybrid','Simples híbrido']];
 const LEGACY_DIFAL_REGIMES=[...DIFAL_REGIMES,['presumed','Lucro Presumido'],['actual','Lucro Real']];
-const DIFAL_OPERATIONS=[['entry','DIFAL de entrada','Compras · antecipação de ICMS'],['exit','DIFAL de saída','Cálculo desativado']];
+const DIFAL_OPERATIONS=[['entry','DIFAL de entrada','Compras · antecipação de ICMS'],['exit','DIFAL de saída','Vendas interestaduais elegíveis']];
 const S = {source:null,savedAccounting:null,accountingEdits:{},user:null,key:'',result:null,months:1,edited:false,snapshot:null,parentId:null,pending:null,saving:false,viewPeriod:'annual',dreReportPeriod:'complete',readonly:false,rbt12ExtractionId:null,rbt12Data:null,rbt12DocumentId:null,rbt12DocumentConfirmed:false,rbt12DocumentRetryable:false,rbt12Sequence:0,pdfOperation:null,pdfUrl:null,readingPdf:false,calendarRegime:null,projectionKind:'sales',guided:false,guidedStage:false,guidedResume:false,rbt12Mode:'NONE',serviceMigration:null,draftMigrationNotice:null,dreShowPercent:false,dreVisibleRegimeIds:null,dreMonthView:true,dreMonth:0,dreContext:null,expandedDreGroups:new Set(DRE_EXPANDABLE_GROUP_KEYS),detailStates:new Map(),monthlyInputs:[],entry:0};
 let dreContextCache=null;
 const drePdf={operation:null,status:'',error:false,snapshot:null,optionsKey:null};
@@ -48,7 +48,8 @@ const fixedAnalysisPeriod=()=>S.source?.analysisPeriod?.version===JAN_SEP_POLICY
 // A compact Jan–Sep calendar may omit months; its selected index is not a month number.
 const dreMonthNumber=()=>fixedAnalysisPeriod()?Number((S.result?.result?.analysisPeriod?.includedMonths||S.source.analysisPeriod.includedMonths)[S.dreMonth]?.slice(5)):S.dreMonth+1;
 const sourceProjection=()=>actualMonths()?{...monthlyProjection(S.source.monthlyReports),...(fixedAnalysisPeriod()?{analysisPeriod:S.source.analysisPeriod}:{})}:annualizeReports(S.source.fields,S.months);
-const difalProjection = () => S.readonly ? S.snapshot?.difalProjection || null : actualMonths()?monthlyDifal(S.source.monthlyReports,S.source.sales.jobId):projectDifal(S.source.sales.difal, S.months, S.source.sales.jobId);
+const outgoingEligible = () => S.source?.outgoingDifalEligible===true;
+const difalProjection = () => S.readonly ? S.snapshot?.difalProjection || null : actualMonths()?monthlyDifal(S.source.monthlyReports,S.source.sales.jobId):projectDifal(S.source.sales.difal, S.months, S.source.sales.jobId, outgoingEligible());
 function rbt12Schedule(){
   if(S.readonly)return S.snapshot?.rbt12Schedule||S.snapshot?.result?.rbt12Schedule||null;
   if(!actualMonths()||S.rbt12Mode==='MANUAL'||S.source.sourceKind==='ACCOUNTING_ONLY'||
@@ -64,7 +65,7 @@ function difalSourceApplication(direction){
   const rbt12=S.readonly?null:value('rbt12'),schedule=S.readonly?null:rbt12Schedule();
   const rbt12ByMonth=Object.fromEntries(reports.map(item=>{const reference=schedule?.rows.find(entry=>entry.sourceMonth===item.sourceMonth);return [item.sourceMonth,S.rbt12Mode==='MANUAL'?rbt12:Number.isSafeInteger(reference?.rbt12Cents)?reference.rbt12Cents/100:null];}));
   const projection=direction==='exit'?difalProjection():null;
-  return buildDifalApplicationView({direction,policy:S.difalPolicy,reports,row,rbt12ByMonth,rbt12,
+  return buildDifalApplicationView({direction,outgoingDifalEligible:outgoingEligible(),policy:S.difalPolicy,reports,row,rbt12ByMonth,rbt12,
     currentCents:projection?.monthlyCents??null,totalCents:projection?.annualCents??null,sourceEstimate:direction==='exit'?S.source.sales?.difal:null,icmsOutside:localTaxesOutside(),snapshot:S.readonly?S.snapshot:null,monthIndex:S.dreMonth});
 }
 function updateAnticipationSource(){
@@ -80,19 +81,26 @@ function updateRbt12Schedule(){
 function savedDifalPolicy(snapshot){
   const value=snapshot?.result?.outgoingDifalDisabled?snapshot.result.difalPolicy||snapshot?.draft?.difalPolicy:snapshot?.draft?.difalPolicy||snapshot?.result?.difalPolicy;
   if(!value)return null;
-  try{return snapshot?.result?.outgoingDifalDisabled?editableDifalPolicy(value):parseDifalPolicy(value);}catch{return null;}
+  try{return snapshot?.result?.outgoingDifalDisabled?editableDifalPolicy(value,snapshot.source?.outgoingDifalEligible===true):parseDifalPolicy(value);}catch{return null;}
 }
-function editableDifalPolicy(value){
+function editableDifalPolicy(value,eligible=outgoingEligible()){
   const policy=upgradeDifalPolicy(value);
-  for(const [id] of DIFAL_REGIMES)policy.operations[id].exit=false;
+  if(!eligible||policy.outgoingChoice!=='INCLUDE'){
+    for(const [id] of DIFAL_REGIMES)policy.operations[id].exit=false;
+    if(!eligible)delete policy.outgoingChoice;
+  }
   return policy;
+}
+function outgoingSourcePreference(){
+  const policy=S.source?.difalPolicy;
+  return JSON.stringify([policy?.outgoingChoice??null,...DIFAL_REGIMES.map(([id])=>policy?.outgoingChoice==='INCLUDE'&&policy.operations?.[id]?.exit===true)]);
 }
 function difalSelectionSummary(policy){
   const current=editableDifalPolicy(policy);
-  return DIFAL_REGIMES.map(([id,name])=>`${name}: ${difalOperationSummary(current,id)}.`).join(' ')+' Saída desativada: R$ 0,00.';
+  return DIFAL_REGIMES.map(([id,name])=>`${name}: ${difalOperationSummary(current,id)}.`).join(' ')+(outgoingEligible()?'':' Saída desativada: R$ 0,00.');
 }
 function difalOperationSummary(policy,id){
-  if(!policy.enabled[id])return 'não incluir';
+  if(!policy.enabled[id])return policy.outgoingChoice==='INCLUDE'&&policy.operations?.[id]?.exit?'saída (vendas)':'não incluir';
   const operations=policy.operations?.[id];
   if(!operations)return ['pure','hybrid'].includes(id)?'entrada e saída':'saída (vendas)';
   return operations.entry&&operations.exit?'entrada e saída':operations.entry?'entrada (compras)':operations.exit?'saída (vendas)':'nenhuma operação selecionada';
@@ -100,11 +108,10 @@ function difalOperationSummary(policy,id){
 function syncDifalControls(){
   if(S.readonly)return;
   for(const [id] of DIFAL_REGIMES){
-    S.difalPolicy.operations[id].exit=false;
     const input=$(`#difal-enabled-${id}`);if(input)input.checked=S.difalPolicy.enabled[id];
     for(const [operation] of DIFAL_OPERATIONS){
       const field=$(`#difal-${operation}-${id}`);if(!field)continue;
-      field.checked=operation==='exit'?false:S.difalPolicy.operations[id][operation];field.disabled=operation==='exit'||!S.difalPolicy.enabled[id];
+      field.checked=S.difalPolicy.operations[id][operation];field.disabled=operation==='exit'?!outgoingEligible():!S.difalPolicy.enabled[id];
     }
   }
 }
@@ -113,8 +120,8 @@ function difalOptions(snapshot=null){
   const legacy=readonly&&policy?.version==='DIFAL_SCENARIOS_V1',chosen=readonly&&snapshot.draft?.regimeSelection?new Set(snapshot.result.regimes.map(row=>row.id)):null;
   const regimes=(legacy?LEGACY_DIFAL_REGIMES:DIFAL_REGIMES).filter(([id])=>!chosen||chosen.has(id));
   if(readonly&&chosen&&!regimes.length)return '';
-  const intro=readonly?'Escolhas registradas nesta versão. Os valores e os estados de aplicação permanecem como foram salvos.':'Escolha a antecipação das compras no Simples puro, híbrido ou ambos. '+OUTGOING_DIFAL_MESSAGE;
-  const controls=policy?`${legacy?'<p class="sim-help" data-difal-legacy-policy>Opções históricas: esta versão usava a regra anterior de DIFAL. Ao criar uma nova versão, o DIFAL de saída estará desativado. A antecipação das compras permanece independente.</p>':''}<div class="sim-difal-options-grid">${regimes.map(([id,name])=>`<article class="sim-difal-option" data-difal-option="${id}">${readonly?`<h4>${name}</h4><strong class="sim-difal-choice">${policy.enabled[id]?'Incluído por escolha':'Não incluído por escolha'}</strong><p class="sim-difal-scope">${esc(difalOperationSummary(policy,id))}</p>`:`<label for="difal-enabled-${id}"><input id="difal-enabled-${id}" data-difal-regime="${id}" type="checkbox" aria-label="Incluir DIFAL no ${name}" ${policy.enabled[id]?'checked':''}><span>${name}</span></label><fieldset class="sim-difal-operations"><legend>Onde incluir no ${name}?</legend>${DIFAL_OPERATIONS.map(([operation,label,description])=>`<label for="difal-${operation}-${id}"><input id="difal-${operation}-${id}" data-difal-operation="${operation}" data-difal-operation-regime="${id}" type="checkbox" aria-label="${label} no ${name}" ${operation==='entry'&&policy.operations[id][operation]?'checked':''} ${operation==='exit'||!policy.enabled[id]?'disabled':''}><span>${label}<small>${description}</small></span></label>`).join('')}</fieldset>`}<p class="sim-difal-option-state" data-difal-state="${id}" role="status"></p></article>`).join('')}</div><p class="sim-help" id="difal-options-context"></p>${readonly?'':'<p class="sim-help">A antecipação das compras pode ser incluída no Simples puro e híbrido. A entrada fica zerada quando a RBT12 da competência alcança R$ 3,6 milhões ou o ICMS está fora do DAS. O DIFAL de saída permanece desativado em todos os meses.</p>'}`:'<p class="sim-help" data-difal-legacy>Esta versão não registrava opções de DIFAL por regime. Consulte os valores preservados na DRE; o histórico não foi recalculado.</p>';
+  const intro=readonly?'Escolhas registradas nesta versão. Os valores e os estados de aplicação permanecem como foram salvos.':outgoingEligible()?'Marque a saída nos regimes do Simples em que deseja gerar o DIFAL sobre vendas elegíveis.':'Escolha a antecipação das compras no Simples puro, híbrido ou ambos. '+OUTGOING_DIFAL_MESSAGE;
+  const controls=policy?`${legacy?'<p class="sim-help" data-difal-legacy-policy>Opções históricas: esta versão usava a regra anterior de DIFAL.</p>':''}<div class="sim-difal-options-grid">${regimes.map(([id,name])=>`<article class="sim-difal-option" data-difal-option="${id}">${readonly?`<h4>${name}</h4><strong class="sim-difal-choice">${policy.enabled[id]||policy.outgoingChoice==='INCLUDE'&&policy.operations?.[id]?.exit?'Incluído por escolha':'Não incluído por escolha'}</strong><p class="sim-difal-scope">${esc(difalOperationSummary(policy,id))}</p>`:`<label for="difal-enabled-${id}"><input id="difal-enabled-${id}" data-difal-regime="${id}" type="checkbox" aria-label="${outgoingEligible()?'Incluir DIFAL de entrada':'Incluir DIFAL'} no ${name}" ${policy.enabled[id]?'checked':''}><span>${name}${outgoingEligible()?' · inclusão da entrada':''}</span></label><fieldset class="sim-difal-operations"><legend>Onde incluir no ${name}?</legend>${DIFAL_OPERATIONS.map(([operation,label,description])=>`<label for="difal-${operation}-${id}"><input id="difal-${operation}-${id}" data-difal-operation="${operation}" data-difal-operation-regime="${id}" type="checkbox" aria-label="${label} no ${name}" ${policy.operations[id][operation]?'checked':''} ${(operation==='exit'?!outgoingEligible():!policy.enabled[id])?'disabled':''}><span>${label}<small>${operation==='exit'&&!outgoingEligible()?'Cálculo desativado':description}</small></span></label>`).join('')}</fieldset>`}<p class="sim-difal-option-state" data-difal-state="${id}" role="status"></p></article>`).join('')}</div><p class="sim-help" id="difal-options-context"></p>${readonly?'':'<p class="sim-help">A antecipação das compras pode ser incluída no Simples puro e híbrido. A entrada segue a opção de ICMS da competência.</p>'}`:'<p class="sim-help" data-difal-legacy>Esta versão não registrava opções de DIFAL por regime. Consulte os valores preservados na DRE; o histórico não foi recalculado.</p>';
   return `<section id="sim-difal-options" class="sim-difal-options${readonly?' card is-readonly':''}${fixedAnalysisPeriod()?' is-fixed-period':''}" aria-labelledby="sim-difal-options-title"><h3 id="sim-difal-options-title">${fixedAnalysisPeriod()?'DIFAL · entrada e saída':'DIFAL nos cenários'}</h3><p class="sim-help">${intro}</p>${initial&&!fixedAnalysisPeriod()?`<p class="sim-difal-selection-summary" data-difal-selection-summary>${esc(difalSelectionSummary(policy))}</p><details class="sim-difal-review"><summary>Revisar DIFAL nos cenários</summary>${controls}</details>`:controls}</section>`;
 }
 function updateDifalOptions(){
@@ -134,7 +141,7 @@ function updateDifalOptions(){
   host.querySelector('#difal-options-context').textContent=sourceMonth?`Aplicação em ${competenceLabel(sourceMonth)}${rbt12===null?'':` · RBT12 ${money(rbt12)}`}.`:(S.readonly?'Aplicação preservada desta versão.':'Aplicação conforme a RBT12 informada.');
   for(const option of host.querySelectorAll('[data-difal-option]')){
     const id=option.dataset.difalOption;
-    const application=S.readonly?regimes?.find(row=>row.id===id)?.difalApplication:rbt12===null?null:resolveDifalApplication({policy:S.difalPolicy,regimeId:id,rbt12,icmsOutside:localTaxesOutside()});
+    const application=S.readonly?regimes?.find(row=>row.id===id)?.difalApplication:rbt12===null?null:resolveDifalApplication({policy:S.difalPolicy,regimeId:id,rbt12,icmsOutside:localTaxesOutside(),outgoingDifalEligible:outgoingEligible()});
     const status=host.querySelector(`[data-difal-state="${id}"]`);
     status.textContent=application?.message||(S.readonly?'Estado de aplicação não registrado nesta competência.':'Informe a RBT12 para conferir a aplicação.');
     option.dataset.state=application?.reason||'UNAVAILABLE';
@@ -259,8 +266,11 @@ function display(prefill=null) {
     if(event.target.dataset.difalRegime)S.difalPolicy.enabled[event.target.dataset.difalRegime]=event.target.checked;
     if(event.target.dataset.difalOperation){
       const operation=event.target.dataset.difalOperation;
-      if(operation==='exit')event.target.checked=false;
-      S.difalPolicy.operations[event.target.dataset.difalOperationRegime][operation]=operation==='exit'?false:event.target.checked;
+      if(operation==='exit'&&!outgoingEligible())event.target.checked=false;
+      S.difalPolicy.operations[event.target.dataset.difalOperationRegime][operation]=event.target.checked;
+      if(operation==='exit'&&outgoingEligible()){
+        S.difalPolicy.outgoingChoice=DIFAL_REGIMES.some(([id])=>S.difalPolicy.operations[id].exit)?'INCLUDE':'EXCLUDE';
+      }
     }
     if(S.savedAccounting?.managed&&actualMonths()&&MANUAL.slice(1).includes(event.target.id)){
       const month=S.monthlyInputs[S.entry].sourceMonth;
@@ -346,23 +356,27 @@ function updateDifalSource() {
   host.innerHTML=renderDifalAppliedSource({view:difalSourceApplication('exit'),sourceHtml:host.innerHTML,auditOpen});
 }
 function renderDifalSource(host) {
-  if(!S.readonly||S.snapshot?.result?.outgoingDifalDisabled===true){
+  if(!outgoingEligible()&&(!S.readonly||S.snapshot?.result?.outgoingDifalDisabled===true)){
     const reports=S.source.monthlyReports||[],current=S.readonly?reports.find(item=>item.month===dreMonthNumber()):reports[S.entry];
     const open=host.querySelector('[data-difal-disclosure],[data-difal-source-disclosure]')?.open||false;
     host.innerHTML=`<section class="sim-difal-card" aria-labelledby="sim-difal-title"><header class="sim-difal-header"><div><span class="eyebrow">RELATÓRIO DE VENDAS / SAÍDAS</span><h3 id="sim-difal-title">DIFAL de saída</h3></div><span class="sim-state-badge">Desativado</span></header><p class="sim-difal-explanation" data-difal-empty data-difal-disabled>${OUTGOING_DIFAL_MESSAGE}</p><div class="sim-difal-metrics"><article><span>${current?esc(competenceLabel(current.sourceMonth)):'Valor mensal'}</span><strong data-difal-monthly>${money(0)}</strong><small>Saída desativada</small></article><article><span>Total do período</span><strong data-difal-annual data-difal-amount>${money(0)}</strong><small>${reports.length?`${reports.length} competências importadas`:'Período da análise'}</small></article></div>${reports.length?`<details data-difal-disclosure ${open?'open':''}><summary>Conferir DIFAL de todos os meses</summary><div class="projection-table-wrap"><table><thead><tr><th scope="col">Competência</th><th scope="col">DIFAL de saída</th></tr></thead><tbody>${reports.map(report=>`<tr><th scope="row">${esc(competenceLabel(report.sourceMonth))}</th><td>${money(0)}</td></tr>`).join('')}</tbody></table></div></details>`:''}<p class="sim-help">Regra gerencial desta análise. A antecipação das compras permanece independente.</p></section>`;return;
   }
   const difal=S.source.sales.difal;
+  if(!S.readonly&&outgoingEligible()&&(actualMonths()?S.source.monthlyReports.some(row=>row.difal?.version!==DIFAL_OPT_IN_VERSION):difal?.version!==DIFAL_OPT_IN_VERSION)){
+    host.innerHTML='<section class="sim-difal-card is-pending"><h3>DIFAL de saída</h3><p>Aguardando a estimativa das vendas elegíveis desta empresa. Confira a leitura do relatório de saídas.</p></section>';
+    return;
+  }
   if(actualMonths()){
     const projected=difalProjection(),reports=S.source.monthlyReports;
     const row=S.readonly?reports.find(item=>item.month===dreMonthNumber()):reports[S.entry],current=row?.difal;
     const open=host.querySelector('[data-difal-disclosure],[data-difal-source-disclosure]')?.open||false;
     if(!projected){host.innerHTML='<section class="sim-difal-card is-pending"><h3>DIFAL indisponível</h3><p>Reimporte as vendas com a UF do emitente e do destinatário para conferir a estimativa.</p></section>';return;}
     const adjusted=S.readonly?S.edited:monthHasAdjustments(S.entry);
-    const noSales=projected.sourceVersion===DIFAL_VERSION&&!!normalizeUf(projected.issuerUf)&&projected.pendingLines===0&&projected.eligibleLines===0&&projected.sourceBaseCents===0&&projected.sourceAmountCents===0;
+    const noSales=projected.sourceVersion===DIFAL_OPT_IN_VERSION&&!!normalizeUf(projected.issuerUf)&&projected.pendingLines===0&&projected.eligibleLines===0&&projected.sourceBaseCents===0&&projected.sourceAmountCents===0;
     host.innerHTML=`<section class="sim-difal-card${projected.pendingLines?' is-pending':''}" aria-labelledby="sim-difal-title">
       <header class="sim-difal-header"><div><span class="eyebrow">RELATÓRIO DE VENDAS / SAÍDAS</span><h3 id="sim-difal-title">DIFAL por competência</h3></div><span class="sim-state-badge${projected.pendingLines?' is-adjusted':''}">${projected.pendingLines?'UFs pendentes':noSales?'Não possui DIFAL de vendas':'Estimativa gerencial · 10%'}</span></header>
       <div class="sim-difal-metrics"><article class="sim-difal-current"><span>${row?esc(competenceLabel(row.sourceMonth)):'Mês sem dados importados'}</span><strong data-difal-monthly>${!current?'—':current.pendingLines&&!current.eligibleLines?'Pendente':money(current.amountCents/100)}</strong><small>${current?.pendingLines?'Valor parcial · confira as UFs':'DIFAL do mês'}</small></article><article><span>Base elegível do mês</span><strong>${current?money(current.baseCents/100):'—'}</strong><small>${current?`${current.eligibleLines} ${current.eligibleLines===1?'linha elegível':'linhas elegíveis'} · emitente ${esc(current.issuerUf||'sem UF')}`:'Fora do período dos relatórios'}</small></article><article><span>Total do período importado</span><strong data-difal-annual data-difal-amount>${money(projected.annualCents/100)}</strong><small>Soma de ${reports.length} ${reports.length===1?'competência':'competências'}</small></article></div>
-      <p class="sim-difal-explanation">10% sobre vendas interestaduais ${projected.sourceVersion==='DIFAL_ESTIMATE_V4'?'para CPF ou CNPJ válido':'para pessoa física (CPF)'}, conforme as naturezas de venda. A aplicação na DRE segue as opções de cada cenário e o sublimite do Simples; serviços ficam fora da base.</p>
+      <p class="sim-difal-explanation">10% sobre vendas interestaduais ${projected.sourceVersion==='DIFAL_ESTIMATE_V4'?'para CPF ou CNPJ válido':'para pessoa física (CPF)'}, conforme as naturezas de venda. A aplicação na DRE segue as opções de cada cenário e as regras de aplicação da competência; serviços ficam fora da base.</p>
       ${noSales?'<p class="sim-difal-explanation" data-difal-empty role="status">Não possui vendas elegíveis para CPF de outro estado no período. DIFAL de vendas: R$ 0,00.</p>':''}
       ${projected.pendingLines?`<p class="sim-difal-warning" data-difal-pending role="status">Estimativa parcial: ${projected.pendingLines} linhas aguardam UF. Confira e reimporte as vendas.</p>`:''}
       <details data-difal-disclosure ${open?'open':''}><summary>Conferir DIFAL de todos os meses<span aria-hidden="true">+</span></summary><div class="projection-table-wrap" role="region" aria-label="DIFAL de todas as competências" tabindex="0"><table><thead><tr><th scope="col">Competência</th><th scope="col">Base elegível</th><th scope="col">DIFAL estimado</th></tr></thead><tbody>${reports.map(item=>`<tr${item===row?' class="is-current"':''}><th scope="row">${esc(competenceLabel(item.sourceMonth))}${item===row?'<small>Selecionada</small>':''}</th><td>${money(item.difal.baseCents/100)}</td><td>${money(item.difal.amountCents/100)}${item.difal.pendingLines?' · parcial':''}</td></tr>`).join('')}</tbody></table></div></details>
@@ -381,10 +395,10 @@ function renderDifalSource(host) {
   const projected=difalProjection();
   const pending=Number(difal.pendingLines||0)>0;
   const noCalculatedLines=pending&&!difal.eligibleLines;
-  const noSales=difal.version===DIFAL_VERSION&&!!normalizeUf(difal.issuerUf)&&difal.pendingLines===0&&difal.eligibleLines===0&&difal.baseCents===0&&difal.amountCents===0;
+  const noSales=difal.version===DIFAL_OPT_IN_VERSION&&!!normalizeUf(difal.issuerUf)&&difal.pendingLines===0&&difal.eligibleLines===0&&difal.baseCents===0&&difal.amountCents===0;
   host.innerHTML=`<section class="sim-note" aria-labelledby="sim-difal-title"><h3 id="sim-difal-title">DIFAL estimado · relatório e DRE</h3>
     <div class="sim-detail-grid"><article><span>Total importado · ${esc(difal.ratePercent)}%</span><strong data-difal-amount>${noCalculatedLines?'Pendente':money(difal.amountCents/100)}</strong></article><article><span>Base das vendas elegíveis</span><strong>${money(difal.baseCents/100)}</strong></article><article><span>Vendas elegíveis no arquivo</span><strong>${esc(difal.eligibleLines)}</strong><small>UF do emitente: ${esc(difal.issuerUf||'não informada')}</small></article>${projected?`<article><span>DIFAL mensal na DRE</span><strong data-difal-monthly>${noCalculatedLines?'Pendente':money(projected.monthlyCents/100)}</strong><small>Total importado ÷ ${S.months} ${S.months===1?'mês':'meses'}</small></article><article><span>DIFAL anual na DRE</span><strong data-difal-annual>${noCalculatedLines?'Pendente':money(projected.annualCents/100)}</strong><small>Média mensal × 12</small></article>`:''}</div>
-    <p>Alíquota média estimada de ${esc(difal.ratePercent)}%, que não corresponde necessariamente à alíquota legal de cada operação. ${projected?'A inclusão na DRE e nos tributos segue a escolha de cada regime e o sublimite do Simples. O total importado é dividido pelo período confirmado e projetado em 12 meses. Serviços, inclusive natureza 9000, não integram a base elegível.':'Esta versão histórica preserva o DIFAL como referência separada; seus tributos e resultados não foram recalculados.'}</p>
+    <p>Alíquota média estimada de ${esc(difal.ratePercent)}%, que não corresponde necessariamente à alíquota legal de cada operação. ${projected?'A inclusão na DRE e nos tributos segue a escolha de cada regime e as regras de aplicação da competência. O total importado é dividido pelo período confirmado e projetado em 12 meses. Serviços, inclusive natureza 9000, não integram a base elegível.':'Esta versão histórica preserva o DIFAL como referência separada; seus tributos e resultados não foram recalculados.'}</p>
     ${noSales?'<p data-difal-empty role="status">Não possui vendas elegíveis para CPF de outro estado no período. DIFAL de vendas: R$ 0,00.</p>':''}
     ${pending?`<p data-difal-pending>Estimativa parcial: ${esc(difal.pendingLines)} ${difal.pendingLines===1?'linha depende':'linhas dependem'} de UF para verificar a aplicação do DIFAL. ${projected?'A DRE considera apenas as linhas calculadas e pode subestimar o valor. ':''}Confira e reimporte as vendas.</p>`:''}
     ${adjusted?'<p data-difal-adjusted role="status">As vendas mensais foram ajustadas. O DIFAL permanece vinculado às operações importadas; para atualizar sua base, valor ou elegibilidade, corrija e reimporte as vendas com os dados de cada operação.</p>':''}
@@ -490,13 +504,23 @@ function includesRental9005002() {
 function saveDraft() {
   captureMonth();
   const data={accountingEdits:S.accountingEdits,accountingRevision:accountingRevision(),cbsIbsPercent:Number($('#cbs-ibs-percent').value),icmsOutside:localTaxesOutside(),difalPolicy:parseDifalPolicy(S.difalPolicy),monthlyInputs:actualMonths()?S.monthlyInputs:undefined,entry:S.entry,projectionVersion:actualMonths()?'REPORT_MONTHS_V1':hasImportedServices()?'AVERAGE_X12_V2':'AVERAGE_X12_V1',operationVersion:S.source.operationVersion||null,excludesAssetSales:excludesAssetSales(),includesRental9005002:includesRental9005002(),revenueSplitVersion:S.source.revenueSplit?.version||null,serviceMigrationConfirmed:$('#service-migration-confirm')?.checked===true,months:S.months,edited:S.edited,confirmed:$('#period-confirm').checked,rbt12ExtractionId:S.rbt12ExtractionId,rbt12Document:S.rbt12DocumentId?{documentId:S.rbt12DocumentId,sourceKey:rbt12SourceKey()}:null,rbt12Mode:S.rbt12Mode,rbt12ManualConfirmed:S.rbt12Mode==='MANUAL'&&$('#rbt12-manual-confirm').checked,fields:Object.fromEntries([...IMPORTED,...MANUAL,'rbt12'].map(key=>{const field=$('#'+key);return [key,field.value!==''&&field.validity.valid?Number(field.value).toFixed(2):field.value];})),year:$('#simulation-year').value,salesAnnex:$('#sales-annex').value,serviceAnnex:$('#service-annex').value};
+  if(outgoingEligible())data.outgoingSourcePreference=outgoingSourcePreference();
   try { sessionStorage.setItem(S.key,JSON.stringify(data)); $('#draft-status').textContent='Rascunho salvo nesta aba. Após alterar valores, gere a simulação novamente.'; }
   catch { $('#draft-status').textContent='Não foi possível guardar o rascunho nesta aba. Mantenha a página aberta até concluir.'; }
 }
 function restoreDraft() {
   try {
     const data=JSON.parse(sessionStorage.getItem(S.key)||'null'); if(!data || !Number.isInteger(data.months) || data.months<1 || data.months>12) return;
-    if(Object.hasOwn(data,'difalPolicy'))applyDifalPolicy(data.difalPolicy);
+    if(Object.hasOwn(data,'difalPolicy')){
+      const restored=editableDifalPolicy(data.difalPolicy);
+      if(outgoingEligible()&&data.outgoingSourcePreference!==outgoingSourcePreference()){
+        const current=editableDifalPolicy(S.source.difalPolicy);
+        if(current.outgoingChoice)restored.outgoingChoice=current.outgoingChoice;
+        else delete restored.outgoingChoice;
+        for(const [id] of DIFAL_REGIMES)restored.operations[id].exit=current.operations[id].exit;
+      }
+      applyDifalPolicy(restored);
+    }
     if(CBS_IBS_OPTIONS.some(option=>option.percent===data.cbsIbsPercent))$('#cbs-ibs-percent').value=String(data.cbsIbsPercent);
     $('#icms-outside').value=data.icmsOutside===true?'outside':'inside';
     if(S.source.periodBasis!=='COLUMN_H')S.months=data.months; $('#period-months').value=String(S.months);applyReports();

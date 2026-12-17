@@ -1,3 +1,4 @@
+import {DIFAL_VERSION,DIFAL_OPT_IN_VERSION,type DifalSummary} from './difal.ts';
 import {fiscalEvidence,ISSUANCE_POLICY} from './issuance-purchases.ts';
 import {DRE_LEASE_MS} from '../public/dre-request-timing.js';
 import {randomUUID} from 'node:crypto';
@@ -20,7 +21,7 @@ import {upgradeDifalPolicy} from '../public/simulator-engine.js';
 import {rentalIssRefreshPending,rentalIssVersionForSource,regularIssVersionForSource} from './rental-iss-refresh.ts';
 import type {DifalPolicy} from '../public/simulator-engine.js';
 import {ANALYSIS_VERSION,ANALYSIS_GROUPS,ACCOUNTING_FIELDS,analysisObject,analysisId,analysisRevision,
-  analysisYear,analysisSelection,analysisDifalPolicy,defaultFiscalData,effectiveAnalysisDifalPolicy,parseFiscalData,parseAccountingData,accountingForYear} from './analysis-contract.ts';
+  analysisYear,analysisSelection,analysisDifalPolicy,checkOutgoingDifalScope,defaultFiscalData,effectiveAnalysisDifalPolicy,parseFiscalData,parseAccountingData,accountingForYear} from './analysis-contract.ts';
 import type {AnalysisConfig,AccountingData,FiscalData,AnalysisIssue} from './analysis-contract.ts';
 import {accountingOnlyPeriod,partialAnalysisAvailability,incompleteSnapshot,partialSnapshotFields} from './analysis-partial.ts';
 import type {MissingSector,PartialAnalysis} from './analysis-partial.ts';
@@ -68,8 +69,20 @@ function ordered(value:any):any {
   return value;
 }
 function fingerprint(source:Source,reference:unknown,config:AnalysisConfig,data:FiscalData){
-  return digest(JSON.stringify(ordered({generationId:source.generationId,clientId:source.clientId,purchases:source.purchases,sales:source.sales,
-    monthlyReports:source.monthlyReports.map(fiscalEvidence),fields:source.fields,period:source.period,analysisPeriod:source.analysisPeriod,importedOperationAudit:source.importedOperationAudit,operationVersion:source.operationVersion,
+  // Showing a new optional estimate must not invalidate a previously confirmed fiscal sector.
+  // A new election captures its full evidence under its own revision.
+  const legacy=source.outgoingDifalEligible===true && !Object.hasOwn(data.difalPolicy,'outgoingChoice');
+  const originalSummary=(difal:DifalSummary|null|undefined)=>difal?.version===DIFAL_OPT_IN_VERSION
+    ?{...difal,version:DIFAL_VERSION,baseCents:0,amountCents:0,eligibleLines:0,pendingLines:0}:difal;
+  const sales=legacy?{...source.sales,difal:originalSummary(source.sales.difal)}:source.sales;
+  const monthlyReports=source.monthlyReports.map(row=>{
+    const evidence=fiscalEvidence(row);
+    if(!legacy)return evidence;
+    const {outgoingDifalEligible:_,...original}=evidence;
+    return {...original,difal:originalSummary(row.difal)};
+  });
+  return digest(JSON.stringify(ordered({generationId:source.generationId,clientId:source.clientId,purchases:source.purchases,sales,
+    monthlyReports,fields:source.fields,period:source.period,analysisPeriod:source.analysisPeriod,importedOperationAudit:source.importedOperationAudit,operationVersion:source.operationVersion,
     reference,year:config.year,regimeSelection:config.regimeSelection,salesAnnex:data.salesAnnex,serviceAnnex:data.serviceAnnex,
     difalPolicy:data.difalPolicy,icmsOutside:data.icmsOutside,monthlyOverrides:data.monthlyOverrides,
     ...(data.cbsIbsPercent!==undefined&&data.cbsIbsPercent!==100?{cbsIbsPercent:data.cbsIbsPercent}:{})})));
@@ -291,6 +304,7 @@ async function ensureAnalysis(actor:LookupActor,clientId:string,year:2027|2028,s
   }
   const client=await(await collection('clients')).findOne(scope({_id:clientId,active:true}));
   need(client,'Empresa ativa não encontrada.',404,'NOT_FOUND');
+  checkOutgoingDifalScope(difalPolicy,client.code);
   const now=new Date(),item:Analysis={_id:randomUUID(),...scope(),version:ANALYSIS_VERSION,clientId,company:{name:client.name,code:client.code||null,cnpj:client.cnpj||null},
     activated:activate,revision:0,config:{revision:0,year,regimeSelection:selection},fiscal:sector(defaultFiscalData(selection),actor,now),
     accounting:sector({months:[]},actor,now),currentSimulation:null,legacy:false,createdAt:now,createdBy:author(actor),updatedAt:now};
@@ -433,6 +447,7 @@ export async function updateAnalysisSector(actor:LookupActor,id:string,kind:'fis
   let confirmation:Sector<FiscalData>['confirmation']=null;
   if(kind==='fiscal'){
     const fiscal=data as FiscalData;
+    checkOutgoingDifalScope(fiscal.difalPolicy,prior.company.code);
     if(fiscal.generationId){
       try{
         const generation=await getGeneration(fiscal.generationId);
@@ -478,6 +493,11 @@ export async function importAnalysisGeneration(actor:LookupActor,id:string,input
     need(item.fiscal.revision===expected && item.config.revision===configRevision,conflict().message,409,'ANALYSIS_CONFLICT');
     const generationId=deterministicId(`import:${item._id}:${expected}:${configRevision}`);
     const effectivePolicy=effectiveAnalysisDifalPolicy(item.fiscal.data.difalPolicy,item.config.regimeSelection);
+    // The outgoing election belongs to the analysis. Source reports keep their V6 contract.
+    if(effectivePolicy.outgoingChoice!==undefined){
+      delete effectivePolicy.outgoingChoice;
+      for(const regime of ['pure','hybrid'] as const)effectivePolicy.operations[regime].exit=false;
+    }
     await preserveRevision(item);
     await createGeneration(actor,{generationId,clientIds:[item.clientId],requiredReports:['PURCHASES','SALES'],companyDifalPolicies:[{clientId:item.clientId,difalPolicy:effectivePolicy}]});
     const now=new Date(),data={...item.fiscal.data,generationId,monthlyOverrides:null};
