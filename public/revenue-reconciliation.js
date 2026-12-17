@@ -1,5 +1,7 @@
 import {assertCompleteAnalysisPeriod} from './analysis-period.js';
 /** A presentation bridge over reconciled, captured revenue. It never changes a tax input. */
+export const CUSTOMER_REVENUE_LABELS = Object.freeze({OPTANTE:'Optantes do Simples Nacional',
+  NAO_OPTANTE:'Demais clientes (exceto CPF)', CPF:'Pessoas físicas (CPF)', ADJUSTMENT:'Ajuste da DRE sem cliente identificado'});
 export const REVENUE_RECONCILIATION_VERSION = 'REVENUE_RECONCILIATION_V1';
 const INPUTS = ['grossSalesCents', 'serviceSalesCents', 'salesReturnsCents'];
 const AMOUNTS = [...INPUTS, 'grossRevenueCents', 'revenueAfterReturnsCents'];

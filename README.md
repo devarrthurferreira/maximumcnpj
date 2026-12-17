@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.77.6
+# Maximum CNPJ · v0.77.7
+
+## Para quem sua empresa vende?
+
+O resumo de saídas mostra vendas e serviços, devoluções de venda e receita por grupo de clientes. As devoluções registradas nas entradas reduzem o grupo correspondente. Os percentuais usam a receita total considerada. Quando a DRE publicada usa os mesmos relatórios, competências e valores de origem, os ajustes entram em uma linha própria sem atribuição de cliente. O relatório detalhado mantém os dados originais para conferência. O PDF e o CSV de fechamento incluem o quadro de clientes.
+
+## v0.77.6
 
 ## DIFAL de saída nas vendas interestaduais
 

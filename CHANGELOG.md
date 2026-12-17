@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.7] - 2026-12-17
+
+- Concilia o resumo de saídas por tipo de cliente com vendas, serviços, devoluções das entradas e ajustes da DRE publicada do mesmo período. A tela, a impressão, o PDF e o CSV de fechamento usam a receita considerada como base dos percentuais.
+
 ## [0.77.6] - 2026-12-17
 
 - Aplica a estimativa de DIFAL de saída por escolha do Fiscal no Presumido e no Real. A emissão calcula os quatro regimes e registra saída zero nos dois cenários do Simples.

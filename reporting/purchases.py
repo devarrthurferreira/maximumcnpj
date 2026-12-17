@@ -20,7 +20,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 
 from .brand import draw_brand_header
 from .difal_policy import report_difal_policy, direction_selection
-from .revenue import RevenueEvidence, report_revenue_reconciliation, sales_revenue_operation, unavailable_revenue
+from .revenue import CUSTOMER_LABELS, apportion_signed_percentages, RevenueEvidence, report_revenue_reconciliation, sales_revenue_operation, unavailable_revenue
 from .core import VERSION, display_date, number, percent, require, utcnow, snapshot_source
 from .storage import job_database
 from .difal import DIFAL_VERSION, DIFAL_CPF_CNPJ_VERSION, DIFAL_VERSIONS, DIFAL_RATE_PERCENT, PENDING_REASONS, normalize_uf, calculate_difal, sales_operation
@@ -97,16 +97,7 @@ def signed_reporting_percentages(values, denominator):
     """Signed largest remainders preserve empty groups and reconcile exactly to 100%."""
     values, denominator = [_signed_integer(value) for value in values], _signed_integer(denominator)
     _check(bool(values) and sum(values) == denominator)
-    if not denominator:
-        return [0 for _ in values]
-    direction = -1 if denominator < 0 else 1
-    quotients = [divmod(value * 10000 * direction, abs(denominator)) for value in values]
-    basis_points = [quotient for quotient, _ in quotients]
-    remaining = 10000 - sum(basis_points)
-    order = sorted(range(len(values)), key=lambda index: (-quotients[index][1], index))
-    for index in order[:remaining]:
-        basis_points[index] += 1
-    return [value / 100 for value in basis_points]
+    return apportion_signed_percentages(values, denominator)
 
 
 def _check(condition):
@@ -511,7 +502,7 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
         anticipation = derived_anticipation if derivation_complete else None
         anticipation_origin = 'DERIVED_FROM_SNAPSHOT' if derivation_complete else 'UNAVAILABLE'
     return {'job': {key: job.get(key) for key in ('_id', 'mode', 'clientId', 'clientCode', 'clientName', 'fileName', 'completedAt', 'reportPeriod', 'difalVersion', 'anticipationVersion')},
-            'reportType': 'SALES' if sales else 'PURCHASES', '_revenueEvidence': revenue_evidence.finish(),
+            'reportType': 'SALES' if sales else 'PURCHASES', '_revenueEvidence': revenue_evidence.finish(statuses),
             'totalCents': total_cents, 'cnpjCents': cnpj_cents, 'nonCnpjCents': non_cnpj_cents,
             'lineCount': line_count, 'uniqueSuppliers': unique, 'groups': list(groups.values()),
             'uniqueDocuments': unique_documents, 'nonCnpjDocumentCount': len(non_cnpj_documents),
@@ -637,6 +628,8 @@ def purchase_story(meta, width, styles):
              p(f'Arquivo: {job.get("fileName") or "Não informado"}'), p(period_text, 'small'),
              p(f'Consulta: {job["_id"]} | Conclusão: {display_date(job.get("completedAt"))} | '
                f'Emissão: {display_date(meta["generatedAt"])}', 'small')]
+    if sales:
+        story += customer_revenue_story(meta.get('revenueReconciliation'), width, styles)
     if not sales and selected is None:
         story += [p('Compras consideradas: indisponível neste histórico', 'heading'),
                   p('Há naturezas ausentes ou incompletas nas linhas salvas. Reimporte as compras para aplicar '
@@ -762,6 +755,27 @@ def purchase_story(meta, width, styles):
           'Referência fiscal não informada. Este PDF lê o snapshot reconciliado e não faz nova consulta.', 'small'),
     ]
     story += revenue_story(meta.get('revenueReconciliation'), width, styles)
+    return story
+
+
+def customer_revenue_story(closing, width, styles):
+    p = lambda value, style='body': purchase_paragraph(value, styles, style)
+    story = [p('Para quem sua empresa vende?', 'heading')]
+    summary = (closing or {}).get('customers')
+    if not summary:
+        return story + [p((closing or {}).get('reason') or 'Distribuição da receita indisponível sem um par de relatórios conciliado.', 'small')]
+    rows = [['Clientes', 'Vendas e serviços', 'Devoluções', 'Ajustes da DRE', 'Receita considerada', 'Participação']]
+    for group in summary['groups']:
+        rows.append([CUSTOMER_LABELS[group['key']], money(group['grossCents']), money(-group['returnsCents']),
+                     money(group['adjustmentCents']), money(group['totalCents']),
+                     percent(group['percent']) if group['percent'] is not None else '—'])
+    rows.append(['TOTAL', money(closing['grossRevenueCents']), money(-closing['salesReturnsCents']),
+                 money(summary['adjustmentCents']), money(summary['totalCents']),
+                 percent(100) if summary['totalCents'] > 0 else '—'])
+    story += [purchase_table(rows, (.25, .17, .14, .15, .17, .12), width, styles, True, padding=5), Spacer(1, 4),
+              p('Cada devolução de venda é abatida uma vez no grupo do documento de entrada. Demais clientes inclui '
+                'CNPJs não optantes, enquadramentos não confirmados e outros documentos. ' +
+                ('Receita conciliada com a DRE publicada do mesmo período.' if summary['simulationId'] else 'Base de receita dos documentos.'), 'small')]
     return story
 
 

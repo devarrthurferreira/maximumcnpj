@@ -110,3 +110,16 @@ for(const type of ['PURCHASES','SALES'])test(`geração que selecionou apenas ${
   await page.goto(`/generations.html?id=${generationId}`);const panel=page.locator('[data-generation-revenue-client]');await panel.scrollIntoViewIfNeeded();
   await expect(panel.locator('[data-revenue-status]')).toHaveAttribute('data-revenue-status','unavailable');await expect(panel).toContainText('O fechamento da receita exige compras e vendas');await expect(panel.locator('[data-revenue-value]')).toHaveText(['—','—','—']);expect(generationReads).toEqual([]);
 });
+
+test('o resumo de saídas soma os grupos e o ajuste da DRE após uma devolução',async({page})=>{
+  const revenue={...closing(15000),customers:{totalCents:125000,adjustmentCents:20000,simulationId:'published',groups:[
+    {key:'CPF',grossCents:120000,returnsCents:15000,adjustmentCents:0,totalCents:105000,percent:84},
+    {key:'ADJUSTMENT',grossCents:0,returnsCents:0,adjustmentCents:20000,totalCents:20000,percent:16}
+  ]}};
+  await mount(page,{sales:true,revenue});
+  await page.goto(`/purchases.html?type=SALES&client=${clientId}&job=${salesJobId}`);
+  const table=page.locator('[data-sales-audience="available"]');
+  await expect(table.getByRole('row',{name:/Pessoas físicas/})).toContainText('1.050,00');
+  await expect(table.getByRole('row',{name:/sem cliente identificado/})).toContainText('16,00%');
+  await expect(table.locator('tfoot')).toContainText('1.250,00');
+});

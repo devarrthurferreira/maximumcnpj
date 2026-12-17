@@ -1,3 +1,4 @@
+import {CUSTOMER_REVENUE_LABELS} from '../public/revenue-reconciliation.js';
 import {buildAnalysisPeriod,assertCompleteAnalysisPeriod} from '../public/analysis-period.js';
 import {MongoNetworkError,MongoOperationTimeoutError,MongoServerError,MongoServerSelectionError} from 'mongodb';
 import {isStorageQuotaError} from './mongo-connections.ts';
@@ -527,15 +528,15 @@ export async function reconciledPurchaseData(id: string, requireComplete = true,
 export async function reconciledPurchaseSummary(id: string, requireComplete = true, mode: FinancialMode = PURCHASE_MODE) {
   return (await reconciledPurchaseData(id,requireComplete,mode)).summary;
 }
-const readRevenueSummary = (id:string, mode:FinancialMode) => reconciledPurchaseSummary(id, true, mode);
+const readRevenueData = (id:string, mode:FinancialMode) => reconciledPurchaseData(id, true, mode);
 
 /** Public report view. The immutable file totals and the paired revenue closing remain separate. */
 export async function purchaseSummary(id:string, requireComplete = true, mode:FinancialMode = PURCHASE_MODE) {
-  const summary = await reconciledPurchaseSummary(id, requireComplete, mode);
-  return {...summary, revenueReconciliation:await reportRevenueReconciliation(summary, readRevenueSummary)};
+  const data = await reconciledPurchaseData(id, requireComplete, mode);
+  return {...data.summary, revenueReconciliation:await reportRevenueReconciliation(data, readRevenueData)};
 }
 export async function generationRevenue(id:string, clientId:string) {
-  return generationRevenueReconciliation(id, clientId, readRevenueSummary);
+  return generationRevenueReconciliation(id, clientId, readRevenueData);
 }
 export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MODE) {
   const summary = await purchaseSummary(id, true, mode), closing = summary.revenueReconciliation;
@@ -556,6 +557,18 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
     textRow(['Competência', 'Vendas de mercadorias (R$)', 'Serviços de venda (R$)', 'Receita bruta (R$)', 'Devoluções de venda — dedução (R$)', 'Receita após devoluções (R$)']);
     for (const month of closing.monthly) moneyRow(month.sourceMonth, [month.grossSalesCents, month.serviceSalesCents,
       month.grossRevenueCents, -month.salesReturnsCents, month.revenueAfterReturnsCents]);
+    if (mode === SALES_MODE && closing.customers) {
+      const {groups, totalCents, adjustmentCents} = closing.customers;
+      textRow([]);textRow(['Para quem sua empresa vende?']);
+      textRow(['Clientes', 'Vendas e serviços (R$)', 'Devoluções de venda (R$)', 'Ajustes da DRE (R$)', 'Receita considerada (R$)', 'Participação (%)']);
+      const customerRow = (label:string, amounts:number[], percent:number|null) => {
+        rows.push([textCell(label), ...amounts.map(moneyText), percent === null ? '' : percent.toFixed(2).replace('.', ',')].join(';'));
+      };
+      for (const group of groups) {
+        customerRow(CUSTOMER_REVENUE_LABELS[group.key], [group.grossCents, -group.returnsCents, group.adjustmentCents, group.totalCents], group.percent);
+      }
+      customerRow('Total da receita por cliente', [closing.grossRevenueCents!, -closing.salesReturnsCents!, adjustmentCents, totalCents], totalCents > 0 ? 100 : null);
+    }
     textRow([]);textRow(['Base', 'Operações VENDA, serviços 9000 e locação 9005002, menos DEVOLUCAO_VENDA do relatório de compras, pela competência da coluna H.']);
     textRow(['Conferência', 'Valores calculados por Q - Y + AA - AB. Outras operações e devoluções de compra não integram esta receita. Os totais dos arquivos originais são preservados.']);
   }

@@ -3,7 +3,7 @@ import {mountNavigation} from './navigation.js';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
 import {requiresSimplesReference} from './regime-selection.js';
 import {difalDirectionSelection} from './difal-policy.js';
-import {renderRevenueReconciliation} from './revenue-reconciliation-view.js';
+import {renderRevenueReconciliation,renderSalesAudience} from './revenue-reconciliation-view.js';
 import {assertSpreadsheetSize,SPREADSHEET_LIMIT_MIB,formatCnpj,REPORTING_LABELS} from './domain.js';
 import {assertMatchingPurchaseCompetences,assertAnalysisPurchaseCompetences} from './purchase-model.js';
 import {estimatePayloadBytes} from './import-payload-size.js';
@@ -640,7 +640,7 @@ function renderSummary() {
   const m = S.summary;
   if (guided) { renderGuidedSummary(m); return; }
   $('#purchase-report-view').innerHTML = `${jobTitle(S.job)}${lookupWarning(m)}${S.job.repeatedFrom ? '<p class="warning info">Este relatório foi criado por uma nova consulta dos CNPJs. Os valores importados foram preservados; o relatório e a geração anteriores continuam no histórico com seus resultados originais.</p>' : ''}
-    ${purchaseHero(m)}${purchaseSelectionAudit(m)}
+    ${sales?renderSalesAudience(m.revenueReconciliation):''}${purchaseHero(m)}${purchaseSelectionAudit(m)}
     ${difalPanel(m.difal, false, m.difalOrigin)}${anticipationPanel(m.anticipation, false, m.anticipationOrigin)}${operationSummary(m)}${financialGroups(m, true)}
     ${composition(m)}${financialPercentages(m)}
     <section class="card purchase-section"><div class="purchase-split"><div><h2>Relatório e arquivos</h2><p class="hint mt">Resumo completo em PDF e linhas detalhadas em CSV, com quantidade e valor.</p></div><div class="purchase-view-actions"><button id="purchase-pdf" class="primary">Baixar resumo PDF</button><button id="purchase-print">Imprimir resumo</button></div></div><p id="purchase-download-status" class="purchase-status" role="status"></p><p class="purchase-print-note">Resumo financeiro completo. A relação detalhada de linhas está disponível no CSV do relatório.</p></section>
@@ -659,7 +659,7 @@ function renderSummary() {
 }
 function renderGuidedSummary(m) {
   const hasUnconfirmed = unconfirmedCount(m) > 0;
-  $('#purchase-report-view').innerHTML = `<section class="purchase-guided-summary" aria-labelledby="purchase-summary-title"><div class="purchase-guided-summary-title"><span class="${hasUnconfirmed ? 'purchase-guided-warning' : 'purchase-guided-success'}" aria-hidden="true">${hasUnconfirmed ? '!' : '✓'}</span><div><div class="eyebrow">${hasUnconfirmed ? 'CONSULTA ENCERRADA COM PENDÊNCIAS' : 'CONSULTA CONCLUÍDA'}</div><h2 id="purchase-summary-title">Resumo de ${reportLower}</h2><p>${esc(S.job.clientCode || 'Sem código')} · ${esc(S.job.clientName)}</p></div></div>${lookupWarning(m)}${purchaseHero(m)}${purchaseSelectionAudit(m)}${difalPanel(m.difal, false, m.difalOrigin)}${anticipationPanel(m.anticipation, false, m.anticipationOrigin)}${operationSummary(m)}${composition(m)}${financialGroups(m)}<p class="hint purchase-guided-note">${sales ? 'CPF aparece separado nas vendas. ' : ''}Não confirmados integram o grupo gerencial Não optante; isso não confirma exclusão do Simples. Documentos repetidos contam uma vez; seus valores são somados.</p><a class="purchase-guided-detail" href="/purchases.html?${new URLSearchParams({...(S.generation ? {generation:S.generation} : {}),client:S.company,type:reportType,job:S.job._id})}">Ver relatório completo e baixar arquivos</a>${renderRevenueReconciliation(m.revenueReconciliation)}</section>`;
+  $('#purchase-report-view').innerHTML = `<section class="purchase-guided-summary" aria-labelledby="purchase-summary-title"><div class="purchase-guided-summary-title"><span class="${hasUnconfirmed ? 'purchase-guided-warning' : 'purchase-guided-success'}" aria-hidden="true">${hasUnconfirmed ? '!' : '✓'}</span><div><div class="eyebrow">${hasUnconfirmed ? 'CONSULTA ENCERRADA COM PENDÊNCIAS' : 'CONSULTA CONCLUÍDA'}</div><h2 id="purchase-summary-title">Resumo de ${reportLower}</h2><p>${esc(S.job.clientCode || 'Sem código')} · ${esc(S.job.clientName)}</p></div></div>${lookupWarning(m)}${sales?renderSalesAudience(m.revenueReconciliation):''}${purchaseHero(m)}${purchaseSelectionAudit(m)}${difalPanel(m.difal, false, m.difalOrigin)}${anticipationPanel(m.anticipation, false, m.anticipationOrigin)}${operationSummary(m)}${composition(m)}${financialGroups(m)}<p class="hint purchase-guided-note">${sales ? 'CPF aparece separado nas vendas. ' : ''}Não confirmados integram o grupo gerencial Não optante; isso não confirma exclusão do Simples. Documentos repetidos contam uma vez; seus valores são somados.</p><a class="purchase-guided-detail" href="/purchases.html?${new URLSearchParams({...(S.generation ? {generation:S.generation} : {}),client:S.company,type:reportType,job:S.job._id})}">Ver relatório completo e baixar arquivos</a>${renderRevenueReconciliation(m.revenueReconciliation)}</section>`;
 }
 function filterStatus(value) {
   S.status = value; $('#purchase-status-filter').value = value;

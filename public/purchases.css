@@ -86,3 +86,7 @@
 .purchase-cards.purchase-cards-purchases{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:650px){.purchase-nature-scroll{display:block}.purchase-selection-totals,.purchase-cards.purchase-cards-purchases{grid-template-columns:minmax(0,1fr)}.purchase-selection-totals>div{padding:14px}.purchase-selection-totals strong{font-size:21px}}
 @media print{.purchase-selection-audit details:not([open])>div{display:block}.purchase-selection-totals{grid-template-columns:repeat(3,minmax(0,1fr))}.purchase-selection-totals strong{font-size:17px}.purchase-nature-table{overflow:visible}.purchase-nature-table table{min-width:0;font-size:10px}}
+
+.sales-audience table { width:100%;font-variant-numeric:tabular-nums }
+.sales-audience .numeric { text-align:right;white-space:nowrap }
+.sales-audience tfoot { font-weight:700;background:#f6eeed }

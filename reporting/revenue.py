@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 import re
 
 from .core import require
@@ -75,12 +76,30 @@ def reconcile_revenue_months(rows, metadata):
             **values, 'monthly': monthly}
 
 
+CUSTOMER_LABELS = {'OPTANTE': 'Optantes do Simples Nacional', 'NAO_OPTANTE': 'Demais clientes (exceto CPF)',
+                   'CPF': 'Pessoas físicas (CPF)', 'ADJUSTMENT': 'Ajuste da DRE sem cliente identificado'}
+
+
+def apportion_signed_percentages(values, denominator):
+    _check(bool(values) and sum(values) == denominator, 'A soma dos grupos diverge da receita total.')
+    if not denominator:
+        return [0 for _ in values]
+    direction = -1 if denominator < 0 else 1
+    quotients = [divmod(value * 10000 * direction, abs(denominator)) for value in values]
+    units = [whole for whole, remainder in quotients]
+    order = sorted(range(len(values)), key=lambda index: (-quotients[index][1], index))
+    for index in order[:10000 - sum(units)]:
+        units[index] += 1
+    return [value / 100 for value in units]
+
+
 class RevenueEvidence:
     """Collect only month totals while the immutable snapshot is already being reconciled."""
     def __init__(self, job):
         self.job, self.months, self.first, self.last = job, {}, None, None
         self.complete = job.get('calculationVersion') == 'NET_V2'
         self.dates_complete = True
+        self.customer_amounts = {}
 
     def add(self, row, cents):
         service_date = row.get('serviceDate')
@@ -107,8 +126,10 @@ class RevenueEvidence:
             field = 'salesReturnsCents' if operation == 'DEVOLUCAO_VENDA' else None
         if field:
             target[field] = _integer(target[field] + cents)
+            identity = row['cnpj'] if row['valid'] else 'CPF' if row['documentKind'] == 'CPF' else 'NAO_OPTANTE'
+            self.customer_amounts[identity] = _integer(self.customer_amounts.get(identity, 0) + cents)
 
-    def finish(self):
+    def finish(self, statuses):
         reason = 'As linhas salvas não conservam natureza e competência suficientes para conferir todas as devoluções.'
         if not self.first or not self.last or not self.dates_complete:
             if self.job.get('reportPeriod'):
@@ -126,12 +147,20 @@ class RevenueEvidence:
                    'As competências do fechamento divergem do período fiscal salvo.')
         if not self.complete:
             return {'available': False, 'reason': reason}
-        return {'available': True, 'period': period, 'monthly': [
+        groups = dict.fromkeys(('OPTANTE', 'NAO_OPTANTE', 'CPF'), 0)
+        for identity, amount in self.customer_amounts.items():
+            if identity in ('CPF', 'NAO_OPTANTE'):
+                key = identity
+            else:
+                _check(identity in statuses)
+                key = 'OPTANTE' if statuses[identity] == 'OPTANTE' else 'NAO_OPTANTE'
+            groups[key] = _integer(groups[key] + amount)
+        return {'available': True, 'period': period, 'groups': groups, 'monthly': [
             {'sourceMonth': _month(index), **self.months.get(_month(index), {key: 0 for key in INPUTS})}
             for index in range(start, end + 1)]}
 
 
-def revenue_from_pair(purchases, sales, metadata):
+def revenue_from_pair(purchases, sales, metadata, db=None, workspace=None):
     if purchases is None or sales is None:
         return unavailable_revenue('O fechamento exige compras e vendas selecionadas na mesma geração.', metadata)
     for meta, mode, key in ((purchases, 'PURCHASES_V1', 'purchaseJobId'), (sales, 'SALES_V1', 'salesJobId')):
@@ -145,7 +174,37 @@ def revenue_from_pair(purchases, sales, metadata):
     monthly = [{'sourceMonth': sale['sourceMonth'], 'grossSalesCents': sale['grossSalesCents'],
                 'serviceSalesCents': sale['serviceSalesCents'], 'salesReturnsCents': purchase['salesReturnsCents']}
                for purchase, sale in zip(p['monthly'], s['monthly'])]
-    return reconcile_revenue_months(monthly, metadata)
+    closing = reconcile_revenue_months(monthly, metadata)
+    published = None
+    if db is not None:
+        published = db.simulations.find_one({
+            'workspaceId': workspace, 'clientId': metadata['clientId'], 'generationId': metadata['generationId'],
+            'source.sales.jobId': metadata['salesJobId'], 'source.purchases.jobId': metadata['purchaseJobId'],
+            'analysisPeriod.includedMonths': [item['sourceMonth'] for item in monthly],
+            'source.operationAudit.grossSalesCents': closing['grossSalesCents'],
+            'source.operationAudit.serviceSalesCents': closing['serviceSalesCents'],
+            'source.operationAudit.salesReturnsCents': closing['salesReturnsCents'],
+            'analysisPublication': 'PUBLISHED', 'deletedAt': {'$exists': False}},
+            {'annualRevenue': 1}, sort=[('createdAt', -1), ('_id', -1)])
+    total = closing['revenueAfterReturnsCents']
+    if published is not None:
+        value = published.get('annualRevenue')
+        _check(isinstance(value, (float, int)) and not isinstance(value, bool) and Decimal(str(value)).is_finite())
+        cents = Decimal(str(value)) * 100
+        _check(abs(cents - round(cents)) < Decimal('0.0001'))
+        total = _integer(int(round(cents)))
+    adjustment = _integer(total - closing['revenueAfterReturnsCents'])
+    groups = [{'key': key, 'grossCents': gross, 'returnsCents': p['groups'][key], 'adjustmentCents': 0,
+               'totalCents': _integer(gross - p['groups'][key])} for key, gross in s['groups'].items()]
+    if adjustment:
+        groups.append({'key': 'ADJUSTMENT', 'grossCents': 0, 'returnsCents': 0,
+                       'adjustmentCents': adjustment, 'totalCents': adjustment})
+    shares = apportion_signed_percentages([group['totalCents'] for group in groups], total)
+    for group, share in zip(groups, shares):
+        group['percent'] = share if total > 0 else None
+    closing['customers'] = {'groups': groups, 'totalCents': total, 'adjustmentCents': adjustment,
+                            'simulationId': published['_id'] if published else None}
+    return closing
 
 
 def _owner(generation, company, job_id, mode):
@@ -190,7 +249,7 @@ def report_revenue_reconciliation(db, job, workspace, existing, read):
         return unavailable_revenue('Conclua os dois relatórios para conferir a receita bruta e as devoluções do período.', metadata, 'PENDING')
     reports = {mode: existing if selected['_id'] == job['_id'] else read(db, selected, workspace)
                for mode, selected in jobs.items()}
-    return revenue_from_pair(reports['PURCHASES_V1'], reports['SALES_V1'], metadata)
+    return revenue_from_pair(reports['PURCHASES_V1'], reports['SALES_V1'], metadata, db, workspace)
 
 
 def revenue_totals(closings):
