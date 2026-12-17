@@ -39,6 +39,7 @@ GROUP_LABELS = {
     'NAO_CONSULTAVEL': 'CPF / documento não consultável',
 }
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
+MAX_REPORT_LINES = 80_000  # Same limit as the financial importer.
 COMPONENT_FIELDS = ('grossCents', 'discountCents', 'accessoryCents', 'freightCents', 'abatementCents')
 COMPONENT_LABELS = ('Q - Valor bruto', 'Y - Desconto', 'Z - Despesa acessória', 'AA - Frete', 'AB - Abatimento', 'Novo total')
 MANAGEMENT_NOTE = ('Somente optantes confirmados integram Simples. Os demais documentos integram Não optante '
@@ -266,7 +267,7 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
         'issuerUf': normalize_uf(job.get('issuerUf')), 'eligibleLines': 0, 'baseCents': 0,
         'amountCents': 0, 'pendingLines': 0} if derive_anticipation else None
     components = {key: 0 for key in (*COMPONENT_FIELDS, 'totalCents')} if version == 'NET_V2' else None
-    expected = _integer(job.get('expectedRows'), 50_000)
+    expected = _integer(job.get('expectedRows'), MAX_REPORT_LINES)
     _check(expected > 0 and _integer(job.get('uploaded')) == expected)
     for key in ('lines', 'unique', 'invalid', 'duplicates'):
         _integer(summary.get(key))
@@ -530,7 +531,7 @@ def reconciled_purchase_metadata(db, job, workspace):
                                         'natureCode': 1, 'rawNatureCode': 1, 'issExemptRental': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
                                         'natureOperation': 1, 'operationVersion': 1, 'anticipation': 1,
                                         **{key: 1 for key in COMPONENT_FIELDS}})
-    lines = lines.limit(50_001).batch_size(500).max_time_ms(20000)
+    lines = lines.limit(MAX_REPORT_LINES + 1).batch_size(500).max_time_ms(20000)
     items = payload.lookupItems.aggregate([
         {'$match': query},
         {'$lookup': {'from': 'cnpjStates', 'let': {'ref': '$stateId', 'identity': '$cnpj'},
@@ -779,6 +780,24 @@ def customer_revenue_story(closing, width, styles):
         if statement['onlyNature8000']:
             story.append(p('Todas as linhas importadas como saídas têm natureza 8000 (compras de serviços).', 'small'))
         story.append(p(f'O saldo destes documentos após devoluções é {money(summary["totalCents"])} e fica fora da receita de serviços acima.', 'small'))
+    kpis = closing.get('revenueKpis')
+    if kpis and not statement:
+        kpi_title = 'Receita bruta da DRE publicada' if kpis['basis'] == 'PUBLISHED_DRE' else 'Receita de vendas e serviços nos documentos'
+        months = kpis['monthly']
+        story += [p(f'{kpi_title}: {money(kpis["totalCents"])}', 'heading'),
+                  p(f'Competências de {months[0]["sourceMonth"]} a {months[-1]["sourceMonth"]}. Participação sobre a receita do período.', 'small')]
+        headers = ['Novo total de vendas e serviços', '(-) Devoluções', 'Ajustes da DRE', 'Receita considerada']
+        def kpi_values(row):
+            return [money(row['newTotalCents']), money(-row['returnsCents']), money(row['adjustmentCents']), money(row['totalCents'])]
+        rows = [['Grupo', *headers, 'Participação']]
+        for g in kpis['groups']:
+            rows.append([CUSTOMER_LABELS.get(g['key'], 'Tomadores sem identificação'), *kpi_values(g),
+                         percent(g['percent']) if g['percent'] is not None else '—'])
+        rows.append(['Total', *kpi_values(kpis), percent(100) if kpis['totalCents'] > 0 else '—'])
+        story += [purchase_table(rows, (.23,.18,.145,.145,.17,.13), width, styles, True, padding=4), Spacer(1,4)]
+        month_rows = [['Competência', *headers], *[[m['sourceMonth'], *kpi_values(m)] for m in months]]
+        story += [purchase_table(month_rows, (.16,.22,.20,.19,.23), width, styles, padding=3),
+                  p('Arquivo completo de saídas para conferência', 'heading')]
     rows = [['Grupo do documento', 'Novo total das saídas', '(-) Devoluções de venda', 'Saldo após devoluções', 'Participação']]
     for group in summary['groups']:
         rows.append([CUSTOMER_LABELS[group['key']], money(group['newTotalCents']), money(-group['returnsCents']),

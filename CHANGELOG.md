@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.10] - 2026-12-17
+
+- Concilia os indicadores de vendas com as competências e os grupos efetivos da DRE vigente, incluindo devoluções, ajustes confirmados e saldos negativos. A tela, o CSV e o PDF distinguem a receita dos valores do arquivo completo. O PDF aceita o mesmo limite de 80.000 linhas do importador.
+
 ## [0.77.9] - 2026-12-17
 
 - O resumo de saídas destaca a receita mensal da DRE de serviços vigente quando o arquivo não identifica vendas. A tela da empresa, a geração, o PDF e o CSV mostram a origem e preservam o Novo total após devoluções dos documentos em quadro próprio.

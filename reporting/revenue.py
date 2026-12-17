@@ -131,7 +131,12 @@ class RevenueEvidence:
         if self.job['mode'] == 'SALES_V1' or field == 'salesReturnsCents':
             identity = row['cnpj'] if row['valid'] else 'CPF' if row['documentKind'] == 'CPF' else 'NAO_OPTANTE'
             amounts = self.customer_amounts.setdefault(service_date[:7], {})
-            amounts[identity] = _integer(amounts.get(identity, 0) + cents)
+            values = amounts.setdefault(identity, [0, 0, 0])
+            values[0] = _integer(values[0] + cents)
+            if field:
+                values[1] = _integer(values[1] + cents)
+            if field == 'serviceSalesCents':
+                values[2] = _integer(values[2] + cents)
 
     def finish(self, statuses):
         reason = 'As linhas salvas não conservam natureza e competência suficientes para conferir todas as devoluções.'
@@ -155,14 +160,19 @@ class RevenueEvidence:
         for index in range(start, end + 1):
             month = _month(index)
             groups = dict.fromkeys(CUSTOMER_LABELS, 0)
-            for identity, amount in self.customer_amounts.get(month, {}).items():
+            eligible = dict.fromkeys(CUSTOMER_LABELS, 0)
+            services = dict.fromkeys(CUSTOMER_LABELS, 0)
+            for identity, amounts in self.customer_amounts.get(month, {}).items():
                 if identity in ('CPF', 'NAO_OPTANTE'):
                     key = identity
                 else:
                     _check(identity in statuses)
                     key = 'OPTANTE' if statuses[identity] == 'OPTANTE' else 'NAO_OPTANTE'
-                groups[key] = _integer(groups[key] + amount)
-            monthly.append({'sourceMonth': month, **self.months.get(month, dict.fromkeys(INPUTS, 0)), 'groups': groups})
+                groups[key] = _integer(groups[key] + amounts[0])
+                eligible[key] = _integer(eligible[key] + amounts[1])
+                services[key] = _integer(services[key] + amounts[2])
+            monthly.append({'sourceMonth': month, **self.months.get(month, dict.fromkeys(INPUTS, 0)), 'groups': groups,
+                            'eligibleGroups': eligible, 'serviceGroups': services})
         return {'available': True, 'period': period, 'monthly': monthly, 'onlyNature8000': self.only_nature_8000}
 
 
@@ -178,59 +188,112 @@ def close_audience(sales, returns):
 
 
 def _brl_cents(value):
-    if isinstance(value, bool) or not isinstance(value, (float, int)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    decimal = Decimal(str(value))
-    if not decimal.is_finite() or decimal < 0 or decimal > MAX_SAFE:
+    amount = Decimal(str(value))
+    if not amount.is_finite() or abs(amount) > MAX_SAFE:
         return None
-    cents = decimal * 100
-    whole = round(cents)
-    return whole if whole <= MAX_SAFE and abs(cents - whole) < Decimal('0.00001') else None
+    amount *= 100
+    whole = round(amount)
+    return whole if abs(whole) <= MAX_SAFE and abs(amount - whole) < Decimal('0.00001') else None
 
 
-def _published_services(db, workspace, closing, sales):
-    months = [month['sourceMonth'] for month in closing['monthly']]
+def _kpi_group(key, gross, returns, total):
+    return {'key': key, 'newTotalCents': gross, 'returnsCents': returns, 'totalCents': _integer(total),
+            'adjustmentCents': _integer(total - gross + returns)}
+
+
+def _kpi_amounts(groups):
+    sums = {k: _integer(sum(g[k] for g in groups)) for k in ('newTotalCents', 'returnsCents', 'adjustmentCents', 'totalCents')}
+    shares = apportion_signed_percentages([g['totalCents'] for g in groups], sums['totalCents'])
+    return {**sums, 'groups': [{**g, 'percent': share if sums['totalCents'] > 0 else None} for g, share in zip(groups, shares)]}
+
+
+def _kpi_period(monthly, simulation_id=None):
+    groups = {}
+    for month in monthly:
+        for row in month['groups']:
+            sums = groups.setdefault(row['key'], [0, 0, 0])
+            for i, key in enumerate(('newTotalCents', 'returnsCents', 'totalCents')):
+                sums[i] = _integer(sums[i] + row[key])
+    return {**_kpi_amounts([_kpi_group(key, *values) for key, values in groups.items()]), 'monthly': monthly,
+            'basis': 'PUBLISHED_DRE' if simulation_id else 'DOCUMENT_REVENUE',
+            **({'simulationId': simulation_id} if simulation_id else {})}
+
+
+def _current_statement(db, workspace, closing):
     analysis = db.analyses.find_one({'workspaceId': workspace, 'clientId': closing['clientId'],
                                     'deletionStartedAt': {'$exists': False}}, {'currentSimulation': 1})
     current = (analysis or {}).get('currentSimulation') or {}
-    if not isinstance(current.get('id'), str) or not UUID.fullmatch(current['id']) or type(current.get('analysisRevision')) is not int:
+    if not isinstance(current.get('id'), str) or type(current.get('analysisRevision')) is not int:
         return None
-    record = db.simulations.find_one({
-        'workspaceId': workspace, '_id': current['id'], 'analysisId': analysis['_id'],
-        'analysisRevision': current.get('analysisRevision'), 'clientId': closing['clientId'],
-        'generationId': closing['generationId'], 'analysisPublication': 'PUBLISHED', 'deletedAt': {'$exists': False},
-        'source.sales.jobId': closing['salesJobId'], 'source.purchases.jobId': closing['purchaseJobId'],
-        'source.operationAudit.grossSalesCents': closing['grossSalesCents'],
-        'source.operationAudit.serviceSalesCents': closing['serviceSalesCents'],
-        'source.operationAudit.salesReturnsCents': closing['salesReturnsCents'], 'analysisPeriod.includedMonths': months},
-        {'annualRevenue': 1, 'monthlyDre.unit': 1, 'monthlyDre.months.sourceMonth': 1, 'monthlyDre.regimes.available': 1,
-         'monthlyDre.regimes.rows.key': 1, 'monthlyDre.regimes.rows.annual': 1, 'monthlyDre.regimes.rows.months': 1})
-    calendar = (record or {}).get('monthlyDre') or {}
-    total = _brl_cents((record or {}).get('annualRevenue'))
-    if not total or calendar.get('unit') != 'BRL' or not isinstance(calendar.get('months'), list) or not all(
-            isinstance(row, dict) for row in calendar['months']) or [row.get('sourceMonth') for row in calendar['months']] != months:
+    return db.simulations.find_one({
+        'workspaceId': workspace, '_id': current['id'], 'analysisId': analysis['_id'], 'analysisRevision': current['analysisRevision'],
+        'clientId': closing['clientId'], 'generationId': closing['generationId'], 'analysisPublication': 'PUBLISHED',
+        'deletedAt': {'$exists': False}, 'source.sales.jobId': closing['salesJobId'], 'source.purchases.jobId': closing['purchaseJobId']},
+        dict.fromkeys(('annualRevenue', 'monthlyGroupsUnit', 'analysisPeriod.includedMonths', 'monthlyInputs.sourceMonth',
+                       'monthlyInputs.groups', 'monthlyInputs.values.serviceRevenue', 'monthlyDre.unit', 'monthlyDre.months.sourceMonth',
+                       'monthlyDre.regimes.available', 'monthlyDre.regimes.rows.key', 'monthlyDre.regimes.rows.annual',
+                       'monthlyDre.regimes.rows.months', 'source.operationAudit.grossSalesCents',
+                       'source.operationAudit.serviceSalesCents', 'source.operationAudit.salesReturnsCents'), 1))
+
+
+def _statement_kpis(snapshot, docs):
+    cal = snapshot.get('monthlyDre') or {}
+    months = (snapshot.get('analysisPeriod') or {}).get('includedMonths')
+    if not isinstance(months, list) or not months or cal.get('unit') != 'BRL' or not isinstance(cal.get('months'), list):
         return None
-    if not isinstance(calendar.get('regimes'), list):
+    selected = [m for m in docs if m['sourceMonth'] in months]
+    if [m['sourceMonth'] for m in selected] != months or [m.get('sourceMonth') if isinstance(m, dict) else None for m in cal['months']] != months:
         return None
-    values = None
-    for regime in calendar['regimes']:
+    audit = (snapshot.get('source') or {}).get('operationAudit') or {}
+    doc_groups = [g for m in selected for g in m['groups']]
+    gross = sum(g['newTotalCents'] for g in doc_groups)
+    services = sum(g['serviceCents'] for g in doc_groups)
+    if (gross-services, services, sum(g['returnsCents'] for g in doc_groups)) != tuple(audit.get(key) for key in INPUTS):
+        return None
+    expected = {}
+    for regime in cal.get('regimes') or []:
         if not isinstance(regime, dict) or regime.get('available') is not True:
             continue
-        if not isinstance(regime.get('rows'), list):
-            return None
-        for key in ('services', 'revenue'):
-            rows = [row for row in regime['rows'] if isinstance(row, dict) and row.get('key') == key]
-            if len(rows) != 1 or _brl_cents(rows[0].get('annual')) != total or not isinstance(rows[0].get('months'), list):
+        for key in ('revenue', 'services'):
+            rows = [r for r in (regime.get('rows') or []) if isinstance(r, dict) and r.get('key') == key]
+            if len(rows) != 1 or not isinstance(rows[0].get('months'), list) or len(rows[0]['months']) != len(months):
                 return None
-            amounts = [_brl_cents(value) for value in rows[0]['months']]
-            if len(amounts) != len(months) or None in amounts or sum(amounts) != total or (values is not None and values != amounts):
+            amounts = [_brl_cents(v) for v in rows[0]['months']]
+            if None in amounts or sum(amounts) != _brl_cents(rows[0].get('annual')) or expected.get(key, amounts) != amounts:
                 return None
-            values = amounts
-    if values is None:
+            expected[key] = amounts
+    if not expected or sum(expected['revenue']) != _brl_cents(snapshot.get('annualRevenue')):
         return None
-    return {'simulationId': record['_id'], 'totalCents': total, 'onlyNature8000': bool(sales['lineCount'] and
-            sales['_revenueEvidence']['onlyNature8000']), 'monthly': [
-                {'sourceMonth': month, 'totalCents': amount} for month, amount in zip(months, values)]}
+    inputs = snapshot.get('monthlyInputs')
+    legacy_services = inputs is None and gross == 0 and expected['revenue'] == expected['services']
+    if not legacy_services and (snapshot.get('monthlyGroupsUnit') != 'BRL' or not isinstance(inputs, list) or len(inputs) != len(months)):
+        return None
+    fields = {'OPTANTE': 'salesOptantCents', 'NAO_OPTANTE': 'salesNonOptantCents', 'CPF': 'salesCpfCents'}
+    monthly = []
+    for i, doc in enumerate(selected):
+        entry = {} if legacy_services else inputs[i]
+        service = expected['services'][i]
+        if service < 0 or not isinstance(entry, dict) or (not legacy_services and (entry.get('sourceMonth') != doc['sourceMonth'] or
+                _brl_cents((entry.get('values') or {}).get('serviceRevenue')) != service)):
+            return None
+        captured = sum(g['serviceCents'] for g in doc['groups'])
+        distribute = captured <= service
+        groups = []
+        for g in doc['groups']:
+            goods = 0 if legacy_services else _brl_cents((entry.get('groups') or {}).get(fields[g['key']]))
+            if goods is None:
+                return None
+            groups.append(_kpi_group(g['key'], g['newTotalCents'], g['returnsCents'], goods + (g['serviceCents'] if distribute else 0)))
+        unassigned = service - (captured if distribute else 0)
+        if unassigned:
+            groups.append(_kpi_group('UNIDENTIFIED', 0, 0, unassigned))
+        result = _kpi_amounts(groups)
+        if result['totalCents'] != expected['revenue'][i]:
+            return None
+        monthly.append({'sourceMonth': doc['sourceMonth'], **result})
+    return _kpi_period(monthly, snapshot['_id'])
 
 
 def revenue_from_pair(purchases, sales, metadata, db=None, workspace=None):
@@ -261,10 +324,20 @@ def revenue_from_pair(purchases, sales, metadata, db=None, workspace=None):
            totals['returnsCents'] == closing['salesReturnsCents'] and
            totals['totalCents'] == sum(row['totalCents'] for row in audience_months))
     closing['customers'] = {'basis': 'NEW_TOTAL_MINUS_SALES_RETURNS_V1', **totals, 'monthly': audience_months}
-    if db is not None and closing['grossRevenueCents'] == 0:
-        statement = _published_services(db, workspace, closing, sales)
-        if statement:
-            closing['publishedServiceRevenue'] = statement
+    docs = [{'sourceMonth': sale['sourceMonth'], 'groups': [
+        {'key': key, 'newTotalCents': sale['eligibleGroups'][key], 'returnsCents': purchase['groups'][key],
+         'serviceCents': sale['serviceGroups'][key]} for key in CUSTOMER_LABELS]} for sale, purchase in zip(s['monthly'], p['monthly'])]
+    record = _current_statement(db, workspace, closing) if db is not None else None
+    kpis = _statement_kpis(record, docs) if record else None
+    if not kpis:
+        kpis = _kpi_period([{'sourceMonth': m['sourceMonth'], **_kpi_amounts([_kpi_group(
+            g['key'], g['newTotalCents'], g['returnsCents'], g['newTotalCents'] - g['returnsCents']) for g in m['groups']])} for m in docs])
+    closing['revenueKpis'] = kpis
+    if kpis['basis'] == 'PUBLISHED_DRE' and kpis['totalCents'] > 0 and all(m['newTotalCents'] == 0 and all(
+            g['key'] == 'UNIDENTIFIED' or g['totalCents'] == 0 for g in m['groups']) for m in kpis['monthly']):
+        closing['publishedServiceRevenue'] = {'simulationId': kpis['simulationId'], 'totalCents': kpis['totalCents'],
+            'onlyNature8000': bool(sales['lineCount'] and s['onlyNature8000']), 'monthly': [
+                {'sourceMonth': m['sourceMonth'], 'totalCents': m['totalCents']} for m in kpis['monthly']]}
     return closing
 
 

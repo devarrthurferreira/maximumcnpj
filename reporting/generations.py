@@ -374,7 +374,12 @@ def generation_revenue_story(meta, width, styles, scope):
                        'Elas não foram tratadas como receita ou devoluções iguais a zero. '
                        'O total parcial, quando presente, soma apenas as empresas conciliadas desta parte.', 'small'))
     for section in meta['sections']:
+        kpis = section['revenueReconciliation'].get('revenueKpis') or {}
         statement = section['revenueReconciliation'].get('publishedServiceRevenue')
+        if kpis.get('basis') == 'PUBLISHED_DRE' and not statement:
+            company = section['company']
+            story.append(p(f'{company["code"]} · {company["name"]} | Receita bruta da DRE publicada: {money(kpis["totalCents"])} '
+                           f'({kpis["monthly"][0]["sourceMonth"]} a {kpis["monthly"][-1]["sourceMonth"]}).', 'small'))
         if statement:
             company = section['company']
             story.append(p(f'{company["code"]} · {company["name"]} | Receita de serviços da DRE publicada: '

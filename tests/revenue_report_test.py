@@ -9,7 +9,7 @@ from reporting.core import ReportError, utcnow
 from reporting.difal import sales_operation
 from reporting.operation_catalog import OPERATION_CATALOG_VERSION, classify_operation_nature
 from reporting.purchases import COMPONENT_FIELDS, reconcile_purchase_snapshot, purchase_metadata, render_purchase_pdf
-from reporting.revenue import revenue_from_pair, revenue_totals
+from reporting.revenue import revenue_from_pair, revenue_totals, _statement_kpis
 from reporting.generations import generation_metadata, render_generation_pdf
 
 WORKSPACE = 'synthetic-revenue-closing'
@@ -68,6 +68,23 @@ def pure_closing(snapshots):
 
 
 class RevenueReportTests(unittest.TestCase):
+    def test_published_kpis_use_included_months_and_signed_adjustments(self):
+        groups = [{'key': key, 'newTotalCents': gross, 'returnsCents': ret, 'serviceCents': 0}
+                  for key, gross, ret in [('OPTANTE', 100, 500), ('NAO_OPTANTE', 1000, 0), ('CPF', 99000, 0)]]
+        docs = [{'sourceMonth': month, 'groups': groups} for month in ('2026-08', '2026-09')]
+        rows = [{'key': 'revenue', 'annual': 1010.01, 'months': [1010.01]}, {'key': 'services', 'annual': 0, 'months': [0]}]
+        snapshot = {'_id': SALE, 'annualRevenue': 1010.01, 'monthlyGroupsUnit': 'BRL', 'analysisPeriod': {'includedMonths': ['2026-08']},
+            'source': {'operationAudit': {'grossSalesCents': 100100, 'serviceSalesCents': 0, 'salesReturnsCents': 500}},
+            'monthlyDre': {'unit': 'BRL', 'months': [{'sourceMonth': '2026-08'}], 'regimes': [{'available': True, 'rows': rows}]},
+            'monthlyInputs': [{'sourceMonth': '2026-08', 'values': {'serviceRevenue': 0},
+                               'groups': {'salesOptantCents': -4, 'salesNonOptantCents': 10, 'salesCpfCents': 1004.01}}]}
+        kpis = _statement_kpis(snapshot, docs)
+        self.assertEqual((kpis['newTotalCents'], kpis['returnsCents'], kpis['adjustmentCents'], kpis['totalCents']), (100100, 500, 1401, 101001))
+        self.assertEqual([g['totalCents'] for g in kpis['groups']], [-400,1000,100401])
+        self.assertEqual([m['sourceMonth'] for m in kpis['monthly']], ['2026-08'])
+        snapshot['monthlyInputs'][0]['groups']['salesCpfCents'] = 1004
+        self.assertIsNone(_statement_kpis(snapshot, docs))
+
     def test_9005002_enters_service_revenue_for_new_and_saved_sales_only(self):
         for raw in ('9005002', '9005.002', '9.005.002', '9005', '9005.003'):
             rental = raw not in ('9005', '9005.003')

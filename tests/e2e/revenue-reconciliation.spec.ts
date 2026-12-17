@@ -152,3 +152,18 @@ test('receita de serviços publicada aparece aberta na tela com o total, meses e
   await expect(published.locator('tfoot')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
 });
+
+test('os cartões de vendas usam os grupos e o denominador da DRE do período selecionado',async({page})=>{
+  const item=(key:string,n:number,percent:number)=>({key,newTotalCents:0,returnsCents:0,adjustmentCents:n,totalCents:n,percent});
+  const totals={newTotalCents:100000,returnsCents:0,adjustmentCents:0,totalCents:100000,
+    groups:[item('OPTANTE',-1000,-1),item('NAO_OPTANTE',2000,2),item('CPF',99000,99)]};
+  const kpis={...totals,basis:'PUBLISHED_DRE',simulationId:salesJobId,monthly:[{sourceMonth:'2026-08',...totals}]};
+  const doc={newTotalCents:150000,returnsCents:0,totalCents:150000,groups:[{key:'CPF',newTotalCents:150000,returnsCents:0,totalCents:150000,percent:100}]};
+  await mount(page,{sales:true,revenue:{...closing(0),revenueKpis:kpis,customers:{...doc,basis:'NEW_TOTAL_MINUS_SALES_RETURNS_V1',monthly:[{sourceMonth:'2026-08',...doc}]}}});
+  await page.goto(`/purchases.html?type=SALES&client=${clientId}&job=${salesJobId}`);
+  const cards=page.locator('[data-sales-kpi-cards]');
+  await expect(cards.locator('[data-sales-kpi="OPTANTE"]')).toContainText('-1,00% da receita da DRE');
+  await expect(cards.locator('[data-sales-kpi="CPF"] strong')).toContainText('990,00');
+  await expect(page.locator('[data-sales-kpi-total]')).toContainText('1.000,00');
+  await expect(cards).not.toContainText('1.500,00');
+});

@@ -62,6 +62,24 @@ test('MongoDB: fechamento bruto menos devoluções usa par exato, preserva arqui
       [['2026-08',147000,15000,132000],['2026-09',100000,25000,75000]]);
     assert.deepEqual(adjusted.groups.map(row => row.percent),[0,0,100]);
     assert((await revenueExport(sale._id,SALES_MODE)).content.includes('"Total das saídas após devoluções";2470,00;-400,00;2070,00;100,00'));
+    // The active statement selects August only and records approved adjustments by customer group.
+    const aId=randomUUID(), analysisColl=await collection('analyses');
+    await analysisColl.insertOne(scope({_id:aId,clientId,currentSimulation:{id:publishedId,analysisRevision:2}}) as any);
+    const groupInputs={salesOptantCents:-8,salesNonOptantCents:12.30,salesCpfCents:1055.71};
+    const rows=[{key:'services',annual:200,months:[200]},{key:'revenue',annual:1260.01,months:[1260.01]}];
+    await simulations.updateOne(scope({_id:publishedId}),{$set:{analysisId:aId,analysisRevision:2,annualRevenue:1260.01,
+      'analysisPeriod.includedMonths':['2026-08'],monthlyGroupsUnit:'BRL',monthlyInputs:[{sourceMonth:'2026-08',groups:groupInputs,values:{serviceRevenue:200}}],
+      monthlyDre:{unit:'BRL',months:[{sourceMonth:'2026-08'}],regimes:[{available:true,rows}]},
+      'source.operationAudit':{grossSalesCents:100000,serviceSalesCents:20000,salesReturnsCents:15000}}});
+    const selected=(await purchaseSummary(sale._id,true,SALES_MODE)).revenueReconciliation.revenueKpis!;
+    assert.equal(selected.basis,'PUBLISHED_DRE');assert.deepEqual(selected.monthly.map(m=>m.sourceMonth),['2026-08']);
+    assert.deepEqual([selected.newTotalCents,selected.returnsCents,selected.adjustmentCents,selected.totalCents],[120000,15000,21001,126001]);
+    assert.deepEqual(selected.groups.map(g=>[g.key,g.totalCents]),[['OPTANTE',-800],['NAO_OPTANTE',1230],['CPF',125571]]);
+    assert.equal(selected.groups.reduce((sum,g)=>sum+Math.round(g.percent!*100),0),10000);
+    await simulations.updateOne(scope({_id:publishedId}),{$set:{'source.sales.jobId':randomUUID()}});
+    const fallback=(await purchaseSummary(sale._id,true,SALES_MODE)).revenueReconciliation.revenueKpis!;
+    assert.equal(fallback.basis,'DOCUMENT_REVENUE');assert.equal(fallback.totalCents,180000);
+    await analysisColl.deleteOne(scope({_id:aId}));
     await simulations.deleteOne(scope({_id:publishedId}));
     const csv=await revenueExport(sale._id,SALES_MODE);
     assert(csv.content.includes('"Receita bruta (vendas + serviços)";2200,00'));

@@ -553,6 +553,21 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
     if (mode === SALES_MODE && closing.customers) {
       const summary = closing.customers;
       textRow(['Para quem sua empresa vende?']);
+      const kpis = closing.revenueKpis;
+      if (kpis) {
+        textRow([kpis.basis === 'PUBLISHED_DRE' ? 'Indicadores da receita bruta da DRE publicada' : 'Indicadores da receita dos documentos',
+          kpis.monthly[0].sourceMonth + ' a ' + kpis.monthly[kpis.monthly.length-1].sourceMonth]);
+        textRow(['Grupo','Novo total de vendas e serviços','(-) Devoluções','Ajustes da DRE','Receita considerada','Participação (%)']);
+        for (const group of kpis.groups) {
+          const label = group.key === 'UNIDENTIFIED' ? 'Tomadores sem identificação' : CUSTOMER_REVENUE_LABELS[group.key];
+          rows.push([textCell(label), ...[group.newTotalCents,-group.returnsCents,group.adjustmentCents,group.totalCents].map(moneyText),
+            group.percent === null ? '' : group.percent.toFixed(2).replace('.',',')].join(';'));
+        }
+        moneyRow('Total dos indicadores de receita',[kpis.newTotalCents,-kpis.returnsCents,kpis.adjustmentCents,kpis.totalCents]);
+        textRow(['Competência','Novo total de vendas e serviços','(-) Devoluções','Ajustes da DRE','Receita considerada']);
+        for (const month of kpis.monthly) moneyRow(month.sourceMonth,[month.newTotalCents,-month.returnsCents,month.adjustmentCents,month.totalCents]);
+        textRow([]);
+      }
       const statement = closing.publishedServiceRevenue;
       if (statement) {
         moneyRow('Receita de serviços da DRE publicada', [statement.totalCents]);
@@ -564,6 +579,7 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
         textRow([]);textRow(['Documentos do arquivo de saídas']);
         if (statement.onlyNature8000) textRow(['Natureza 8000', 'Todas as linhas do arquivo de saídas são compras de serviços.']);
       }
+      textRow(['Arquivo completo de saídas', closing.period!.startMonth + ' a ' + closing.period!.endMonth]);
       textRow(['Grupo do documento', 'Novo total das saídas (R$)', '(-) Devoluções de venda (R$)', 'Saldo após devoluções (R$)', 'Participação (%)']);
       const customerRow = (label:string, row:{newTotalCents:number;returnsCents:number;totalCents:number}, percent:number|null) => {
         const values = [row.newTotalCents, -row.returnsCents, row.totalCents].map(moneyText);

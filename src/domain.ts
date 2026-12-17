@@ -1,4 +1,4 @@
-export const VERSION = '0.77.9';
+export const VERSION = '0.77.10';
 export const MAX_ROWS = 80_000;
 export const MAX_COLUMNS = 80;
 export const SPREADSHEET_LIMIT_MIB = 15;
