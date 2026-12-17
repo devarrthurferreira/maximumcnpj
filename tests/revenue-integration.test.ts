@@ -116,3 +116,53 @@ test('MongoDB: fechamento bruto menos devoluções usa par exato, preserva arqui
     if(oldWorkspace===undefined)delete process.env.WORKSPACE_ID;else process.env.WORKSPACE_ID=oldWorkspace;
   }
 });
+
+test('a DRE vigente de serviços fornece o total por competência e preserva o saldo dos documentos', {skip:!process.env.MONGODB_URI}, async()=>{
+  const originalDb=process.env.MONGODB_DB, originalWorkspace=process.env.WORKSPACE_ID;
+  const disposable='revenue_services_'+randomUUID().replaceAll('-','');
+  process.env.MONGODB_DB=disposable;process.env.WORKSPACE_ID='service_statement_test';resetLookupIndexes();
+  const actor={_id:'tester',role:'admin',name:'Teste',email:'test@example.test'};
+  const row=(natureCode:string,totalCents:number,serviceDate:string)=>({document:'12345678900',name:'Documento sintético',quantity:'1',
+    natureCode,description:'Lançamento sintético',serviceDate,grossCents:totalCents,discountCents:0,
+    accessoryCents:0,freightCents:0,abatementCents:0,totalCents});
+  try {
+    const catalog=await importCatalog(actor,[{code:'998',name:'Serviços sintéticos',uf:'MG'}]);
+    const clientId=catalog.items[0].id;
+    const gen=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId],requiredReports:['PURCHASES','SALES']});
+    const docs=[row('8000',5000,'2026-08-08'),row('8000',3000,'2026-09-01')];
+    const incoming=[row('2102',5000,'2026-08-08'),row('1202',700,'2026-09-01')];
+    const input={clientId,expectedRows:2,issuerUf:'MG'};
+    const sale=(await attachGenerationSale(actor,gen._id,{...input,importId:randomUUID(),fileName:'saidas.csv'})).job;
+    const purchase=(await attachGenerationPurchase(actor,gen._id,{...input,importId:randomUUID(),fileName:'entradas.csv'})).job;
+    for (const [job,rows] of [[sale,docs],[purchase,incoming]] as const) {
+      await uploadLookup(actor,job._id,{offset:0,rows});await finalizeLookup(actor,job._id);
+    }
+    const months=['2026-08','2026-09'], analysisId=randomUUID(), id=randomUUID();
+    const statements=await collection('simulations'), analyses=await collection('analyses');
+    const rows=['services','revenue'].map(key=>({key,annual:1000.01,months:[321.12,678.89]}));
+    const saved=scope({_id:id,analysisId,analysisRevision:3,analysisPublication:'PUBLISHED',clientId,generationId:gen._id,
+      analysisPeriod:{includedMonths:months},annualRevenue:1000.01,monthlyDre:{unit:'BRL',months:months.map(sourceMonth=>({sourceMonth})),
+        regimes:[{available:true,rows},{available:true,rows}]},source:{purchases:{jobId:purchase._id},sales:{jobId:sale._id},
+          operationAudit:{grossSalesCents:0,serviceSalesCents:0,salesReturnsCents:700}}});
+    await statements.insertOne(saved as any);
+    const closing=async()=>(await purchaseSummary(sale._id,true,SALES_MODE)).revenueReconciliation;
+    assert.equal((await closing()).publishedServiceRevenue,undefined);
+    await analyses.insertOne(scope({_id:analysisId,clientId,currentSimulation:{id,analysisRevision:3}}) as any);
+    const actual=await closing();
+    assert.deepEqual(actual.publishedServiceRevenue,{simulationId:id,totalCents:100001,onlyNature8000:true,
+      monthly:[{sourceMonth:'2026-08',totalCents:32112},{sourceMonth:'2026-09',totalCents:67889}]});
+    assert.equal(actual.customers?.totalCents,7300);assert.equal(actual.salesReturnsCents,700);
+    assert.equal((await generationRevenue(gen._id,clientId)).publishedServiceRevenue?.totalCents,100001);
+    const csv=(await revenueExport(sale._id,SALES_MODE)).content;
+    assert(csv.includes('"Receita de serviços da DRE publicada";1000,01'));assert(csv.includes('"2026-08";321,12'));
+    await statements.updateOne(scope({_id:id}),{$set:{'monthlyDre.regimes.1.rows.1.months':[321.11,678.90]}});
+    assert.equal((await closing()).publishedServiceRevenue,undefined);
+    await statements.replaceOne(scope({_id:id}),saved as any);
+    await statements.updateOne(scope({_id:id}),{$set:{'source.purchases.jobId':randomUUID()}});
+    assert.equal((await closing()).publishedServiceRevenue,undefined);
+  } finally {
+    const db=await database();assert.equal(db.databaseName,disposable);await db.dropDatabase();await closeDatabase();resetLookupIndexes();
+    if(originalDb===undefined)delete process.env.MONGODB_DB;else process.env.MONGODB_DB=originalDb;
+    if(originalWorkspace===undefined)delete process.env.WORKSPACE_ID;else process.env.WORKSPACE_ID=originalWorkspace;
+  }
+});

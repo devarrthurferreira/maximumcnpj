@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.9] - 2026-12-17
+
+- O resumo de saídas destaca a receita mensal da DRE de serviços vigente quando o arquivo não identifica vendas. A tela da empresa, a geração, o PDF e o CSV mostram a origem e preservam o Novo total após devoluções dos documentos em quadro próprio.
+
 ## [0.77.8] - 2026-12-17
 
 - O resumo de saídas por cliente soma a coluna Novo total de todas as linhas e deduz o Novo total das devoluções de venda nas entradas. O saldo por grupo e competência fecha com o período na tela, na impressão, no PDF e no CSV.

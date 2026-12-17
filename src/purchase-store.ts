@@ -553,6 +553,17 @@ export async function revenueExport(id:string, mode:FinancialMode = PURCHASE_MOD
     if (mode === SALES_MODE && closing.customers) {
       const summary = closing.customers;
       textRow(['Para quem sua empresa vende?']);
+      const statement = closing.publishedServiceRevenue;
+      if (statement) {
+        moneyRow('Receita de serviços da DRE publicada', [statement.totalCents]);
+        textRow(['Identificação dos tomadores', '100,00% sem identificação na origem']);
+        textRow(['DRE publicada', statement.simulationId]);
+        textRow(['Competência', 'Receita de serviços da DRE (R$)']);
+        for (const month of statement.monthly) moneyRow(month.sourceMonth, [month.totalCents]);
+        moneyRow('Total da receita de serviços do período', [statement.totalCents]);
+        textRow([]);textRow(['Documentos do arquivo de saídas']);
+        if (statement.onlyNature8000) textRow(['Natureza 8000', 'Todas as linhas do arquivo de saídas são compras de serviços.']);
+      }
       textRow(['Grupo do documento', 'Novo total das saídas (R$)', '(-) Devoluções de venda (R$)', 'Saldo após devoluções (R$)', 'Participação (%)']);
       const customerRow = (label:string, row:{newTotalCents:number;returnsCents:number;totalCents:number}, percent:number|null) => {
         const values = [row.newTotalCents, -row.returnsCents, row.totalCents].map(moneyText);

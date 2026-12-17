@@ -5,7 +5,7 @@ import {assertGenerationNotDeleted} from './generation-deletion.ts';
 import {PURCHASE_MODE, SALES_MODE, reportPeriod, exactCents, exactSignedCents, financialReportingStatus, reconciledSignedPercentages, type FinancialMode} from './purchase-domain.ts';
 import {sameReportCompetences} from './report-competence.ts';
 import {classifyOperationNature, classifySalesNature, normalizeOperationNature} from './operation-catalog.ts';
-import {reconcileRevenueMonths, unavailableRevenueReconciliation, type RevenueMetadata, type RevenueReconciliation, CUSTOMER_REVENUE_LABELS, type SalesAudiencePeriod} from '../public/revenue-reconciliation.js';
+import {reconcileRevenueMonths, unavailableRevenueReconciliation, type RevenueMetadata, type RevenueReconciliation, CUSTOMER_REVENUE_LABELS, type SalesAudiencePeriod, type PublishedServiceRevenue} from '../public/revenue-reconciliation.js';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const slots = {PURCHASES_V1: ['purchaseJobId', 'purchaseJobIds'], SALES_V1: ['salesJobId', 'salesJobIds']} as const;
@@ -81,7 +81,10 @@ async function companyRevenue(generation:Doc, company:Doc, read:RevenueSummaryRe
     const id = company[slots[mode][0]];
     return existing?.summary.job._id === id ? Promise.resolve(existing!) : read(id, mode);
   }));
-  return revenueFromPair(purchases, sales, ids);
+  const closing = revenueFromPair(purchases, sales, ids);
+  if (!closing.available || closing.grossRevenueCents !== 0) return closing;
+  const statement = await publishedServices(closing, sales);
+  return statement ? {...closing, publishedServiceRevenue:statement} : closing;
 }
 
 function audienceGroups() {
@@ -152,4 +155,52 @@ function revenueFromPair(purchases:ReportData, sales:ReportData, ids:RevenueMeta
     audienceMonths.reduce((sum, item) => exactSignedCents(sum + item.totalCents), 0) === totals.totalCents,
     'O Novo total das saídas e as devoluções por cliente divergem dos documentos.', 409, 'REVENUE_INCONSISTENT');
   return {...closing, customers:{basis:'NEW_TOTAL_MINUS_SALES_RETURNS_V1', ...totals, monthly:audienceMonths}};
+}
+
+function brlCents(value:unknown):number|null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  const cents = Math.round(value * 100);
+  return Number.isSafeInteger(cents) && Math.abs(value * 100 - cents) < 0.00001 ? cents : null;
+}
+
+/** A published service total can identify an amount, never a buyer from a purchase document. */
+async function publishedServices(closing:RevenueReconciliation, sales:ReportData):Promise<PublishedServiceRevenue|null> {
+  const sourceMonths = closing.monthly.map(month => month.sourceMonth);
+  const analysis = await (await collection('analyses')).findOne(scope({clientId:closing.clientId,
+    deletionStartedAt:{$exists:false}}), {projection:{currentSimulation:1}});
+  const current = analysis?.currentSimulation;
+  if (!analysis || !current || typeof current.id !== 'string' || !UUID.test(current.id) || !Number.isSafeInteger(current.analysisRevision)) return null;
+  const snapshot = await (await collection('simulations')).findOne(scope({_id:current.id, analysisId:analysis._id,
+    analysisRevision:current.analysisRevision, clientId:closing.clientId, generationId:closing.generationId,
+    analysisPublication:'PUBLISHED', deletedAt:{$exists:false},
+    'source.sales.jobId':closing.salesJobId, 'source.purchases.jobId':closing.purchaseJobId,
+    'source.operationAudit.grossSalesCents':closing.grossSalesCents, 'source.operationAudit.serviceSalesCents':closing.serviceSalesCents,
+    'source.operationAudit.salesReturnsCents':closing.salesReturnsCents, 'analysisPeriod.includedMonths':sourceMonths
+  }), {projection:{annualRevenue:1, 'monthlyDre.unit':1, 'monthlyDre.months.sourceMonth':1,
+    'monthlyDre.regimes.available':1, 'monthlyDre.regimes.rows.key':1,
+    'monthlyDre.regimes.rows.annual':1, 'monthlyDre.regimes.rows.months':1}});
+  const calendar = snapshot?.monthlyDre;
+  const totalCents = brlCents(snapshot?.annualRevenue);
+  if (!snapshot || !totalCents || calendar?.unit !== 'BRL' || !Array.isArray(calendar.months) ||
+      calendar.months.length !== sourceMonths.length ||
+      !calendar.months.every((month:any,index:number) => month?.sourceMonth === sourceMonths[index]) ||
+      !Array.isArray(calendar.regimes)) return null;
+  let values:number[]|undefined;
+  for (const regime of calendar.regimes) {
+    if (regime?.available !== true) continue;
+    if (!Array.isArray(regime.rows)) return null;
+    for (const key of ['services', 'revenue']) {
+      const rows = regime.rows.filter((row:any) => row?.key === key);
+      if (rows.length !== 1 || brlCents(rows[0].annual) !== totalCents || !Array.isArray(rows[0].months) ||
+          rows[0].months.length !== sourceMonths.length) return null;
+      const amounts:(number|null)[] = rows[0].months.map(brlCents);
+      if (!amounts.every((v):v is number => v !== null) || amounts.reduce((sum,v) => sum + v, 0) !== totalCents ||
+          (values && values.some((v,i) => v !== amounts[i]))) return null;
+      values = amounts;
+    }
+  }
+  if (!values) return null;
+  return {simulationId:snapshot._id, totalCents, onlyNature8000:sales.rows.length > 0 &&
+    sales.rows.every(row => normalizeOperationNature(row.natureCode) === '8000'),
+    monthly:values.map((value,index) => ({sourceMonth:sourceMonths[index], totalCents:value}))};
 }

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 import re
 
 from .core import require
@@ -99,6 +100,7 @@ class RevenueEvidence:
         self.complete = job.get('calculationVersion') == 'NET_V2'
         self.dates_complete = True
         self.customer_amounts = {}
+        self.only_nature_8000 = True
 
     def add(self, row, cents):
         service_date = row.get('serviceDate')
@@ -114,6 +116,7 @@ class RevenueEvidence:
         self.last = max(self.last, service_date) if self.last else service_date
         target = self.months.setdefault(service_date[:7], {key: 0 for key in INPUTS})
         nature = normalize_operation_nature(row.get('natureCode'))
+        self.only_nature_8000 = self.only_nature_8000 and nature == '8000'
         if len(nature) != 4:
             self.complete = False
             return
@@ -160,7 +163,7 @@ class RevenueEvidence:
                     key = 'OPTANTE' if statuses[identity] == 'OPTANTE' else 'NAO_OPTANTE'
                 groups[key] = _integer(groups[key] + amount)
             monthly.append({'sourceMonth': month, **self.months.get(month, dict.fromkeys(INPUTS, 0)), 'groups': groups})
-        return {'available': True, 'period': period, 'monthly': monthly}
+        return {'available': True, 'period': period, 'monthly': monthly, 'onlyNature8000': self.only_nature_8000}
 
 
 def close_audience(sales, returns):
@@ -174,7 +177,63 @@ def close_audience(sales, returns):
     return {'newTotalCents': new_total, 'returnsCents': returned, 'totalCents': balance, 'groups': groups}
 
 
-def revenue_from_pair(purchases, sales, metadata):
+def _brl_cents(value):
+    if isinstance(value, bool) or not isinstance(value, (float, int)):
+        return None
+    decimal = Decimal(str(value))
+    if not decimal.is_finite() or decimal < 0 or decimal > MAX_SAFE:
+        return None
+    cents = decimal * 100
+    whole = round(cents)
+    return whole if whole <= MAX_SAFE and abs(cents - whole) < Decimal('0.00001') else None
+
+
+def _published_services(db, workspace, closing, sales):
+    months = [month['sourceMonth'] for month in closing['monthly']]
+    analysis = db.analyses.find_one({'workspaceId': workspace, 'clientId': closing['clientId'],
+                                    'deletionStartedAt': {'$exists': False}}, {'currentSimulation': 1})
+    current = (analysis or {}).get('currentSimulation') or {}
+    if not isinstance(current.get('id'), str) or not UUID.fullmatch(current['id']) or type(current.get('analysisRevision')) is not int:
+        return None
+    record = db.simulations.find_one({
+        'workspaceId': workspace, '_id': current['id'], 'analysisId': analysis['_id'],
+        'analysisRevision': current.get('analysisRevision'), 'clientId': closing['clientId'],
+        'generationId': closing['generationId'], 'analysisPublication': 'PUBLISHED', 'deletedAt': {'$exists': False},
+        'source.sales.jobId': closing['salesJobId'], 'source.purchases.jobId': closing['purchaseJobId'],
+        'source.operationAudit.grossSalesCents': closing['grossSalesCents'],
+        'source.operationAudit.serviceSalesCents': closing['serviceSalesCents'],
+        'source.operationAudit.salesReturnsCents': closing['salesReturnsCents'], 'analysisPeriod.includedMonths': months},
+        {'annualRevenue': 1, 'monthlyDre.unit': 1, 'monthlyDre.months.sourceMonth': 1, 'monthlyDre.regimes.available': 1,
+         'monthlyDre.regimes.rows.key': 1, 'monthlyDre.regimes.rows.annual': 1, 'monthlyDre.regimes.rows.months': 1})
+    calendar = (record or {}).get('monthlyDre') or {}
+    total = _brl_cents((record or {}).get('annualRevenue'))
+    if not total or calendar.get('unit') != 'BRL' or not isinstance(calendar.get('months'), list) or not all(
+            isinstance(row, dict) for row in calendar['months']) or [row.get('sourceMonth') for row in calendar['months']] != months:
+        return None
+    if not isinstance(calendar.get('regimes'), list):
+        return None
+    values = None
+    for regime in calendar['regimes']:
+        if not isinstance(regime, dict) or regime.get('available') is not True:
+            continue
+        if not isinstance(regime.get('rows'), list):
+            return None
+        for key in ('services', 'revenue'):
+            rows = [row for row in regime['rows'] if isinstance(row, dict) and row.get('key') == key]
+            if len(rows) != 1 or _brl_cents(rows[0].get('annual')) != total or not isinstance(rows[0].get('months'), list):
+                return None
+            amounts = [_brl_cents(value) for value in rows[0]['months']]
+            if len(amounts) != len(months) or None in amounts or sum(amounts) != total or (values is not None and values != amounts):
+                return None
+            values = amounts
+    if values is None:
+        return None
+    return {'simulationId': record['_id'], 'totalCents': total, 'onlyNature8000': bool(sales['lineCount'] and
+            sales['_revenueEvidence']['onlyNature8000']), 'monthly': [
+                {'sourceMonth': month, 'totalCents': amount} for month, amount in zip(months, values)]}
+
+
+def revenue_from_pair(purchases, sales, metadata, db=None, workspace=None):
     if purchases is None or sales is None:
         return unavailable_revenue('O fechamento exige compras e vendas selecionadas na mesma geração.', metadata)
     for meta, mode, key in ((purchases, 'PURCHASES_V1', 'purchaseJobId'), (sales, 'SALES_V1', 'salesJobId')):
@@ -202,6 +261,10 @@ def revenue_from_pair(purchases, sales, metadata):
            totals['returnsCents'] == closing['salesReturnsCents'] and
            totals['totalCents'] == sum(row['totalCents'] for row in audience_months))
     closing['customers'] = {'basis': 'NEW_TOTAL_MINUS_SALES_RETURNS_V1', **totals, 'monthly': audience_months}
+    if db is not None and closing['grossRevenueCents'] == 0:
+        statement = _published_services(db, workspace, closing, sales)
+        if statement:
+            closing['publishedServiceRevenue'] = statement
     return closing
 
 
@@ -247,7 +310,7 @@ def report_revenue_reconciliation(db, job, workspace, existing, read):
         return unavailable_revenue('Conclua os dois relatórios para conferir a receita bruta e as devoluções do período.', metadata, 'PENDING')
     reports = {mode: existing if selected['_id'] == job['_id'] else read(db, selected, workspace)
                for mode, selected in jobs.items()}
-    return revenue_from_pair(reports['PURCHASES_V1'], reports['SALES_V1'], metadata)
+    return revenue_from_pair(reports['PURCHASES_V1'], reports['SALES_V1'], metadata, db, workspace)
 
 
 def revenue_totals(closings):

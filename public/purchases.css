@@ -90,3 +90,15 @@
 .sales-audience table { width:100%;font-variant-numeric:tabular-nums }
 .sales-audience .numeric { text-align:right;white-space:nowrap }
 .sales-audience tfoot { font-weight:700;background:#f6eeed }
+
+.published-service-revenue { margin:16px 0; padding:16px; border:1px solid var(--line); border-radius:10px }
+.published-service-revenue header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 18px }
+.published-service-revenue h3 { margin:0; font-size:17px }
+.published-service-revenue header p { margin:4px 0; color:var(--muted) }
+.published-service-revenue [data-published-revenue-total] { font-size:clamp(20px,4vw,29px); color:var(--primary); font-variant-numeric:tabular-nums }
+.published-service-revenue table { width:100%; margin:12px 0; border-collapse:collapse; font-variant-numeric:tabular-nums }
+.published-service-revenue th,.published-service-revenue td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left }
+.published-service-revenue .numeric { text-align:right; white-space:nowrap }
+.published-service-revenue tfoot { font-weight:700 }
+.published-service-revenue a { display:inline-block; margin-top:5px }
+@media print { .published-service-revenue { break-inside:avoid } .published-service-revenue a { display:none } }

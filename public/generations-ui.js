@@ -2,7 +2,7 @@ import {addCompanyDreButton} from './company-dre.js';
 import {mountNavigation,icon} from './navigation.js';
 import {defaultDifalPolicy,parseDifalPolicy} from './simulator-engine.js';
 import {difalDirectionSelection} from './difal-policy.js';
-import {renderRevenueReconciliation} from './revenue-reconciliation-view.js';
+import {renderRevenueReconciliation,renderPublishedServiceRevenue} from './revenue-reconciliation-view.js';
 const $=q=>document.querySelector(q),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const n=v=>Number(v||0).toLocaleString('pt-BR'),dt=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—';
 const S={user:null,clients:[],selected:new Set(),generation:null,analysis:null,page:1,seq:0,busy:false,pendingId:null,pendingClientIds:null,reports:new Set(['PURCHASES','SALES']),pendingReports:null,difalPolicies:new Map(),difalExpanded:new Set(),pendingDifalPolicies:null,historyItems:[],historySearch:new URLSearchParams(location.search).get('search')?.trim().slice(0,100)||'',deleteTarget:null,deleteTrigger:null,deleting:false,revenueObserver:null};
@@ -272,7 +272,8 @@ function loadRevenueClosings(g,ticket){
    if(value?.available&&(value.generationId!==g._id||value.clientId!==company.clientId||value.purchaseJobId!==company.purchase._id||value.salesJobId!==company.sales._id))throw new Error('O fechamento recebido não corresponde aos relatórios desta empresa. Atualize a situação da geração.');
   }catch(cause){value={version:'REVENUE_RECONCILIATION_V1',status:'UNAVAILABLE',available:false,reason:cause.message||'Não foi possível conferir a receita. Atualize a situação da geração para tentar novamente.'};}
   if(ticket!==S.seq||!host.isConnected)return;
-  host.innerHTML=renderRevenueReconciliation(value,{headingLevel:3});
+  host.innerHTML=renderPublishedServiceRevenue(value)+renderRevenueReconciliation(value,{headingLevel:3,
+    heading:value.publishedServiceRevenue?'Conferência das naturezas dos documentos':'Fechamento da receita'});
  };
  const hosts=[...document.querySelectorAll('[data-generation-revenue-client]')].filter(host=>ready.some(company=>company.clientId===host.dataset.generationRevenueClient));
  if(!hosts.length)return;

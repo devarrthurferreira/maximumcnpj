@@ -165,7 +165,7 @@ def generation_metadata(db, generation_id, workspace, part=1):
                     tax_totals['importedReports'] += int(meta.get(f'{tax_key}Origin') == 'IMPORTED')
         closing = revenue_from_pair(reports.get('PURCHASES'), reports.get('SALES'),
             {'generationId': generation_id, 'clientId': company['clientId'],
-             'purchaseJobId': company.get('purchaseJobId'), 'salesJobId': company.get('salesJobId')})
+             'purchaseJobId': company.get('purchaseJobId'), 'salesJobId': company.get('salesJobId')}, db, workspace)
         reports = {key: {**report, 'revenueReconciliation': closing} for key, report in reports.items()}
         sections.append({'company': company, 'reports': reports, 'revenueReconciliation': closing})
     # Keep the internal purchases list for consumers of older generation metadata.
@@ -373,6 +373,13 @@ def generation_revenue_story(meta, width, styles, scope):
         story.append(p(f'{number(totals["unavailableCompanies"])} empresa(s) sem fechamento disponível. '
                        'Elas não foram tratadas como receita ou devoluções iguais a zero. '
                        'O total parcial, quando presente, soma apenas as empresas conciliadas desta parte.', 'small'))
+    for section in meta['sections']:
+        statement = section['revenueReconciliation'].get('publishedServiceRevenue')
+        if statement:
+            company = section['company']
+            story.append(p(f'{company["code"]} · {company["name"]} | Receita de serviços da DRE publicada: '
+                           f'{money(statement["totalCents"])}. Os tomadores não estão identificados nos documentos. '
+                           'O quadro de naturezas acima mostra os documentos importados.', 'small'))
     story.append(p('VENDA, serviços de prefixo 9000 e locação 9005002 formam a receita bruta elegível. Somente DEVOLUCAO_VENDA no relatório '
                    'de compras reduz essa receita, na competência da coluna H, uma única vez. Devoluções de compra e '
                    'demais operações ficam fora dessa base. Valores por Q - Y + AA - AB, sem nova consulta externa.', 'small'))

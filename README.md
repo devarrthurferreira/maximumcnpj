@@ -1,8 +1,10 @@
-# Maximum CNPJ · v0.77.8
+# Maximum CNPJ · v0.77.9
 
 ## Para quem sua empresa vende?
 
 O quadro usa **Novo total das saídas − devoluções de venda**. Em cada linha, o Novo total é o valor bruto (Q) menos o desconto (Y), mais o frete (AA), menos o abatimento (AB). Todas as linhas do arquivo de saídas compõem a base. Cada devolução de venda do arquivo de entradas vinculado reduz o saldo do grupo do documento uma única vez. A tela, a impressão, o PDF e o CSV permitem conferir o saldo por competência. Os percentuais usam o saldo do período. A conferência fiscal por natureza e a DRE têm bases próprias.
+
+Quando os documentos não apresentam receita classificada e a DRE vigente tem receita integralmente de serviços, o quadro destaca a receita publicada e as competências. Os valores de serviços, a receita total e a soma dos meses precisam coincidir em todos os regimes disponíveis da mesma DRE. Os tomadores ficam sem identificação e o saldo do arquivo de saídas aparece para conferência.
 
 ## v0.77.6
 

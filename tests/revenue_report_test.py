@@ -19,12 +19,12 @@ PURCHASE = '00000000-0000-4000-8000-000000000193'
 SALE = '00000000-0000-4000-8000-000000000194'
 
 
-def revenue_fixture():
+def revenue_fixture(sales_inputs=None):
     snapshots = {}
     for mode, job_id, inputs in (
         ('PURCHASES_V1', PURCHASE, [('2102', 40000, '2026-08-25'), ('1202', 15000, '2026-08-25'),
                                   ('2102', 5000, '2026-09-25'), ('1202', 25000, '2026-09-25')]),
-        ('SALES_V1', SALE, [('6102', 100000, '2026-08-02'), ('9000', 20000, '2026-08-02'),
+        ('SALES_V1', SALE, sales_inputs or [('6102', 100000, '2026-08-02'), ('9000', 20000, '2026-08-02'),
                           ('6202', 10000, '2026-08-02'), ('5901', 5000, '2026-08-02'), ('6102', 100000, '2026-09-02')]),
     ):
         sales = mode == 'SALES_V1'
@@ -234,7 +234,7 @@ class RevenueMongoTests(unittest.TestCase):
         cls.conn.close()
 
     def setUp(self):
-        for name in ('generations', 'lookupJobs', 'purchaseLines', 'simulations'):
+        for name in ('generations', 'lookupJobs', 'purchaseLines', 'simulations', 'analyses'):
             self.db[name].delete_many({})
         generation, snapshots = revenue_fixture()
         self.db.generations.insert_one(generation)
@@ -244,6 +244,38 @@ class RevenueMongoTests(unittest.TestCase):
 
     def metadata(self):
         return purchase_metadata(self.db, self.db.lookupJobs.find_one({'_id': SALE}), WORKSPACE)
+
+    def test_published_services_on_pdf_require_same_active_report_and_months(self):
+        _, snapshots = revenue_fixture([('8000', 5000, '2026-08-08'), ('8000', 3000, '2026-09-01')])
+        job, lines, _ = snapshots[SALE]
+        self.db.lookupJobs.replace_one({'_id': SALE}, job)
+        self.db.purchaseLines.delete_many({'jobId': SALE})
+        self.db.purchaseLines.insert_many(lines)
+        sid, aid = str(uuid.uuid4()), str(uuid.uuid4())
+        months = ['2026-08', '2026-09']
+        rows = [{'key': key, 'annual': 1000.01, 'months': [321.12, 678.89]} for key in ('services', 'revenue')]
+        self.db.analyses.insert_one({'_id': aid, 'clientId': CLIENT, 'workspaceId': WORKSPACE,
+                                    'currentSimulation': {'id': sid, 'analysisRevision': 3}})
+        self.db.simulations.insert_one({'_id': sid, 'workspaceId': WORKSPACE, 'clientId': CLIENT,
+            'analysisId': aid, 'analysisRevision': 3, 'analysisPublication': 'PUBLISHED', 'annualRevenue': 1000.01,
+            'generationId': GENERATION, 'analysisPeriod': {'includedMonths': months},
+            'source': {'purchases': {'jobId': PURCHASE}, 'sales': {'jobId': SALE},
+                       'operationAudit': {'grossSalesCents': 0, 'serviceSalesCents': 0, 'salesReturnsCents': 40000}},
+            'monthlyDre': {'unit': 'BRL', 'months': [{'sourceMonth': month} for month in months],
+                           'regimes': [{'available': True, 'rows': rows}, {'available': True, 'rows': rows}]}})
+        sale = self.metadata()
+        closing = sale['revenueReconciliation']
+        self.assertEqual(closing['publishedServiceRevenue'], {'simulationId': sid, 'totalCents': 100001,
+            'onlyNature8000': True, 'monthly': [{'sourceMonth': months[0], 'totalCents': 32112},
+                                              {'sourceMonth': months[1], 'totalCents': 67889}]})
+        self.assertEqual(closing['customers']['totalCents'], -32000)
+        for pdf in (render_purchase_pdf(sale), render_generation_pdf(generation_metadata(self.db, GENERATION, WORKSPACE))):
+            with fitz.open(stream=pdf, filetype='pdf') as doc:
+                content = ' '.join(' '.join(page.get_text().split()) for page in doc)
+                self.assertIn('Receita de serviços da DRE publicada: R$ 1.000,01', content)
+                self.assertIn('R$ 321,12', content)
+        self.db.simulations.update_one({'_id': sid}, {'$set': {'monthlyDre.regimes.1.rows.0.months': [321.11, 678.90]}})
+        self.assertNotIn('publishedServiceRevenue', self.metadata()['revenueReconciliation'])
 
     def test_customer_summary_uses_full_new_total_minus_returns_independently_of_dre(self):
         published = {'_id': str(uuid.uuid4()), 'workspaceId': WORKSPACE, 'clientId': CLIENT, 'generationId': GENERATION,

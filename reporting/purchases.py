@@ -761,7 +761,8 @@ def purchase_story(meta, width, styles):
         rows.extend([[row['sourceMonth'], money(row['newTotalCents']), money(-row['returnsCents']), money(row['totalCents'])]
                      for row in months])
         story += [p('Saldo de saídas por competência', 'heading'), purchase_table(rows, (.19, .27, .27, .27), width, styles)]
-    story += revenue_story(closing, width, styles, 'Fechamento da receita fiscal por natureza' if sales else 'Fechamento da receita')
+    story += revenue_story(closing, width, styles, 'Conferência das naturezas dos documentos' if sales and (closing or {}).get('publishedServiceRevenue') else
+                           'Fechamento da receita fiscal por natureza' if sales else 'Fechamento da receita')
     return story
 
 
@@ -771,6 +772,13 @@ def customer_revenue_story(closing, width, styles):
     summary = (closing or {}).get('customers')
     if not summary:
         return story + [p((closing or {}).get('reason') or 'Distribuição da receita indisponível sem um par de relatórios conciliado.', 'small')]
+    statement = closing.get('publishedServiceRevenue')
+    if statement:
+        story.extend(published_service_story(statement, width, styles))
+        story.append(p('Documentos do arquivo de saídas', 'heading'))
+        if statement['onlyNature8000']:
+            story.append(p('Todas as linhas importadas como saídas têm natureza 8000 (compras de serviços).', 'small'))
+        story.append(p(f'O saldo destes documentos após devoluções é {money(summary["totalCents"])} e fica fora da receita de serviços acima.', 'small'))
     rows = [['Grupo do documento', 'Novo total das saídas', '(-) Devoluções de venda', 'Saldo após devoluções', 'Participação']]
     for group in summary['groups']:
         rows.append([CUSTOMER_LABELS[group['key']], money(group['newTotalCents']), money(-group['returnsCents']),
@@ -780,10 +788,23 @@ def customer_revenue_story(closing, width, styles):
     story += [purchase_table(rows, (.27, .21, .19, .21, .12), width, styles, True, padding=5), Spacer(1, 4),
               p('O quadro soma o Novo total de todas as saídas (Q - Y + AA - AB) e abate as devoluções de venda '
                 'registradas nas entradas de cada grupo. Os percentuais usam o saldo após devoluções do período.', 'small')]
-    if closing['grossRevenueCents'] == 0 and summary['newTotalCents'] > 0:
+    if not statement and closing['grossRevenueCents'] == 0 and summary['newTotalCents'] > 0:
         story.append(p('Nenhum valor foi classificado como venda ou serviço de venda neste arquivo. '
                        'Confira as naturezas antes de identificar compradores ou usar o saldo como receita.', 'small'))
     return story
+
+
+def published_service_story(statement, width, styles):
+    p = lambda value, style='body': purchase_paragraph(value, styles, style)
+    rows = [['Competência', 'Receita de serviços']]
+    for month in statement['monthly']:
+        year, number = month['sourceMonth'].split('-')
+        rows.append([f'{number}/{year}', money(month['totalCents'])])
+    rows.append(['Total do período', money(statement['totalCents'])])
+    return [p(f'Receita de serviços da DRE publicada: {money(statement["totalCents"])}', 'heading'),
+            p('Tomadores sem identificação na origem · 100,00%. A DRE informa a receita por mês. '
+              'Os documentos disponíveis não identificam os tomadores desses serviços.', 'small'),
+            purchase_table(rows, (.48, .52), width, styles, True, padding=4), Spacer(1, 5)]
 
 
 def revenue_story(closing, width, styles, title='Fechamento da receita'):
@@ -800,15 +821,17 @@ def revenue_story(closing, width, styles, title='Fechamento da receita'):
              'Vendas e compras da mesma empresa e geração; devoluções abatidas uma única vez.', 'small')
     note.keepWithNext = True
     story.append(note)
-    rows = [['Composição da receita', 'Valor do período'],
+    documents_only = bool(closing.get('publishedServiceRevenue'))
+    rows = [['Naturezas dos documentos' if documents_only else 'Composição da receita', 'Valor do período'],
             ['Vendas de mercadorias', money(closing['grossSalesCents'])],
             ['Serviços de venda', money(closing['serviceSalesCents'])],
             ['Receita bruta (vendas + serviços)', money(closing['grossRevenueCents'])],
             ['(-) Devoluções de venda no relatório de compras', money(-closing['salesReturnsCents'])],
-            ['RECEITA APÓS DEVOLUÇÕES', money(closing['revenueAfterReturnsCents'])]]
+            ['SALDO DAS VENDAS CLASSIFICADAS NOS DOCUMENTOS' if documents_only else 'RECEITA APÓS DEVOLUÇÕES', money(closing['revenueAfterReturnsCents'])]]
     story += [purchase_table(rows, (.70, .30), width, styles, True, padding=5), Spacer(1, 5)]
     if len(closing['monthly']) > 1:
-        rows = [['Competência', 'Receita bruta', '(-) Devoluções de venda', 'Receita após devoluções']]
+        rows = [['Competência', 'Vendas nos documentos' if documents_only else 'Receita bruta', '(-) Devoluções de venda',
+                 'Saldo das vendas classificadas' if documents_only else 'Receita após devoluções']]
         rows.extend([[row['sourceMonth'], money(row['grossRevenueCents']), money(-row['salesReturnsCents']),
                       money(row['revenueAfterReturnsCents'])] for row in closing['monthly']])
         story += [purchase_table(rows, (.16, .28, .28, .28), width, styles, padding=5), Spacer(1, 5)]
