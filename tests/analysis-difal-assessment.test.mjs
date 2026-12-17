@@ -6,7 +6,7 @@ globalThis.document={querySelector:()=>({})};
 const {renderDifalChoice,renderDifalAssessment,renderFiscalReports}=await import('../public/analyses-view.js');
 delete globalThis.document;
 import {defaultDifalPolicy} from '../public/simulator-engine.js';
-import {defaultFiscalData,parseFiscalData} from '../src/analysis-contract.ts';
+import {checkOutgoingDifalScope,defaultFiscalData,effectiveAnalysisDifalPolicy,parseFiscalData} from '../src/analysis-contract.ts';
 import {WIZARD_STEPS} from '../public/analyses-wizard.js';
 
 const selection={version:'REGIME_SELECTION_V1',selected:['pure','hybrid']};
@@ -159,4 +159,24 @@ test('a 856 mostra a estimativa de saída e oferece geração explícita por reg
  assert.match(saved,/<option value="hybrid" selected>Gerar no Simples híbrido/i);
  assert.match(saved,/value="no"[^>]*checked/);
  assert.doesNotMatch(renderDifalChoice(selection,policy,{choice:'no',assessment,companyCode:'857'}),/data-outgoing-difal-choice/);
+});
+
+
+test('alterar os regimes preserva a preferência editável e só aplica a saída aos regimes em uso',()=>{
+  const data=defaultFiscalData(selection);
+  const preferences=data.difalPolicy;
+  preferences.outgoingChoice='INCLUDE';
+  preferences.operations.hybrid.exit=true;
+  const before=structuredClone(preferences);
+  const onlyPure={...selection,selected:['pure']};
+
+  assert.doesNotThrow(()=>checkOutgoingDifalScope(preferences,'856'));
+  assert.throws(()=>checkOutgoingDifalScope(preferences,'1856'),error=>error.code==='DIFAL_COMPANY');
+  assert.deepEqual(parseFiscalData(data,onlyPure).difalPolicy,before);
+  const effective=effectiveAnalysisDifalPolicy(preferences,onlyPure);
+  assert.equal(effective.outgoingChoice,'EXCLUDE');
+  assert.equal(effective.operations.hybrid.exit,false);
+  assert.equal(effective.enabled.pure,before.enabled.pure);
+  assert.deepEqual(preferences,before);
+  assert.equal(effectiveAnalysisDifalPolicy(preferences,selection).operations.hybrid.exit,true);
 });
