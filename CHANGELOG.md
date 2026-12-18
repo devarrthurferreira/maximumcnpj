@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.13] - 2026-12-18
+
+- Corrige a reserva de espaço para novas importações quando um dos MongoDB não informa a capacidade. A seleção prossegue até um destino com espaço confirmado. Tentativas repetidas do mesmo envio conservam o destino já reservado.
+
 ## [0.77.12] - 2026-12-17
 
 - O resumo de vendas permite classificar a receita de serviços pendente de identificação em pessoas físicas mediante confirmação no cadastro da empresa. A classificação é aplicada às competências da DRE publicada e aparece nos cartões, na impressão, no PDF e no CSV.

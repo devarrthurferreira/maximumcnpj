@@ -123,8 +123,6 @@ export async function insertStoredJob(job:Doc):Promise<Doc>{
     poolControlState(prior,configs.map(config=>config.slot));
     await jobs.insertOne(job);return job;
   }
-  const existing=await jobs.findOne({_id:job._id});
-  if(existing){const error=Object.assign(new Error('Duplicate storage identity'),{code:11000});throw error;}
   const owner=randomUUID();
   try{await controls.updateOne({_id:CONTROL_ID},{$setOnInsert:{activeSlot:1,highestSlot:1,usedSlots:[1],leaseUntil:new Date(0),leaseOwner:''}},{upsert:true});}
   catch(error:any){if(error.code!==11000)throw error;}
@@ -136,13 +134,21 @@ export async function insertStoredJob(job:Doc):Promise<Doc>{
   }
   need(locked,'Outra importação está reservando espaço. Tente novamente em instantes.',409,'STORAGE_BUSY');
   try{
+    // Another request for this import may have reserved its destination while we waited.
+    if(await jobs.findOne({_id:job._id},{projection:{_id:1}})){
+      throw Object.assign(new Error('Duplicate storage identity'),{code:11000});
+    }
     const reservation=jobStorageReservation(job.expectedRows,job.expectedPayloadBytes),percent=rolloverPercent();
     const prior=poolControlState(locked,configs.map(config=>config.slot));
+    const unmeasured:StorageSlot[]=[];
     // Temporary copies and cancelled reservations can release space. Reuse it
     // for a NEW job without changing the immutable destination of existing jobs.
     for(const config of configs){
       const stats=await storageStats(config);
-      if(stats.usedBytes===null||(isAtlasConnection(config)&&stats.scope!=='CLUSTER'))throw new AppError(503,'STORAGE_MEASUREMENT_UNAVAILABLE',`Não foi possível conferir a capacidade completa do MongoDB ${config.slot}. Verifique a conexão e a permissão do comando atlasSize; nenhum destino foi trocado por essa falha.`);
+      if(stats.usedBytes===null||(isAtlasConnection(config)&&stats.scope!=='CLUSTER')){
+        unmeasured.push(config.slot);
+        continue;
+      }
       const reserved=await pendingReservations(config.slot),budget=Math.floor(config.limitBytes*percent/100);
       if(stats.usedBytes+reserved+reservation>budget)continue;
       const db=await mongoDatabase(config.slot);
@@ -157,6 +163,9 @@ export async function insertStoredJob(job:Doc):Promise<Doc>{
       const stored={...job,storageVersion:STORAGE_VERSION,storageSlot:config.slot,storageReservedBytes:reservation};
       await jobs.insertOne(stored);
       return stored;
+    }
+    if(unmeasured.length){
+      throw new AppError(503,'STORAGE_MEASUREMENT_UNAVAILABLE',`Nenhum banco confirmou espaço suficiente para este envio. A medição de capacidade está indisponível (MongoDB ${unmeasured.join(', MongoDB ')}). Verifique a conexão e as permissões de medição e tente novamente.`);
     }
     throw new AppError(503,'STORAGE_POOL_FULL','Os bancos configurados não têm espaço reservado suficiente para concluir esta importação. Configure o próximo MongoDB ou amplie a capacidade. O histórico existente foi preservado.');
   }finally{

@@ -72,26 +72,47 @@ export async function closeMongoConnections(){
 }
 
 export type StorageStats={slot:StorageSlot;status:'AVAILABLE'|'UNAVAILABLE';scope:'CLUSTER'|'DATABASE';measurement:'UNCOMPRESSED_DATA_AND_INDEXES';usedBytes:number|null;dataBytes:number|null;indexBytes:number|null;limitBytes:number;remainingBytes:number|null;usedPercent:number|null;measuredAt:Date};
-const validBytes=(value:unknown):number|null=>typeof value==='number'&&Number.isFinite(value)&&value>=0?value:null;
+function validBytes(value:unknown):number|null {
+  const bytes=typeof value==='bigint'?Number(value):value;
+  return typeof bytes==='number'&&Number.isSafeInteger(bytes)&&bytes>=0?bytes:null;
+}
 export function measuredStorage(config:StorageConfig,stats:Record<string,any>|null,scope:'CLUSTER'|'DATABASE'):StorageStats{
   const totals=scope==='CLUSTER'?stats?.totals:stats;
   const dataBytes=validBytes(totals?.dataSize),indexBytes=validBytes(totals?.indexSize);
-  const usedBytes=scope==='CLUSTER'?validBytes(stats?.atlasSize):dataBytes!==null&&indexBytes!==null?dataBytes+indexBytes:null;
+  const totalBytes=dataBytes!==null&&indexBytes!==null?validBytes(dataBytes+indexBytes):null;
+  let usedBytes=totalBytes;
+  if(scope==='CLUSTER'&&stats?.atlasSize!==undefined){
+    usedBytes=validBytes(stats.atlasSize);
+    if(dataBytes!==null&&indexBytes!==null&&totalBytes!==usedBytes)usedBytes=null;
+  }
   return {slot:config.slot,status:usedBytes===null?'UNAVAILABLE':'AVAILABLE',scope,measurement:'UNCOMPRESSED_DATA_AND_INDEXES',usedBytes,dataBytes,indexBytes,limitBytes:config.limitBytes,
     remainingBytes:usedBytes===null?null:Math.max(0,config.limitBytes-usedBytes),usedPercent:usedBytes===null?null:Math.round(usedBytes/config.limitBytes*10000)/100,measuredAt:new Date()};
 }
 export function isAtlasConnection(config:StorageConfig){return /^mongodb\+srv:/i.test(config.uri)||/\.mongodb\.net(?=[:/,?]|$)/i.test(config.uri);}
 
-/** Atlas Free/Flex reports the entire cluster; dbStats is a labelled database-only fallback. */
-export async function storageStats(config:StorageConfig):Promise<StorageStats>{
+async function atlasSize(db:Db,signal:AbortSignal) {
+  // A client-side deadline keeps the Atlas-specific command in its documented wire format.
+  const options={signal,useBigInt64:true};
   try{
-    const db=await mongoDatabase(config.slot);
+    return await db.command({atlasSize:1},options);
+  }catch(error){
+    // Only a namespace permission error warrants trying the administrative database.
+    if(!(error instanceof Error&&'code' in error&&error.code===13)||db.databaseName==='admin'||signal.aborted)throw error;
+    return db.client.db('admin').command({atlasSize:1},options);
+  }
+}
+
+/** Atlas Free/Flex reports the entire cluster; dbStats is a labelled database-only fallback. */
+export async function storageStats(config:StorageConfig,connect=mongoDatabase):Promise<StorageStats>{
+  try{
+    const db=await connect(config.slot),signal=AbortSignal.timeout(4000);
     try{
-      const stats=await db.command({atlasSize:1,maxTimeMS:4000});
+      const stats=await atlasSize(db,signal);
       const measurement=measuredStorage(config,stats,'CLUSTER');
       if(measurement.status==='AVAILABLE')return measurement;
     }catch{ /* Unsupported on a local/dedicated MongoDB; do not infer zero. */ }
-    const stats=await db.command({dbStats:1,scale:1,maxTimeMS:4000});
+    signal.throwIfAborted();
+    const stats=await db.command({dbStats:1,scale:1,maxTimeMS:4000},{signal,useBigInt64:true});
     return measuredStorage(config,stats,'DATABASE');
   }catch{return measuredStorage(config,null,'CLUSTER');}
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {storageConfigs,rolloverPercent,measuredStorage,isStorageQuotaError,isAtlasConnection,DEFAULT_STORAGE_LIMIT} from '../src/mongo-connections.ts';
+import {BSON,Long,type Db,type RunCommandOptions} from 'mongodb';
+import {storageConfigs,storageStats,rolloverPercent,measuredStorage,isStorageQuotaError,isAtlasConnection,DEFAULT_STORAGE_LIMIT} from '../src/mongo-connections.ts';
 import {jobStorageSlot,jobStorageReservation,STORAGE_VERSION} from '../src/mongo-storage.ts';
 
 const env={MONGODB_URI:'mongodb://127.0.0.1:27017',MONGODB_DB:'synthetic_primary'};
@@ -44,6 +45,52 @@ test('pool: capacity counts uncompressed data and indexes, including every Atlas
   assert.equal(measuredStorage(config,{dataSize:0,indexSize:0},'DATABASE').usedBytes,0);
   assert.equal(isAtlasConnection({...config,uri:'mongodb+srv://user:example@cluster.mongodb.net/'}),true);
   assert.equal(isAtlasConnection(config),false);
+});
+test('pool: cluster totals require safe complete byte counts',()=>{
+  const config=storageConfigs(env)[0],totals={dataSize:600n,indexSize:100n};
+  assert.equal(measuredStorage(config,{totals},'CLUSTER').usedBytes,700);
+  assert.equal(measuredStorage(config,{atlasSize:0n},'CLUSTER').usedBytes,0);
+  for(const stats of [{totals:{dataSize:0}}, {dataSize:0,indexSize:0},
+    {atlasSize:-1,totals}, {atlasSize:null,totals}, {atlasSize:0,totals},
+    {atlasSize:1.5}, {atlasSize:'0'}, {atlasSize:2n**60n},
+    {totals:{dataSize:Number.MAX_SAFE_INTEGER,indexSize:1}}]){
+    assert.equal(measuredStorage(config,stats,'CLUSTER').usedBytes,null);
+  }
+});
+test('pool: requests the documented Atlas command and decodes BSON Int64 within a client deadline',async context=>{
+  const config=storageConfigs(env)[0],wire=BSON.serialize({atlasSize:Long.fromNumber(700)});
+  const timeout=context.mock.method(AbortSignal,'timeout');
+  const command=context.mock.fn(async (request:object,options:RunCommandOptions)=>{
+    assert.deepEqual(request,{atlasSize:1});
+    assert(options.signal instanceof AbortSignal);
+    assert.equal(options.useBigInt64,true);
+    return BSON.deserialize(wire,options);
+  });
+  const stats=await storageStats(config,async ()=>({command}) as unknown as Db);
+  assert.equal(command.mock.callCount(),1);
+  assert.deepEqual(timeout.mock.calls.map(call=>call.arguments),[[4000]]);
+  assert.equal(stats.scope,'CLUSTER');
+  assert.equal(stats.usedBytes,700);
+});
+test('pool: a namespace denial can be measured in admin, while network failures never trigger that retry',async context=>{
+  const config=storageConfigs(env)[0];
+  const denied=Object.assign(new Error('Unauthorized'),{code:13});
+  const adminCommand=context.mock.fn(async (_request:object,_options:RunCommandOptions)=>({atlasSize:1024n}));
+  const admin=context.mock.fn((name:string)=>{assert.equal(name,'admin');return {command:adminCommand};});
+  const application=context.mock.fn(async (_request:{dbStats?:number},_options:RunCommandOptions):Promise<object>=>{throw denied;});
+  const connect=async ()=>({databaseName:config.database,command:application,client:{db:admin}}) as unknown as Db;
+  const stats=await storageStats(config,connect);
+  assert.equal(stats.usedBytes,1024);
+  assert.equal(stats.scope,'CLUSTER');
+  assert.deepEqual(adminCommand.mock.calls[0].arguments,application.mock.calls[0].arguments);
+  application.mock.mockImplementation(async (request:{dbStats?:number})=>{
+    if(request.dbStats)return {dataSize:1n,indexSize:2n};
+    throw new Error('network timeout');
+  });
+  const partial=await storageStats(config,connect);
+  assert.equal(partial.scope,'DATABASE');
+  assert.equal(partial.usedBytes,3);
+  assert.equal(admin.mock.callCount(),1);
 });
 test('pool: reservations include the temporary copy; quota is not inferred from code8000 or timeouts',()=>{
   assert(jobStorageReservation(1000)>1000*4096);

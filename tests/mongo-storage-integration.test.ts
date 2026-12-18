@@ -5,6 +5,8 @@ import {database,collection,scope,closeDatabase} from '../src/store.ts';
 import {mongoDatabase,storageConfigs,storageStats} from '../src/mongo-connections.ts';
 import {insertStoredJob,jobCollection,jobDatabase,jobStorageReservation,storagePoolStatus,storageDatabases} from '../src/mongo-storage.ts';
 import {resetLookupIndexes} from '../src/lookup-db.ts';
+import {createLookup} from '../src/lookup-jobs.ts';
+import {SALES_MODE} from '../src/purchase-domain.ts';
 
 const enabled=Boolean(process.env.MONGODB_URI&&process.env.MONGODB_TEST_URI_2&&process.env.MONGODB_TEST_URI_3);
 test('three disposable MongoDB servers: sequential capacity, restart, identity and existing history', {skip:!enabled,timeout:120000},async t=>{
@@ -82,6 +84,40 @@ test('three disposable MongoDB servers: sequential capacity, restart, identity a
       await assert.rejects(insertStoredJob(job),(error:any)=>error.code==='STORAGE_POOL_FULL');
       assert.equal(await(await collection('lookupJobs')).countDocuments({_id:job._id}),0);
       assert.equal((await(await jobCollection('purchaseLines',thirdJob)).findOne(scope({_id:'third-line'})))?.totalCents,24680);
+    });
+    await t.test('an unavailable measurement only excludes that destination from a new sales import',async t=>{
+      const actor={_id:'pool-operator',role:'operator',name:'Operador de teste',email:'pool@example.test'};
+      const input={importId:randomUUID(),clientId:randomUUID(),fileName:'saidas-sinteticas.csv',expectedRows:1,issuerUf:'MG'};
+      await(await collection('clients')).insertOne({_id:input.clientId,...scope(),active:true,code:'810',name:'Empresa sintética',uf:'MG'});
+      const jobs=await collection('lookupJobs'), controls=await collection('storageControl');
+      const routingFields={projection:{activeSlot:1,highestSlot:1,usedSlots:1}};
+      const before=await controls.findOne({},routingFields);
+      const savedSecond=process.env.MONGODB_STORAGE_LIMIT_BYTES_2,savedThird=process.env.MONGODB_STORAGE_LIMIT_BYTES_3;
+      process.env.MONGODB_STORAGE_LIMIT_BYTES_2='100000000';
+      const middle=await mongoDatabase(2);
+      const denied=t.mock.method(middle,'command',async()=>{throw new Error('Measurement denied for this database');});
+      try{
+        // The other two measured servers are full. An unknown usage must never mean free space or a full pool.
+        await assert.rejects(createLookup(actor,input,SALES_MODE),(error:any)=>error.code==='STORAGE_MEASUREMENT_UNAVAILABLE');
+        assert.equal(await jobs.countDocuments({_id:input.importId}),0);
+        assert.deepEqual(await controls.findOne({},routingFields),before);
+        assert(denied.mock.callCount()>0);
+
+        process.env.MONGODB_STORAGE_LIMIT_BYTES_3='100000000';
+        const stored=await createLookup(actor,input,SALES_MODE);
+        assert.equal(stored.storageSlot,3);
+        assert.equal((await controls.findOne({},routingFields))?.activeSlot,3);
+
+        denied.mock.restore();
+        const retried=await createLookup(actor,input,SALES_MODE);
+        assert.equal(retried.storageSlot,3);
+        assert.equal(await jobs.countDocuments({_id:input.importId}),1);
+        assert.equal((await(await jobCollection('purchaseLines',secondJob._id)).findOne(scope({_id:'second-line'})))?.totalCents,67890);
+        assert.equal(await(await mongoDatabase(3)).collection('purchaseLines').countDocuments({_id:'second-line'}),0);
+      }finally{
+        process.env.MONGODB_STORAGE_LIMIT_BYTES_2=savedSecond;
+        process.env.MONGODB_STORAGE_LIMIT_BYTES_3=savedThird;
+      }
     });
     await t.test('local dbStats is labelled partial and uses logical BSON, never allocated compression',async()=>{
       const config=storageConfigs()[2],stats=await storageStats(config);
