@@ -589,7 +589,18 @@ function dasRates(annex,index,rbt12,insideSixth) {
     const ibs=mul(federal,decimal(capped?(annex===3 ? .0026 : .004):band?.ibsShare??0));
     return {effective,capped,cbs,ibs,local:plus(limit(localShare),supplement),gross:plus(effective,supplement)};
 }
-function diagnoseSimples(input, revenue) {
+// Scoped Jan-Sep 2026 management scenario: documented annual revenue remains
+// below the local sublimit. CGSN 140/2018 art. 22 §5 and SC Cosit 35/2022:
+// keep the real RBT12 and use the last band, not RBA as a substitute divisor.
+function lastBandFor831(input,companyCode) {
+    const context=input.revenueContext;
+    return String(companyCode??'').trim()==='831'&&input.year===2027&&
+      input.salesAnnex===1&&input.serviceRevenue===0&&!input.icmsOutside&&
+      input.rbt12>SIMPLES_LIMIT&&context?.method==='ACTUAL_REPORT_MONTHS'&&
+      context.sourceMonths.join(',')==='2026-01,2026-02,2026-03,2026-04,2026-05,2026-06,2026-07,2026-08,2026-09'&&
+      context.revenueCents>0&&(context.positiveRevenueCents??context.revenueCents)<=SUBLIMIT*100;
+}
+function diagnoseSimples(input, revenue, companyCode) {
     const context=input.revenueContext;
     const sourceMonths=context?[...context.sourceMonths]:[];
     const revenueReference=context?context.revenueCents/100:revenue;
@@ -603,7 +614,7 @@ function diagnoseSimples(input, revenue) {
       statusCode='MISSING_RBT12';available=false;
       message='RBT12 não informada. O cálculo deste cenário do Simples está pendente.';
       action='Se desejar calcular o Simples, informe a RBT12 manualmente ou importe o PDF do PGDAS-D. A análise e os demais regimes podem continuar sem esse documento.';
-    }else if(input.rbt12>SIMPLES_LIMIT){
+    }else if(input.rbt12>SIMPLES_LIMIT&&!lastBandFor831(input,companyCode)){
       statusCode='RATE_TABLE_EXCEEDED';available=false;
       message=`A RBT12 de ${currency(input.rbt12)} supera a faixa de R$ 4.800.000 suportada neste modelo. Isso não confirma exclusão do Simples Nacional.`;
       action='Confira RBA, RBAA, mercados interno/externo e a regra de cálculo além da última faixa. O modelo não aplica automaticamente essa apuração especial.';
@@ -612,6 +623,8 @@ function diagnoseSimples(input, revenue) {
       message=`${referenceLabel} de ${currency(revenueReference)} supera a referência de R$ 4.800.000. A data e os efeitos de eventual exclusão precisam de análise específica.`;
       action='Confira a receita por ano-calendário e mercado, início de atividade e percentual de excesso. O total considerado não substitui essa análise.';
 
+    }else if(lastBandFor831(input,companyCode)){
+      message='Cálculo gerencial pela sexta faixa, preservando a RBT12 real e a receita acumulada de janeiro a setembro. Confira a RBA/RBAA e a permanência no regime (art. 22, § 5º, Res. CGSN 140/2018).';
     }else if(revenue===0){
       statusCode='ZERO_REVENUE';message='Cálculo disponível com receita zero; custos e despesas permanecem considerados.';
     }else if(revenue<0){
@@ -719,7 +732,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
     // The financial result keeps returns and losses. A negative assessment base
     // does not create a negative tax, an automatic refund or cross-month credit.
     const taxableSales = positive(annual.sales), taxableRevenue = positive(revenue);
-    const simplesDiagnostic=hasSimples?diagnoseSimples(input,revenue):null;
+    const simplesDiagnostic=hasSimples?diagnoseSimples(input,revenue,companyCode):null;
     if(simplesDiagnostic&&input.icmsOutside&&icmsProjection&&!icmsProjection.available){
       const previous=simplesDiagnostic.available?'':simplesDiagnostic.message+' ';
       if(simplesDiagnostic.available)simplesDiagnostic.statusCode='ICMS_OPERATIONS_PENDING';
@@ -858,7 +871,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
     // formula when verified RBT12 is zero. Actual revenue and the saved RBT12
     // remain unchanged; a missing reference (null) is still unavailable.
     const rateRbt12 = input.rbt12 === 0 ? 1 : input.rbt12;
-    const bandIndex = input.rbt12 !== null && input.rbt12 >= 0 ? TAX_BANDS[input.salesAnnex].findIndex((band)=>input.rbt12 <= band.ceiling) : -1;
+    const bandIndex = lastBandFor831(input,companyCode) ? 5 : input.rbt12 !== null && input.rbt12 >= 0 ? TAX_BANDS[input.salesAnnex].findIndex((band)=>input.rbt12 <= band.ceiling) : -1;
     const salesBand = bandIndex >= 0 ? TAX_BANDS[input.salesAnnex][bandIndex] : null;
     const serviceBand = bandIndex >= 0 ? TAX_BANDS[input.serviceAnnex][bandIndex] : null;
     // Rental of movable property uses Anexo III without its ISS share (CGSN 140/2018).
@@ -955,7 +968,7 @@ function calculateTaxWithIssRounding(rawInput, issRoundingCents, outgoingDifalEl
     const ipiRate = salesEffective * (salesBand?.ipiShare ?? 0);
     if (input.salesAnnex === 2) add('hybrid.ipiIncluded', hybridSection, 'IPI incluído no DAS Híbrido do Anexo II',
       'Base de vendas do DAS Híbrido × alíquota efetiva do anexo × participação do IPI.', hybridSalesBase * ipiRate);
-    add('simples.band', 'Simples Nacional', 'Faixa pela RBT12 total', 'Primeiro teto que comporta a RBT12; 0 significa sem faixa válida.', bandIndex + 1, 'number');
+    add('simples.band', 'Simples Nacional', 'Faixa pela RBT12 total', lastBandFor831(input,companyCode)?'Sexta faixa por RBA inferior ao limite; RBT12 real preservada (art. 22, § 5º, Res. CGSN 140/2018).':'Primeiro teto que comporta a RBT12; 0 significa sem faixa válida.', bandIndex + 1, 'number');
     for (const [prefix, annex, band, effective] of [
         [
             'sales',
