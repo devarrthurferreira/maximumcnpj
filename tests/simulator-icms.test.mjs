@@ -278,3 +278,16 @@ test('contratos de crédito são estritos e não podem ser injetados no rascunho
   const raw=draftToInput(draft(),null,null,null,source);raw.rates.icms=.2;
   assert.throws(()=>calculateTax(raw),/diverge/);
 });
+
+test('saldo zerado em mês só com devolução não cria venda sem UF',()=>{
+  const source=summarizeIcmsOperations({...input(),sales:[],purchases:[line('1202',25),line('1102',100)]});
+  const project=salesRevenueCents=>projectIcmsOperations(source,{salesRevenueCents,regularPurchasesCents:10000});
+  const zero=project(0);
+  assert.equal(zero.available,true);
+  assert.equal(zero.grossSalesCents,0);
+  assert.equal(zero.debitCents,0);
+  assert.equal(zero.returnDebitReductionCents,450);
+  assert.equal(zero.purchaseCreditCents,1800);
+  assert.equal(project(1).available,false);
+  assert.equal(project(-2500).available,true);
+});

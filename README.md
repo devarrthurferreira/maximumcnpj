@@ -1,4 +1,6 @@
-# Maximum CNPJ · v0.77.14
+# Maximum CNPJ · v0.77.15
+
+Quando só há devoluções de vendas e a receita de mercadorias foi ajustada para zero, o simulador mantém os documentos e os créditos de compras sem criar venda fictícia. Vendas positivas sem composição e operações com UF pendente continuam bloqueadas.
 
 ## Para quem sua empresa vende?
 

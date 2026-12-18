@@ -101,7 +101,9 @@ export function parseIcmsOperations(value){
 export function projectIcmsOperations(value,{salesRevenueCents,regularPurchasesCents}){
   const source=parseIcmsOperations(value);
   check(Number.isSafeInteger(salesRevenueCents)&&cents(regularPurchasesCents),'Valores do cenário de ICMS inválidos.');
-  const unflooredGrossSalesCents=salesRevenueCents+source.salesReturns.totalBaseCents;
+  // A zeroed return-only month has no new sale to allocate across UFs.
+  const zeroedReturns=salesRevenueCents===0&&source.sales.totalBaseCents===0&&source.salesReturns.totalBaseCents>0;
+  const unflooredGrossSalesCents=zeroedReturns?0:salesRevenueCents+source.salesReturns.totalBaseCents;
   check(Number.isSafeInteger(unflooredGrossSalesCents),'Base ajustada de ICMS acima do limite seguro.');
   const grossSalesFloorApplied=unflooredGrossSalesCents<0,grossSalesCents=Math.max(0,unflooredGrossSalesCents);
   const sourceNetSalesCents=source.sales.totalBaseCents-source.salesReturns.totalBaseCents;

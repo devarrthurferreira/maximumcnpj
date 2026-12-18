@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.15] - 2026-12-18
+
+- Quando só há devoluções de vendas e a receita de mercadorias foi ajustada para zero, o simulador mantém os documentos e os créditos de compras sem criar venda fictícia. Vendas positivas sem composição e operações com UF pendente continuam bloqueadas.
+
 ## [0.77.14] - 2026-12-18
 
 - O MongoDB 6 substitui o 5 na sequência de novas importações. O painel calcula a capacidade dos destinos 1, 2, 3, 4 e 6. Relatórios e envios já reservados no 5 continuam usando a conexão original.
