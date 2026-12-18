@@ -60,3 +60,14 @@ test('partial database stats and unavailable bank never become a complete cluste
  const missing=storagePoolSummary({enabled:true,activeSlot:1,rolloverPercent:85,slots:[slotStats(1,null),slotStats(2,null)]});
  assert.equal(missing.status,'UNAVAILABLE');assert.equal(missing.usedBytes,null);assert.equal(missing.remainingBytes,null);
 });
+
+test('dashboard after retiring the last active bank shows the new pool while awaiting a reservation',()=>{
+ const summary=storagePoolSummary({enabled:true,activeSlot:null,usedSlots:[1,2,3,4,5],rolloverPercent:85,
+   slots:[1,2,3,4,6].map(slot=>slotStats(slot as StorageSlot,20))});
+ const markup=storageCard(summary);
+ assert.equal(summary.limitBytes,5000);
+ assert.equal(summary.slots.at(-1)?.state,'RESERVE');
+ assert.match(markup,/Seleção automática para novos lotes/);
+ assert.match(markup,/data-storage-slot="6"/);
+ assert.doesNotMatch(markup,/data-storage-slot="5"/);
+});

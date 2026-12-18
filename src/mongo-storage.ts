@@ -2,7 +2,7 @@ import type {Collection,Db} from 'mongodb';
 import {randomUUID} from 'node:crypto';
 import {collection,database,scope,workspace,type Doc} from './store.ts';
 import {AppError,need} from './security.ts';
-import {mongoDatabase,storageConfigs,storageStats,rolloverPercent,isAtlasConnection,isStorageQuotaError,type StorageSlot,type StorageStats} from './mongo-connections.ts';
+import {mongoDatabase,storageConfigs,importStorageConfigs,storageStats,rolloverPercent,isAtlasConnection,isStorageQuotaError,HISTORICAL_STORAGE_SLOT,type StorageSlot,type StorageStats} from './mongo-connections.ts';
 
 export const STORAGE_VERSION='MONGODB_POOL_V1';
 export const JOB_DATA_COLLECTIONS=['lookupStage','purchaseLines','lookupItems','cnpjStates'] as const;
@@ -20,7 +20,7 @@ function poolControlState(control:Doc|null,configuredSlots:StorageSlot[]){
   const activeSlot=control?control.activeSlot:1,highestSlot=control?.highestSlot??activeSlot;
   need([1,2,3,4,5,6].includes(activeSlot)&&[1,2,3,4,5,6].includes(highestSlot)&&highestSlot>=activeSlot,
     'A configuração salva de armazenamento é inválida.',503,'STORAGE_CONFIGURATION');
-  for(let slot=1;slot<=highestSlot;slot++)if(!configuredSlots.includes(slot as StorageSlot)){
+  for(let slot=1;slot<=highestSlot;slot++)if(slot!==HISTORICAL_STORAGE_SLOT&&!configuredSlots.includes(slot as StorageSlot)){
     throw new AppError(503,'STORAGE_NOT_CONFIGURED',`O MongoDB ${slot} já foi usado e precisa continuar configurado para preservar o acesso ao histórico.`);
   }
   const usedSlots=Array.isArray(control?.usedSlots)?control.usedSlots:Array.from({length:highestSlot},(_,i)=>i+1);
@@ -93,9 +93,10 @@ export async function storageDatabases({usedOnly=false}:{usedOnly?:boolean}={}):
 }
 
 export async function storagePoolStatus(){
-  const configs=storageConfigs(),enabled=configs.length>1;
+  const configs=importStorageConfigs(),enabled=configs.length>1;
   const control=await(await collection('storageControl')).findOne({_id:CONTROL_ID});
-  const {activeSlot,usedSlots}=poolControlState(control,configs.map(config=>config.slot));
+  const prior=poolControlState(control,configs.map(config=>config.slot));
+  const activeSlot=prior.activeSlot===HISTORICAL_STORAGE_SLOT?null:prior.activeSlot,usedSlots=prior.usedSlots;
   const percent=rolloverPercent();
   if(!enabled)return {enabled,activeSlot,usedSlots,rolloverPercent:percent,slots:[] as StorageStats[]};
   const key=JSON.stringify(configs);
@@ -116,7 +117,7 @@ async function pendingReservations(slot:StorageSlot){
 /** The single control lease serializes reservations across independent server instances. */
 export async function insertStoredJob(job:Doc):Promise<Doc>{
   need(job.workspaceId===workspace(),'Consulta não autorizada.',403,'FORBIDDEN');
-  const configs=storageConfigs(),jobs=await collection('lookupJobs'),controls=await collection('storageControl');
+  const configs=importStorageConfigs(),jobs=await collection('lookupJobs'),controls=await collection('storageControl');
   // Do not change the long-standing one-database behavior when no extra connection is enabled.
   if(configs.length===1){
     const prior=await controls.findOne({_id:CONTROL_ID});

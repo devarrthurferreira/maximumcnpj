@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {database,collection,scope,closeDatabase} from '../src/store.ts';
 import {mongoDatabase,storageConfigs,storageStats} from '../src/mongo-connections.ts';
-import {insertStoredJob,jobCollection,jobDatabase,jobStorageReservation,storagePoolStatus,storageDatabases} from '../src/mongo-storage.ts';
+import {insertStoredJob,jobCollection,jobDatabase,jobStorageReservation,storagePoolStatus,storageDatabases,STORAGE_VERSION} from '../src/mongo-storage.ts';
 import {resetLookupIndexes} from '../src/lookup-db.ts';
-import {createLookup} from '../src/lookup-jobs.ts';
+import {createLookup,uploadLookup} from '../src/lookup-jobs.ts';
 import {SALES_MODE} from '../src/purchase-domain.ts';
 
 const enabled=Boolean(process.env.MONGODB_URI&&process.env.MONGODB_TEST_URI_2&&process.env.MONGODB_TEST_URI_3);
@@ -141,6 +141,55 @@ test('three disposable MongoDB servers: sequential capacity, restart, identity a
         assert.equal((await(await collection('lookupJobs')).findOne({_id:first._id}))?.storageSlot,1);
         await assert.rejects(insertStoredJob(fresh()),(error:any)=>error.code==='STORAGE_CONFIGURATION');
       }finally{process.env.MONGODB_URI_3=saved;}
+    });
+    await t.test('new sales go from 4 to 6 while a previously reserved sale stays on 5',{
+      skip:![4,5,6].every(slot=>process.env[`MONGODB_TEST_URI_${slot}`])
+    },async()=>{
+      const extra=[4,5,6] as const;
+      const settings=Object.fromEntries(extra.flatMap(slot=>[
+        [`MONGODB_URI_${slot}`,process.env[`MONGODB_TEST_URI_${slot}`]!],
+        [`MONGODB_DB_${slot}`,name],
+        [`MONGODB_STORAGE_LIMIT_BYTES_${slot}`,slot===4?'1':'100000000']
+      ]));
+      const previousSettings=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+      Object.assign(process.env,settings);
+      try{
+        // Earlier subtests left 1–3 full. Both 5 and 6 have room.
+        const actor={_id:'retirement-test',role:'operator',name:'Teste',email:'pool@example.test'};
+        const input={importId:randomUUID(),clientId:randomUUID(),fileName:'saidas.csv',expectedRows:1,issuerUf:'MG'};
+        await(await collection('clients')).insertOne({_id:input.clientId,...scope(),active:true,code:'T6',uf:'MG'});
+        const historical={_id:input.importId,...scope(),...input,createdBy:actor._id,mode:SALES_MODE,
+          status:'UPLOADING',storageVersion:STORAGE_VERSION,storageSlot:5};
+        await(await collection('lookupJobs')).insertOne(historical);
+        await(await jobCollection('purchaseLines',historical)).insertOne({_id:'old-row',...scope(),jobId:historical._id});
+        await(await collection('storageControl')).updateOne({_id:'mongo-storage-pool-v1'},
+          {$set:{activeSlot:5,highestSlot:5,usedSlots:[1,2,3,4,5]}});
+        const pool=await storagePoolStatus();
+        assert.equal(pool.activeSlot,null);
+        assert.deepEqual(pool.slots.map(slot=>slot.slot),[1,2,3,4,6]);
+        const next={...input,importId:randomUUID()};
+        assert.equal((await createLookup(actor,next,SALES_MODE)).storageSlot,6);
+        assert.equal((await createLookup(actor,next,SALES_MODE)).storageSlot,6);
+        const row={document:'12345678900',name:'Cliente de teste',serviceDate:'2026-01-15',natureCode:'5102',description:'Venda sintética',
+          recipientUf:'MG',quantity:'1',totalCents:10000,grossCents:10000,discountCents:0,freightCents:0,abatementCents:0,accessoryCents:0};
+        const part={offset:0,rows:[row]};
+        await uploadLookup(actor,next.importId,part);
+        await uploadLookup(actor,next.importId,part);
+        assert.equal(await(await mongoDatabase(6)).collection('lookupStage').countDocuments({jobId:next.importId}),1);
+        assert.equal(await(await mongoDatabase(5)).collection('lookupStage').countDocuments({jobId:next.importId}),0);
+        assert.equal((await createLookup(actor,input,SALES_MODE)).storageSlot,5);
+        assert(await(await jobCollection('purchaseLines',historical._id)).findOne({_id:'old-row'}));
+        assert.equal(await(await mongoDatabase(6)).collection('purchaseLines').countDocuments({_id:'old-row'}),0);
+        delete process.env.MONGODB_URI_5;
+        assert.equal((await insertStoredJob(fresh())).storageSlot,6);
+        await assert.rejects(jobDatabase(historical),(error:any)=>error.code==='STORAGE_NOT_CONFIGURED');
+      }finally{
+        Object.assign(process.env,settings);
+        try{for(const slot of extra)await(await mongoDatabase(slot)).dropDatabase();}
+        finally{for(const [key,value] of Object.entries(previousSettings)){
+          if(value===undefined)delete process.env[key];else process.env[key]=value;
+        }}
+      }
     });
   }finally{
     // Cleanup is restricted to uniquely named disposable databases created by this test.

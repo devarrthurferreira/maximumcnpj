@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BSON,Long,type Db,type RunCommandOptions} from 'mongodb';
-import {storageConfigs,storageStats,rolloverPercent,measuredStorage,isStorageQuotaError,isAtlasConnection,DEFAULT_STORAGE_LIMIT} from '../src/mongo-connections.ts';
+import {storageConfigs,importStorageConfigs,storageStats,rolloverPercent,measuredStorage,isStorageQuotaError,isAtlasConnection,DEFAULT_STORAGE_LIMIT} from '../src/mongo-connections.ts';
 import {jobStorageSlot,jobStorageReservation,STORAGE_VERSION} from '../src/mongo-storage.ts';
 
 const env={MONGODB_URI:'mongodb://127.0.0.1:27017',MONGODB_DB:'synthetic_primary'};
@@ -113,6 +113,10 @@ test('pool: seis clusters em sequência, com limites e nomes independentes',()=>
  const extra=Object.fromEntries([2,3,4,5,6].flatMap(slot=>[[`MONGODB_URI_${slot}`,`mongodb://127.0.0.1:${27016+slot}`],[`MONGODB_DB_${slot}`,`synthetic_${slot}`]]));
  const configs=storageConfigs({...env,...extra,MONGODB_STORAGE_LIMIT_BYTES_6:'10000000'});
  assert.deepEqual(configs.map(c=>c.slot),[1,2,3,4,5,6]);assert.equal(configs[5].database,'synthetic_6');assert.equal(configs[5].limitBytes,10000000);
+ for(const historicalUri of [extra.MONGODB_URI_5,'']){
+   const configured={...env,...extra,MONGODB_URI_5:historicalUri};
+   assert.deepEqual(importStorageConfigs(configured).map(c=>c.slot),[1,2,3,4,6]);
+ }
  assert.throws(()=>storageConfigs({...env,...extra,MONGODB_URI_4:''}),/MongoDB 4/);
  assert.throws(()=>storageConfigs({...env,...extra,MONGODB_URI_6:extra.MONGODB_URI_5}),/clusters diferentes/);
 });

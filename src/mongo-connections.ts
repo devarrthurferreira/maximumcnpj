@@ -2,6 +2,7 @@ import type {Db, MongoClient} from 'mongodb';
 import {AppError} from './security.ts';
 
 export const STORAGE_SLOTS = [1,2,3,4,5,6] as const;
+export const HISTORICAL_STORAGE_SLOT = 5;
 export type StorageSlot = typeof STORAGE_SLOTS[number];
 export type StorageConfig = {slot:StorageSlot;uri:string;database:string;limitBytes:number};
 export const DEFAULT_STORAGE_LIMIT = 512 * 1024 * 1024;
@@ -12,7 +13,12 @@ const configError = (message:string) => new AppError(503,'STORAGE_CONFIGURATION'
 export function storageConfigs(env:NodeJS.ProcessEnv=process.env):StorageConfig[] {
   const primary=env.MONGODB_URI?.trim();
   if(!primary)throw new AppError(503,'DATABASE_NOT_CONFIGURED','Configure o MongoDB e execute a criação do primeiro administrador.');
-  for(const slot of STORAGE_SLOTS.slice(2))if(env[`MONGODB_URI_${slot}`]?.trim()&&!env[`MONGODB_URI_${slot-1}`]?.trim())throw configError(`Configure o MongoDB ${slot-1} antes de habilitar o MongoDB ${slot}.`);
+  for(const slot of STORAGE_SLOTS.slice(2)){
+    const previous=slot===6?4:slot-1;
+    if(env[`MONGODB_URI_${slot}`]?.trim()&&!env[`MONGODB_URI_${previous}`]?.trim()){
+      throw configError(`Configure o MongoDB ${previous} antes de habilitar o MongoDB ${slot}.`);
+    }
+  }
   const configs:StorageConfig[]=[],endpoints=new Set<string>();
   for(const slot of STORAGE_SLOTS){
     const suffix=slot===1?'':`_${slot}`,uri=env[`MONGODB_URI${suffix}`]?.trim();
@@ -38,6 +44,11 @@ export function storageConfigs(env:NodeJS.ProcessEnv=process.env):StorageConfig[
     configs.push({slot,uri,database,limitBytes});
   }
   return configs;
+}
+
+/** Slot 5 remains addressable by existing jobs, including retries of an earlier reservation. */
+export function importStorageConfigs(env:NodeJS.ProcessEnv=process.env):StorageConfig[]{
+  return storageConfigs(env).filter(config=>config.slot!==HISTORICAL_STORAGE_SLOT);
 }
 
 export function rolloverPercent(env:NodeJS.ProcessEnv=process.env){

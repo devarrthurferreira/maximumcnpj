@@ -1,5 +1,9 @@
 # Histórico de alterações
 
+## [0.77.14] - 2026-12-18
+
+- O MongoDB 6 substitui o 5 na sequência de novas importações. O painel calcula a capacidade dos destinos 1, 2, 3, 4 e 6. Relatórios e envios já reservados no 5 continuam usando a conexão original.
+
 ## [0.77.13] - 2026-12-18
 
 - Corrige a reserva de espaço para novas importações quando um dos MongoDB não informa a capacidade. A seleção prossegue até um destino com espaço confirmado. Tentativas repetidas do mesmo envio conservam o destino já reservado.

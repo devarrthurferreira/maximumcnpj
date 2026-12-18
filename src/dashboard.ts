@@ -31,7 +31,7 @@ export function storagePoolSummary(pool:Awaited<ReturnType<typeof storagePoolSta
     const usedBytes=item.status==='AVAILABLE'?validBytes(item.usedBytes):null;
     const complete=usedBytes!==null&&item.scope==='CLUSTER';
     const rolloverBytes=Math.floor(item.limitBytes*pool.rolloverPercent/100);
-    return {slot:item.slot,state:item.slot===pool.activeSlot?'ACTIVE':(pool.usedSlots?.includes(item.slot)??item.slot<pool.activeSlot)?'HISTORY':'RESERVE',
+    return {slot:item.slot,state:item.slot===pool.activeSlot?'ACTIVE':(pool.usedSlots?.includes(item.slot)??(pool.activeSlot!==null&&item.slot<pool.activeSlot))?'HISTORY':'RESERVE',
       status:usedBytes===null?'UNAVAILABLE':complete?'AVAILABLE':'PARTIAL',scope:item.scope,measurement:'UNCOMPRESSED_DATA_AND_INDEXES',
       usedBytes,dataBytes:usedBytes===null?null:validBytes(item.dataBytes),indexBytes:usedBytes===null?null:validBytes(item.indexBytes),limitBytes:item.limitBytes,
       remainingBytes:complete?Math.max(0,item.limitBytes-usedBytes):null,

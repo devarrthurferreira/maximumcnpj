@@ -1,4 +1,4 @@
-# Maximum CNPJ · v0.77.13
+# Maximum CNPJ · v0.77.14
 
 ## Para quem sua empresa vende?
 
@@ -486,9 +486,9 @@ A atualização é restrita à simulação solicitada, autenticada e permitida a
 
 Os acessos pelo histórico usam a versão capturada na época, identificada como histórica. Isso inclui o atalho **Abrir versão salva** logo após o salvamento e os registros de atividade do dashboard. O PDF sempre corresponde à versão que está aberta. O motor passa a `1.17.0-dre-sales-difal-sync`, com sua variante de competências disponíveis, e o lote de revisões a `DIFAL_DRE_SYNC_2026_10_V12`, permitindo conferir novamente versões geradas pelas regras anteriores. As análises continuam utilizando as competências disponíveis entre janeiro e setembro.
 
-## MongoDB 1 → 2 → 3 → 4 → 5 → 6 para armazenamento dos relatórios
+## MongoDB 1 → 2 → 3 → 4 → 6 para armazenamento dos relatórios
 
-O sistema aceita até **seis clusters MongoDB**, com seleção sequencial e preventiva para novas importações. As linhas temporárias, linhas financeiras, itens consultados e respectivos estados cadastrais ficam juntos no destino salvo no cabeçalho do relatório (`storageVersion: MONGODB_POOL_V1`, `storageSlot: 1|2|3|4|5|6`). Ao avançar para os bancos 2 a 6, os relatórios anteriores continuam sendo lidos pelo seu destino original. Registros antigos sem localizador permanecem no banco 1; não existe migração destrutiva nem nova consulta cadastral para habilitar o pool.
+Novas importações verificam os bancos **1, 2, 3, 4 e 6**, nessa ordem. O painel soma a capacidade desses destinos. O banco 5 atende apenas relatórios e envios que já receberam esse destino. O banco 6 pode ser configurado após o 4, inclusive quando o 5 nunca foi usado. As linhas temporárias, linhas financeiras, itens consultados e respectivos estados cadastrais ficam juntos no destino salvo no cabeçalho do relatório (`storageVersion: MONGODB_POOL_V1`, `storageSlot: 1|2|3|4|5|6`). Ao avançar para os bancos 2 a 6, os relatórios anteriores continuam sendo lidos pelo seu destino original. Registros antigos sem localizador permanecem no banco 1; não existe migração destrutiva nem nova consulta cadastral para habilitar o pool.
 
 ### Variáveis na Vercel
 
@@ -502,12 +502,12 @@ Mantenha `MONGODB_URI` e `MONGODB_DB` como estão e cadastre, no projeto **maxim
 | `MONGODB_DB_3` | Nome do banco do terceiro cluster; omitido, herda `MONGODB_DB` |
 | `MONGODB_URI_4` | URI completa do cluster 4 |
 | `MONGODB_DB_4` | Nome do banco 4; omitido, herda `MONGODB_DB` |
-| `MONGODB_URI_5` | URI completa do cluster 5 |
+| `MONGODB_URI_5` | Conexão original para relatórios e envios já atribuídos ao 5 |
 | `MONGODB_DB_5` | Nome do banco 5; omitido, herda `MONGODB_DB` |
 | `MONGODB_URI_6` | URI completa do cluster 6 |
 | `MONGODB_DB_6` | Nome do banco 6; omitido, herda `MONGODB_DB` |
 
-As URIs são segredos de servidor. Não use prefixos públicos nem envie credenciais ao navegador. Salve as variáveis e faça **Redeploy** para aplicá-las à execução. Para testar em Preview, use credenciais e bancos próprios de teste. Não é necessário selecionar manualmente um banco ativo: a configuração de dois a seis destinos habilita a escolha automática. Sem conexões adicionais, o comportamento de um banco permanece compatível.
+As URIs são segredos de servidor. Não use prefixos públicos nem envie credenciais ao navegador. Salve as variáveis e faça **Redeploy** para aplicá-las à execução. Para testar em Preview, use credenciais e bancos próprios de teste. Não é necessário selecionar manualmente um banco ativo: a configuração de um destino adicional para novas importações habilita a escolha automática. Sem conexões adicionais, o comportamento de um banco permanece compatível.
 
 Os destinos precisam ser **clusters distintos**. Criar vários databases no mesmo cluster não aumenta sua cota; conexões com o mesmo endereço são rejeitadas, mesmo que apontem para databases diferentes. O Atlas permite normalmente um cluster Free por projeto, portanto seis Free requerem projetos distintos. [Limitações oficiais do Atlas Free](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/).
 
@@ -519,13 +519,13 @@ O comando oficial `atlasSize` mede **dados BSON sem compressão + índices de to
 
 **O banco 1 continua sendo o controle central** de usuários, sessões, cadastros, análises, versões da DRE, documentos do extrato, limites, recibos de exclusão e cabeçalhos/localizadores. A expansão distribui o volume das importações de consultas, compras e vendas; não representa réplicas nem permite desligar o primário. Por isso a troca acontece preventivamente, preservando margem para salvamentos. Se o primário já estiver totalmente cheio, configurar destinos adicionais não recupera sozinho o espaço necessário ao controle: será preciso liberar capacidade de forma conferida ou ampliá-la antes de novas gravações. Não remova uma URI depois que ela receber histórico.
 
-O destino fica fixo para cada relatório, inclusive nas retomadas. Uma falha depois de parte do lote gravado não muda o proprietário nem duplica registros no próximo banco. O navegador mede o conteúdo UTF-8 de cada linha, e o servidor confere o tamanho acumulado de cada parte antes de gravar; a reserva inclui duas cópias do conteúdo e margem por linha. Clientes antigos sem essa medição recebem uma reserva conservadora pelos limites de texto suportados. A reconsulta mede os registros originais no servidor, cria uma nova versão no destino disponível e copia as linhas em partes idempotentes, mantendo a origem. Espaço liberado por finalização ou cancelamento pode atender **novas** importações, seguindo a preferência 1 → 2 → 3 → 4 → 5 → 6, sem mover dados anteriores. Se todos os destinos configurados estiverem sem orçamento, o sistema bloqueia a nova importação e conserva o histórico. Falhas reais de cota no meio de uma operação permanecem explícitas e retomáveis, sem sucesso parcial silencioso.
+O destino fica fixo para cada relatório, inclusive nas retomadas. Uma falha depois de parte do lote gravado não muda o proprietário nem duplica registros no próximo banco. O navegador mede o conteúdo UTF-8 de cada linha, e o servidor confere o tamanho acumulado de cada parte antes de gravar; a reserva inclui duas cópias do conteúdo e margem por linha. Clientes antigos sem essa medição recebem uma reserva conservadora pelos limites de texto suportados. A reconsulta mede os registros originais no servidor, cria uma nova versão no destino disponível e copia as linhas em partes idempotentes, mantendo a origem. Espaço liberado por finalização ou cancelamento pode atender **novas** importações, seguindo a preferência 1 → 2 → 3 → 4 → 6, sem mover dados anteriores. Se todos os destinos configurados estiverem sem orçamento, o sistema bloqueia a nova importação e conserva o histórico. Falhas reais de cota no meio de uma operação permanecem explícitas e retomáveis, sem sucesso parcial silencioso.
 
 Telas, totais cadastrais, contagens do dashboard, DIFAL, conciliação de receita, DRE e exportações Python resolvem cada origem pelo destino salvo. Compras e vendas da mesma análise podem estar em clusters diferentes; autenticação e exclusões continuam usando a autoridade central. Uma origem necessária indisponível gera erro explícito, em vez de receita zero, histórico truncado ou cópia desatualizada.
 
 ### Verificação do pool
 
-As regressões usam três servidores MongoDB descartáveis. `npm run test:mongo-storage` recebe o primário em `MONGODB_URI` e os outros dois em `MONGODB_TEST_URI_2` / `MONGODB_TEST_URI_3`, cria databases com UUID, habilita as novas conexões apenas no teste e as remove ao concluir. A CI mantém os testes de banco único e adiciona os fluxos de capacidade, reinício, concorrência, reconsulta, exclusão, PDF/CSV e origens distribuídas. Nenhum teste usa credenciais ou documentos reais de clientes.
+A regressão da troca do 5 pelo 6 usa seis servidores descartáveis. Ao fornecer também `MONGODB_TEST_URI_4`, `MONGODB_TEST_URI_5` e `MONGODB_TEST_URI_6`, o teste confere o destino das novas vendas, a retomada de um envio anterior no 5 e a sequência com a conexão 5 ausente. Os demais testes do pool usam três servidores MongoDB descartáveis. `npm run test:mongo-storage` recebe o primário em `MONGODB_URI` e os outros dois em `MONGODB_TEST_URI_2` / `MONGODB_TEST_URI_3`, cria databases com UUID, habilita as novas conexões apenas no teste e as remove ao concluir. A CI mantém os testes de banco único e adiciona os fluxos de capacidade, reinício, concorrência, reconsulta, exclusão, PDF/CSV e origens distribuídas. Nenhum teste usa credenciais ou documentos reais de clientes.
 
 ## DIFAL para CPF, DRE completa e média contábil preservada — v0.53.0
 
