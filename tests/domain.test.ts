@@ -63,3 +63,16 @@ test('Entradas e Saídas aceitam até 100 MiB e a importação geral mantém 15 
   assert.throws(() => assertFiscalReportSize(100 * mib + 1), /100 MiB/);
   assert.throws(() => assertSpreadsheetSize(15 * mib + 1), /15 MiB/);
 });
+
+test('Limite expandido exclusivo para relatórios fiscais XLSX', () => {
+  const zip = new ArrayBuffer(46 + 22);
+  const view = new DataView(zip);
+  view.setUint32(0, 0x02014b50, true);
+  view.setUint32(46, 0x06054b50, true);
+  view.setUint16(56, 1, true);
+  view.setUint32(24, 512 * 1024 ** 2, true);
+  assert.throws(() => inspectXlsxZip(zip), /100 MiB/);
+  assert.doesNotThrow(() => inspectXlsxZip(zip, true));
+  view.setUint32(24, 512 * 1024 ** 2 + 1, true);
+  assert.throws(() => inspectXlsxZip(zip, true), /512 MiB/);
+});

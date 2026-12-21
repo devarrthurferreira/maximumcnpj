@@ -110,7 +110,8 @@ export function csvParse(text: string, delimiter?: string): string[][] {
   return rows;
 }
 /** Pré-voo do ZIP: limitar expansão declarada, recusar ZIP64, macros e vínculos externos. */
-export function inspectXlsxZip(buffer: ArrayBuffer): void {
+export function inspectXlsxZip(buffer: ArrayBuffer, fiscalReport = false): void {
+  const expandedLimitMiB = fiscalReport ? 512 : 100;
   const v = new DataView(buffer); let eocd = -1;
   for (let p = buffer.byteLength - 22; p >= Math.max(0, buffer.byteLength - 65557); p--) if (v.getUint32(p, true) === 0x06054b50) { eocd = p; break; }
   if (eocd < 0) throw new Error('XLSX inválido. Use .xlsx ou CSV.');
@@ -122,7 +123,8 @@ export function inspectXlsxZip(buffer: ArrayBuffer): void {
     const n = v.getUint16(p + 28, true), x = v.getUint16(p + 30, true), c = v.getUint16(p + 32, true);
     size += v.getUint32(p + 24, true);
     const path = new TextDecoder().decode(new Uint8Array(buffer, p + 46, n)).toLowerCase();
-    if (size > 100 * 1024 * 1024 || /vbaproject|externallinks/.test(path)) throw new Error('XLSX acima de 100 MiB expandidos, com macros ou vínculos externos.');
+    if (size > expandedLimitMiB * 1024 * 1024) throw new Error(`XLSX acima de ${expandedLimitMiB} MiB após descompactação. Exporte em CSV ou divida o relatório.`);
+    if (/vbaproject|externallinks/.test(path)) throw new Error('XLSX com macros ou vínculos externos.');
     p += 46 + n + x + c;
   }
 }

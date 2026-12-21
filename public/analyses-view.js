@@ -1,4 +1,4 @@
-import {FISCAL_REPORT_LIMIT_MIB} from './domain.js';
+import {FISCAL_REPORT_LIMIT_MIB} from './domain.js?fiscal=100m2';
 import {loadingMarkup} from './ui-loading.js';
 import {includesEntry} from './analysis-difal-inclusion.js';
 import {isReadyToFinalize} from './purchase-finalization.js';

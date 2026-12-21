@@ -4,7 +4,7 @@ import {assessAnalysisDifal,savedDifalChoice} from './analysis-difal-assessment.
 import {loadDocumentDifal} from './analysis-document-difal.js';
 import {mountNavigation} from './navigation.js';
 import {analysisRequest} from './analyses-api.js';
-import {readFiscalDocument,uploadFiscalDocument} from './analysis-document-upload.js';
+import {readFiscalDocument,uploadFiscalDocument} from './analysis-document-upload.js?fiscal=100m2';
 import {isReadyToFinalize} from './purchase-finalization.js';
 import {normalizeUf,isOutgoingDifalCompany} from './difal.js';
 import {defaultRegimeSelection,parseRegimeSelection,requiresSimplesReference,REGIME_SELECTION_VERSION} from './regime-selection.js';
@@ -21,7 +21,7 @@ import {ACCOUNTING_FIELDS,ADJUSTMENT_FIELDS,esc,money,monthLabel,sectorName,anal
   renderNewAnalysis,renderNewCompanyContext,renderAnalysisList,renderAnalysisDetail,renderAnalysisVersions,
   renderAnalysisGuidance,renderAccountingAverageProjection,accountingAverageYear,renderAnalysisGeneration,renderWizardReview,
   renderDifalChoice,difalChoiceSummary,renderFiscalReports,renderFiscalReference,renderFiscalEvidence,renderAccountingSourceMonths,
-  renderAnalysisPeriod,renderFiscalComposition,renderInlineRbt12} from './analyses-view.js';
+  renderAnalysisPeriod,renderFiscalComposition,renderInlineRbt12} from './analyses-view.js?fiscal=100m2';
 
 const $=(selector,root=document)=>root.querySelector(selector);
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);

@@ -27,7 +27,7 @@ self.onmessage = async ({data}) => {
   try {
     const parser = await import('./purchase-parser.js');
     if (data.action === 'open') {
-      const D = await import('./domain.js');
+      const D = await import('./domain.js?fiscal=100m2');
       D.assertFiscalReportSize(data.buffer.byteLength);
       if (/\.csv$/i.test(data.name)) {
         book = null;
@@ -36,7 +36,7 @@ self.onmessage = async ({data}) => {
         if (!data.automatic) self.postMessage({type:'sheets', sheets:['CSV'], encoding});
       } else if (/\.xlsx?$/i.test(data.name)) {
         csvSource = null;
-        if (/\.xlsx$/i.test(data.name)) D.inspectXlsxZip(data.buffer);
+        if (/\.xlsx$/i.test(data.name)) D.inspectXlsxZip(data.buffer, true);
         if (!self.XLSX) importScripts('/vendor/xlsx.full.min.js');
         book = XLSX.read(data.buffer, {type:'array', cellFormula:true, cellDates:false, sheetRows:D.MAX_ROWS + 22});
         if (!data.automatic) self.postMessage({type:'sheets', sheets:book.SheetNames});

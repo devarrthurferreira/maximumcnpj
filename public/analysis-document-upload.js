@@ -1,4 +1,4 @@
-import {assertFiscalReportSize} from './domain.js';
+import {assertFiscalReportSize} from './domain.js?fiscal=100m2';
 import {analysisRequest} from './analyses-api.js';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
 import {DIFAL_VERSION,normalizeUf} from './difal.js';
@@ -50,7 +50,7 @@ export async function readFiscalDocument(file,{type,companyCode,issuerUf,resume=
   onProgress('Lendo e conferindo o arquivo… Relatórios grandes podem levar mais tempo para leitura e processamento.');
   const buffer=await file.arrayBuffer();checkSignal(signal);
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('/purchase-import-worker.js');
+    const worker=new Worker('/purchase-import-worker.js?fiscal=100m2');
     const finish=(error,review)=>{worker.terminate();signal?.removeEventListener('abort',cancel);error?reject(error):resolve(review);};
     const cancel=()=>finish(aborted());
     signal?.addEventListener('abort',cancel,{once:true});
