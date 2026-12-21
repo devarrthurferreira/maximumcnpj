@@ -1,4 +1,4 @@
-import {assertSpreadsheetSize} from './domain.js';
+import {assertFiscalReportSize} from './domain.js';
 import {analysisRequest} from './analyses-api.js';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
 import {DIFAL_VERSION,normalizeUf} from './difal.js';
@@ -17,7 +17,7 @@ function checkType(type){if(!types.includes(type))throw new Error('Escolha o doc
 function checkFile(file){
   if(!file||typeof file.name!=='string'||typeof file.arrayBuffer!=='function')throw new Error('Selecione o arquivo do relatório.');
   if(!/\.(csv|xlsx|xls)$/i.test(file.name))throw new Error('Use um arquivo CSV, XLSX ou XLS.');
-  assertSpreadsheetSize(file.size);
+  assertFiscalReportSize(file.size);
 }
 function checkReview(review){
   if(!review||!Array.isArray(review.errors)||!Array.isArray(review.rows))throw new Error('Não foi possível confirmar a leitura do arquivo. Selecione-o novamente.');

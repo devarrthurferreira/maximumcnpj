@@ -3,9 +3,15 @@ export const MAX_ROWS = 80_000;
 export const MAX_COLUMNS = 80;
 export const SPREADSHEET_LIMIT_MIB = 15;
 
-export function assertSpreadsheetSize(bytes: number): void {
-  if (bytes > SPREADSHEET_LIMIT_MIB * 1024 * 1024) {
-    throw new Error(`Arquivo acima de ${SPREADSHEET_LIMIT_MIB} MiB. Divida a planilha.`);
+export const FISCAL_REPORT_LIMIT_MIB = 100;
+
+export function assertFiscalReportSize(bytes: number): void {
+  assertSpreadsheetSize(bytes, FISCAL_REPORT_LIMIT_MIB);
+}
+
+export function assertSpreadsheetSize(bytes: number, limitMiB = SPREADSHEET_LIMIT_MIB): void {
+  if (bytes > limitMiB * 1024 * 1024) {
+    throw new Error(`Arquivo acima de ${limitMiB} MiB. Divida a planilha.`);
   }
 }
 export type Status = 'OPTANTE' | 'NAO_OPTANTE' | 'NAO_CONFIRMADO';

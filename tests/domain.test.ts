@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { digits, normalizeCnpj, prepareRows, importSummary, classify, statistics, csvParse, csvEncode, safeCell, inspectXlsxZip } from '../src/domain.ts';
+import { assertFiscalReportSize, assertSpreadsheetSize, digits, normalizeCnpj, prepareRows, importSummary, classify, statistics, csvParse, csvEncode, safeCell, inspectXlsxZip } from '../src/domain.ts';
 function cnpj(i: number) { const base=String(80000000+i).padStart(8,'0')+'0001'; return base+digits(base); }
 test('CNPJ numérico e exemplo alfanumérico: checksum, máscara e letras',()=>{
  assert.equal(normalizeCnpj('00.000.000/0001-91').valid,true);
@@ -54,4 +54,12 @@ test('Agrupamento gerencial tem dois grupos sem alterar a situação original',(
  assert.equal(r.reportingNonOptants,2);assert.equal(r.reportingNonOptantsPercent,66.67);
  assert.equal(r.optantsPercent+r.reportingNonOptantsPercent,100);assert.equal(r.nonOptants,1);assert.equal(r.unknown,1);
  assert.equal(statistics([]).reportingNonOptantsPercent,0);
+});
+
+test('Entradas e Saídas aceitam até 100 MiB e a importação geral mantém 15 MiB', () => {
+  const mib = 1024 * 1024;
+  assert.doesNotThrow(() => assertFiscalReportSize(15 * mib + 1));
+  assert.doesNotThrow(() => assertFiscalReportSize(100 * mib));
+  assert.throws(() => assertFiscalReportSize(100 * mib + 1), /100 MiB/);
+  assert.throws(() => assertSpreadsheetSize(15 * mib + 1), /15 MiB/);
 });

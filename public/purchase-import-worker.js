@@ -28,7 +28,7 @@ self.onmessage = async ({data}) => {
     const parser = await import('./purchase-parser.js');
     if (data.action === 'open') {
       const D = await import('./domain.js');
-      D.assertSpreadsheetSize(data.buffer.byteLength);
+      D.assertFiscalReportSize(data.buffer.byteLength);
       if (/\.csv$/i.test(data.name)) {
         book = null;
         csvSource = parser.decodePurchaseCsv(data.buffer, data.encoding);
