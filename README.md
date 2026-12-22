@@ -1,4 +1,8 @@
-# Maximum CNPJ · v0.77.16
+# Maximum CNPJ · v0.77.17
+
+A importação de entradas e saídas agora dimensiona a reserva pelo tamanho dos dados, pela quantidade de linhas e pelos CNPJs válidos distintos. Se uma aba aberta antes desta versão bloqueou um envio com zero linhas confirmadas, recarregue a página e selecione o arquivo completo novamente. Cada lote continua em um único banco, com a mesma margem de capacidade.
+
+## v0.77.16
 
 As importações agora podem usar mais três clusters MongoDB. Para expandir uma instalação já configurada até o 6, adicione `MONGODB_URI_7`, `MONGODB_URI_8` e `MONGODB_URI_9` em ordem. Cada relatório continua vinculado ao destino em que foi gravado.
 
@@ -533,11 +537,15 @@ O comando oficial `atlasSize` mede **dados BSON sem compressão + índices de to
 
 **O banco 1 continua sendo o controle central** de usuários, sessões, cadastros, análises, versões da DRE, documentos do extrato, limites, recibos de exclusão e cabeçalhos/localizadores. A expansão distribui o volume das importações de consultas, compras e vendas; não representa réplicas nem permite desligar o primário. Por isso a troca acontece preventivamente, preservando margem para salvamentos. Se o primário já estiver totalmente cheio, configurar destinos adicionais não recupera sozinho o espaço necessário ao controle: será preciso liberar capacidade de forma conferida ou ampliá-la antes de novas gravações. Não remova uma URI depois que ela receber histórico.
 
-O destino fica fixo para cada relatório, inclusive nas retomadas. Uma falha depois de parte do lote gravado não muda o proprietário nem duplica registros no próximo banco. O navegador mede o conteúdo UTF-8 de cada linha, e o servidor confere o tamanho acumulado de cada parte antes de gravar; a reserva inclui duas cópias do conteúdo e margem por linha. Clientes antigos sem essa medição recebem uma reserva conservadora pelos limites de texto suportados. A reconsulta mede os registros originais no servidor, cria uma nova versão no destino disponível e copia as linhas em partes idempotentes, mantendo a origem. Espaço liberado por finalização ou cancelamento pode atender **novas** importações, seguindo a preferência 1 → 2 → 3 → 4 → 6 → 7 → 8 → 9, sem mover dados anteriores. Se todos os destinos configurados estiverem sem orçamento, o sistema bloqueia a nova importação e conserva o histórico. Falhas reais de cota no meio de uma operação permanecem explícitas e retomáveis, sem sucesso parcial silencioso.
+O destino fica fixo para cada relatório, inclusive nas retomadas. Uma falha depois de parte do lote gravado não muda o proprietário nem duplica registros no próximo banco. Nas entradas e saídas, o navegador mede o conteúdo em UTF-8 e conta os CNPJs válidos distintos. A reserva inclui 2 MiB fixos, duas cópias do conteúdo, 1.792 bytes por linha para metadados e índices e 4.096 bytes por CNPJ distinto. O servidor confere os bytes acumulados a cada parte e valida os CNPJs antes de consolidar. Clientes antigos sem as medições completas mantêm a reserva conservadora. A leitura de relatórios financeiros aceita até 500.000 linhas, sujeita à capacidade do destino.
+
+A reconsulta mede os registros originais no servidor, cria uma nova versão no destino disponível e copia as linhas em partes idempotentes, mantendo a origem. Espaço liberado por finalização ou cancelamento pode atender **novas** importações, seguindo a preferência 1 → 2 → 3 → 4 → 6 → 7 → 8 → 9, sem mover dados anteriores. Se todos os destinos configurados estiverem sem orçamento, o sistema bloqueia a nova importação e conserva o histórico. Falhas reais de cota no meio de uma operação permanecem explícitas e retomáveis, sem sucesso parcial silencioso.
 
 Telas, totais cadastrais, contagens do dashboard, DIFAL, conciliação de receita, DRE e exportações Python resolvem cada origem pelo destino salvo. Compras e vendas da mesma análise podem estar em clusters diferentes; autenticação e exclusões continuam usando a autoridade central. Uma origem necessária indisponível gera erro explícito, em vez de receita zero, histórico truncado ou cópia desatualizada.
 
 ### Verificação do pool
+
+Para reproduzir uma importação de 120.677 saídas sintéticas, use `RUN_LARGE_STORAGE_TEST=1 npm run test:mongo-storage` com os servidores descartáveis de 1 a 7. O teste interrompe a conexão, repete uma parte já recebida e verifica a quantidade de linhas e o total em centavos no banco 7.
 
 Com nove servidores descartáveis, informe também `MONGODB_TEST_URI_7`, `MONGODB_TEST_URI_8` e `MONGODB_TEST_URI_9` junto às conexões de teste de 1 a 6. A suíte verifica o avanço de 6 até 9, o bloqueio quando a capacidade se esgota e a leitura de cada origem após reconectar.
 

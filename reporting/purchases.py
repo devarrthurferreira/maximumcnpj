@@ -39,7 +39,7 @@ GROUP_LABELS = {
     'NAO_CONSULTAVEL': 'CPF / documento não consultável',
 }
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
-MAX_REPORT_LINES = 80_000  # Same limit as the financial importer.
+MAX_REPORT_LINES = 500_000  # FISCAL_MAX_ROWS in src/domain.ts, for purchases and sales only.
 COMPONENT_FIELDS = ('grossCents', 'discountCents', 'accessoryCents', 'freightCents', 'abatementCents')
 COMPONENT_LABELS = ('Q - Valor bruto', 'Y - Desconto', 'Z - Despesa acessória', 'AA - Frete', 'AB - Abatimento', 'Novo total')
 MANAGEMENT_NOTE = ('Somente optantes confirmados integram Simples. Os demais documentos integram Não optante '
@@ -132,23 +132,26 @@ def _document_kind(document):
     return 'CNPJ' if _valid_cnpj(document) else 'INVALIDO'
 
 
-def select_purchase_snapshot(rows, statuses, calculation_version):
-    """Select purchases after raw reconciliation, without altering the frozen source."""
-    nature_totals, selected_documents = {}, {}
-    report_total = selected_total = selected_lines = 0
-    complete = True
-    components = {key: 0 for key in (*COMPONENT_FIELDS, 'totalCents')} if calculation_version == 'NET_V2' else None
-    for row in rows:
+class _PurchaseSelection:
+    """Accumulate by nature and document while the MongoDB cursor is open."""
+    def __init__(self, calculation_version):
+        self.nature_totals, self.selected_documents = {}, {}
+        self.report_total = self.report_lines = self.selected_total = self.selected_lines = 0
+        self.complete = True
+        self.components = {key: 0 for key in (*COMPONENT_FIELDS, 'totalCents')} if calculation_version == 'NET_V2' else None
+
+    def add(self, row):
         total = _integer(row['totalCents'])
-        report_total = _integer(report_total + total)
+        self.report_total = _integer(self.report_total + total)
+        self.report_lines += 1
         nature = row.get('natureCode')
         present = isinstance(nature, str) and re.fullmatch(r'[0-9]{4}', nature) is not None
-        complete = complete and present
+        self.complete = self.complete and present
         code = nature if present else ''
         operation = classify_operation_nature(nature)
         eligible = present and operation in ('COMPRAS', 'SERVICO_COMPRA')
         reason = operation if present else 'MISSING_NATURE'
-        audit = nature_totals.setdefault(code, {'natureCode': code, 'operation': operation,
+        audit = self.nature_totals.setdefault(code, {'natureCode': code, 'operation': operation,
             'eligible': bool(eligible) if present else None, 'reason': reason, 'lines': 0, 'totalCents': 0,
             'consideredCents': 0 if present else None, 'excludedCents': 0 if present else None})
         audit['lines'] += 1
@@ -157,22 +160,36 @@ def select_purchase_snapshot(rows, statuses, calculation_version):
             audit['consideredCents' if eligible else 'excludedCents'] = _integer(
                 audit['consideredCents' if eligible else 'excludedCents'] + total)
         if not eligible:
-            continue
-        selected_total = _integer(selected_total + total)
-        selected_lines += 1
-        if components is not None:
-            for key in components:
-                components[key] = _integer(components[key] + row[key])
+            return
+        self.selected_total = _integer(self.selected_total + total)
+        self.selected_lines += 1
+        if self.components is not None:
+            for key in self.components:
+                self.components[key] = _integer(self.components[key] + row[key])
         identity = ('CNPJ', row['cnpj']) if row['valid'] else (
             (row['documentKind'], row['document']) if row['document'] else ('AUSENTE', row['index']))
-        document = selected_documents.setdefault(identity, {'valid': row['valid'], 'cnpj': row['cnpj'],
+        document = self.selected_documents.setdefault(identity, {'valid': row['valid'], 'cnpj': row['cnpj'],
             'documentKind': row['documentKind'], 'lines': 0, 'totalCents': 0})
         document['lines'] += 1
         document['totalCents'] = _integer(document['totalCents'] + total)
+
+
+def select_purchase_snapshot(rows, statuses, calculation_version):
+    selection = _PurchaseSelection(calculation_version)
+    for row in rows:
+        selection.add(row)
+    return _finish_purchase_selection(selection, statuses)
+
+
+def _finish_purchase_selection(selection, statuses):
+    """Apply the validated lookup results only after reconciling the whole snapshot."""
+    nature_totals, selected_documents = selection.nature_totals, selection.selected_documents
+    report_total, selected_total, selected_lines = selection.report_total, selection.selected_total, selection.selected_lines
+    complete, components = selection.complete, selection.components
     base = {'version': PURCHASE_SELECTION_VERSION, 'catalogVersion': OPERATION_CATALOG_VERSION,
             'available': bool(complete), 'origin': 'DERIVED_FROM_SNAPSHOT' if complete else 'UNAVAILABLE',
             'reason': 'CLASSIFIED' if complete else 'MISSING_NATURE',
-            'reportTotalCents': report_total, 'reportLines': len(rows),
+            'reportTotalCents': report_total, 'reportLines': selection.report_lines,
             'natureTotals': [nature_totals[code] for code in sorted(nature_totals)]}
     if not complete:
         return {**base, **{key: None for key in ('excludedTotalCents', 'excludedLines', 'totals',
@@ -215,7 +232,7 @@ def select_purchase_snapshot(rows, statuses, calculation_version):
          'unconfirmedCount': unknown['count'], 'unconfirmedCents': unknown['totalCents'],
          'nonCnpjCount': non_cnpj_documents, 'nonCnpjCents': non_cnpj_cents},
     ]
-    return {**base, 'excludedTotalCents': report_total - selected_total, 'excludedLines': len(rows) - selected_lines,
+    return {**base, 'excludedTotalCents': report_total - selected_total, 'excludedLines': selection.report_lines - selected_lines,
             'totals': {'lines': selected_lines, 'uniqueCnpjs': unique_cnpjs, 'uniqueDocuments': unique_documents,
                 'nonCnpjDocumentCount': non_cnpj_documents, 'cnpjLines': cnpj_lines,
                 'nonCnpjLines': selected_lines - cnpj_lines, 'totalCents': selected_total,
@@ -274,8 +291,9 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
     _integer(financial.get('totalCents'))
     _integer(financial.get('cnpjCents'))
 
-    by_cnpj, indexes, non_cnpj_documents, cpf_documents = {}, set(), set(), set()
-    selection_rows, statuses = [], {}
+    by_cnpj, indexes, non_cnpj_documents, cpf_documents = {}, bytearray(expected), set(), set()
+    selection = None if sales else _PurchaseSelection(version)
+    statuses = {}
     revenue_evidence = RevenueEvidence(job)
     total_raw_cents = total_cents = non_cnpj_cents = excluded_lines = cpf_cents = cpf_lines = 0
     operation_totals = {key: {'operation': key, 'lines': 0, 'totalCents': 0, 'balanceCents': 0} for key in ('VENDA','SERVICO','DEVOLUCAO','OUTRAS')}
@@ -289,8 +307,8 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
         _check(row.get('workspaceId') == workspace and row.get('jobId') == job['_id'])
         _check(row.get('kind', legacy_line_kind) == partner_kind)
         index = _integer(row.get('index'), expected - 1)
-        _check(index not in indexes)
-        indexes.add(index)
+        _check(not indexes[index])
+        indexes[index] = 1
         _check(type(row.get('valid')) is bool)
         document = row.get('document')
         _check(isinstance(document, str) and len(document) <= 40)
@@ -381,9 +399,8 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
         qty = row.get('quantity')
         _check(isinstance(qty, str) and re.fullmatch(r'\d{1,9}(?:\.\d{1,6})?', qty))
         quantity += Decimal(qty)
-        if not sales:
-            selection_rows.append({key: row.get(key) for key in ('natureCode', 'valid', 'cnpj', 'document',
-                'documentKind', 'index', *COMPONENT_FIELDS, 'totalCents')})
+        if selection is not None:
+            selection.add(row)
         total_raw_cents = _integer(total_raw_cents + raw_cents)
         total_cents = _signed_integer(total_cents + balance_cents) if sales else _integer(total_cents + balance_cents)
         if valid:
@@ -399,7 +416,7 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
                 cpf_documents.add(document)
                 cpf_lines += 1
                 cpf_cents = _signed_integer(cpf_cents + balance_cents) if sales else _integer(cpf_cents + balance_cents)
-    line_count, unique = len(indexes), len(by_cnpj)
+    line_count, unique = indexes.count(1), len(by_cnpj)
     raw_cnpj_cents = _integer(sum(supplier['totalCents'] for supplier in by_cnpj.values()))
     cnpj_cents = total_cents - non_cnpj_cents
     _check(line_count == expected == summary['lines'] and unique == summary['unique'] and
@@ -514,7 +531,7 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
             'difalOrigin': difal_origin,
             'anticipation': anticipation,
             'anticipationOrigin': anticipation_origin,
-            **({'purchaseSelection': select_purchase_snapshot(selection_rows, statuses, version)} if not sales else {}),
+            **({'purchaseSelection': _finish_purchase_selection(selection, statuses)} if selection is not None else {}),
             'operationVersion': operation_version,
             'natureTotals': [nature_totals[code] for code in sorted(nature_totals)] if operation_version else None,
             'quantityDisplay': quantity_text.replace('.', ','), 'generatedAt': utcnow(), 'sources': sorted(sources),
@@ -531,7 +548,9 @@ def reconciled_purchase_metadata(db, job, workspace):
                                         'natureCode': 1, 'rawNatureCode': 1, 'issExemptRental': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
                                         'natureOperation': 1, 'operationVersion': 1, 'anticipation': 1,
                                         **{key: 1 for key in COMPONENT_FIELDS}})
-    lines = lines.limit(MAX_REPORT_LINES + 1).batch_size(500).max_time_ms(20000)
+    # Read one extra record to catch an overfull snapshot instead of truncating it.
+    expected = _integer(job.get('expectedRows'), MAX_REPORT_LINES)
+    lines = lines.limit(expected + 1).batch_size(500).max_time_ms(20000)
     items = payload.lookupItems.aggregate([
         {'$match': query},
         {'$lookup': {'from': 'cnpjStates', 'let': {'ref': '$stateId', 'identity': '$cnpj'},

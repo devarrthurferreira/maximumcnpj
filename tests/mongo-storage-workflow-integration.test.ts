@@ -60,6 +60,25 @@ test('três MongoDB preservam importação, reconsulta parcial, histórico, DRE,
   };
   try{
     const clientId=(await importCatalog(actor,[{code:'9771',name:'Empresa pool sintética',uf:'MG'}])).items[0].id;
+    await t.test('reserva financeira confere a previsão antes de copiar e preserva a contagem original na retomada',async()=>{
+      const rows=[financialRow(0),financialRow(1)],input={clientId,importId:randomUUID(),fileName:'conferencia.csv',
+        expectedRows:rows.length,expectedPayloadBytes:payloadBytes(rows),issuerUf:'MG'};
+      for(const expectedUniqueCnpjs of [-1,'1',1.5,3,null]){
+        await assert.rejects(createLookup(actor,{...input,expectedUniqueCnpjs},SALES_MODE),(e:any)=>e.code==='VALIDATION');
+        assert.equal(await(await collection('lookupJobs')).countDocuments(scope({_id:input.importId})),0);
+      }
+      const job=await createLookup(actor,{...input,expectedUniqueCnpjs:0},SALES_MODE);
+      await upload(job._id,rows);
+      const retried=await createLookup(actor,{...input,expectedUniqueCnpjs:1},SALES_MODE);
+      assert.equal(retried.expectedUniqueCnpjs,0);
+      assert.equal(retried.storageReservedBytes,job.storageReservedBytes);
+      await assert.rejects(finalizeLookup(actor,job._id),(e:any)=>e.code==='STORAGE_RESERVATION_MISMATCH');
+      for(const name of ['purchaseLines','lookupItems']){
+        assert.equal(await(await jobCollection(name,job)).countDocuments(scope({jobId:job._id})),0);
+      }
+      assert.equal(await(await jobCollection('lookupStage',job)).countDocuments(scope({jobId:job._id})),2);
+      await cancelLookup(actor,job._id);
+    });
     const unicodeRow={...financialRow(0,'12345678900'),description:'漢'.repeat(1998)+'😊'};
     await t.test('tamanho previsto aceita UTF-8 e bloqueia subdeclaração antes de gravar o chunk',async()=>{
       const bytes=payloadBytes([unicodeRow]),input={clientId,importId:randomUUID(),fileName:'unicode-sintetico.csv',expectedRows:1,issuerUf:'MG'};
@@ -149,8 +168,8 @@ test('três MongoDB preservam importação, reconsulta parcial, histórico, DRE,
     });
     const generation=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId]});
     const rows=Array.from({length:502},(_,index)=>financialRow(index,index===501?'12345678900':cnpj));
-    const sales=(await attachGenerationSale(actor,generation._id,{clientId,importId:randomUUID(),fileName:'vendas-sinteticas.csv',expectedRows:rows.length,expectedPayloadBytes:payloadBytes(rows),issuerUf:'MG'})).job;
-    assert.equal(sales.expectedPayloadBytes,payloadBytes(rows));
+    const sales=(await attachGenerationSale(actor,generation._id,{clientId,importId:randomUUID(),fileName:'vendas-sinteticas.csv',expectedRows:rows.length,expectedPayloadBytes:payloadBytes(rows),expectedUniqueCnpjs:1,issuerUf:'MG'})).job;
+    assert.equal(sales.expectedPayloadBytes,payloadBytes(rows));assert.equal(sales.expectedUniqueCnpjs,1);
     assert.equal(sales.storageSlot,1);await upload(sales._id,rows);await complete(sales._id);
     assert.equal((await getJob(sales._id)).uploadedPayloadBytes,payloadBytes(rows));
     const firstCatalog=await catalogLookup(clientId,1,[otherCnpj]);await complete(firstCatalog._id);
@@ -180,7 +199,7 @@ test('três MongoDB preservam importação, reconsulta parcial, histórico, DRE,
       try{await assert.rejects(recheckLookup(actor,sales._id,{importId:recheckId}),/Interrupção sintética/);}
       finally{patch.mock.restore();}
       rechecked=await getJob(recheckId);assert.equal(rechecked.storageSlot,2);assert.equal(rechecked.status,'UPLOADING');
-      assert(rechecked.expectedPayloadBytes>0);
+      assert(rechecked.expectedPayloadBytes>0);assert.equal(rechecked.expectedUniqueCnpjs,1);
       assert.deepEqual(copySizes,[500,2]);
       assert.equal(await(await jobCollection('purchaseLines',rechecked)).countDocuments(scope({jobId:recheckId})),500);
       secondCatalog=await catalogLookup(clientId,2,[otherCnpj]);await complete(secondCatalog._id);
@@ -221,8 +240,8 @@ test('três MongoDB preservam importação, reconsulta parcial, histórico, DRE,
     let savedSimulation:any,purchases:Doc;
     await t.test('compras no MongoDB 3 e vendas no 1 mantêm a DRE e o recálculo das fontes',async()=>{
       const values=[financialRow(0,'12345678900','1102'),financialRow(1,'12345678900','1102')];
-      purchases=(await attachGenerationPurchase(actor,generation._id,{clientId,importId:randomUUID(),fileName:'compras-sinteticas.csv',expectedRows:2,expectedPayloadBytes:payloadBytes(values),issuerUf:'MG'})).job;
-      assert.equal(purchases.expectedPayloadBytes,payloadBytes(values));
+      purchases=(await attachGenerationPurchase(actor,generation._id,{clientId,importId:randomUUID(),fileName:'compras-sinteticas.csv',expectedRows:2,expectedPayloadBytes:payloadBytes(values),expectedUniqueCnpjs:0,issuerUf:'MG'})).job;
+      assert.equal(purchases.expectedPayloadBytes,payloadBytes(values));assert.equal(purchases.expectedUniqueCnpjs,0);
       assert.equal(purchases.storageSlot,3);
       await upload(purchases._id,values);await complete(purchases._id);
       const source=await generationSimulator(generation._id,clientId),months=source.monthlyReports!.map(row=>baselineMonth(row)),first=months[0];
@@ -275,5 +294,73 @@ test('três MongoDB preservam importação, reconsulta parcial, histórico, DRE,
     }
     await closeDatabase();resetLookupIndexes();
     for(const [key,value] of Object.entries(beforeEnv)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  }
+});
+
+// Explicit large-data regression. Use disposable test servers only.
+test('120.677 saídas chegam ao banco 7, retomam sem duplicar e fecham com o último centavo',{
+  skip:process.env.RUN_LARGE_STORAGE_TEST!=='1'||!enabled||![4,6,7].every(i=>process.env[`MONGODB_TEST_URI_${i}`]),
+  timeout:600000
+},async t=>{
+  const prefix='maximum_scale_'+randomUUID().replaceAll('-','');
+  const settings:Record<string,string>={WORKSPACE_ID:'synthetic-large',MONGODB_ROLLOVER_PERCENT:'85'};
+  for(const slot of [1,2,3,4,5,6,7,8,9]){
+    const suffix=slot===1?'':`_${slot}`;
+    if(slot!==1)settings['MONGODB_URI'+suffix]=[5,8,9].includes(slot)?'':process.env['MONGODB_TEST_URI'+suffix]!;
+    settings['MONGODB_DB'+suffix]=prefix+'_'+slot;
+    settings['MONGODB_STORAGE_LIMIT_BYTES'+suffix]=slot===7?String(512*1024*1024):'1';
+  }
+  const before=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+  await closeDatabase();resetLookupIndexes();Object.assign(process.env,settings);
+  try{
+    const clientId=(await importCatalog(actor,[{code:'9001',name:'Empresa sintética',uf:'MG'}])).items[0].id;
+    const generation=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId]});
+    const count=120677,normal={...financialRow(0,'12345678900'),rawNatureCode:'5102.001',documentSpecies:'NFE',
+      operation:'VENDA',balanceCents:10000,natureOperation:'VENDA',operationVersion:'SYNTHETIC'};
+    const last={...normal,totalCents:10001,grossCents:10001,balanceCents:10001,serviceDate:'2026-09-30'};
+    const expectedPayloadBytes=(count-1)*payloadBytes([normal])+payloadBytes([last]);
+    const input={clientId,importId:randomUUID(),fileName:'sintetico-120677.csv',issuerUf:'MG',
+      expectedRows:count,expectedPayloadBytes,expectedUniqueCnpjs:0};
+    const {job}=await attachGenerationSale(actor,generation._id,input);
+    assert.equal(job.storageSlot,7);assert.equal(job.expectedUniqueCnpjs,0);
+    assert(job.storageReservedBytes<=Math.floor(512*1024*1024*.85));
+    t.diagnostic(`bytes=${expectedPayloadBytes} reserva=${job.storageReservedBytes} banco=${job.storageSlot}`);
+    for(let offset=0;offset<count;offset+=250){
+      const rows=Array(Math.min(250,count-offset)).fill(normal);
+      if(offset+rows.length===count)rows[rows.length-1]=last;
+      const part={offset,rows};
+      assert.equal((await uploadLookup(actor,job._id,part)).uploaded,offset+rows.length);
+      if(offset===60000){
+        await closeDatabase();resetLookupIndexes();
+        assert.equal((await attachGenerationSale(actor,generation._id,input)).job.storageSlot,7);
+        assert.equal((await uploadLookup(actor,job._id,part)).uploaded,offset+rows.length);
+      }
+    }
+    let result=await getJob(job._id);
+    assert.equal(result.uploaded,count);assert.equal(result.uploadedPayloadBytes,expectedPayloadBytes);
+    let peak=0;
+    while(result.status==='UPLOADING'){
+      if(result.finalization?.phase==='COMMITTING'){
+        const stats=await(await jobDatabase(result)).command({dbStats:1,scale:1});
+        peak=stats.dataSize+stats.indexSize;
+        t.diagnostic(`BSON e índices antes da consolidação=${peak}`);
+        assert(peak>0&&peak<job.storageReservedBytes);
+      }
+      result=await finalizeLookup(actor,job._id);
+    }
+    assert(peak>0);
+    assert.equal(result.status,'COMPLETED');assert.equal(result.summary.lines,count);
+    assert.equal(result.summary.unique,0);assert.equal(result.purchaseInput.totalCents,count*10000+1);
+    assert.equal(await(await jobCollection('lookupStage',job)).countDocuments(scope({jobId:job._id})),0);
+    assert.equal(await(await jobCollection('purchaseLines',job)).countDocuments(scope({jobId:job._id})),count);
+    const summary=await purchaseSummary(job._id,true,SALES_MODE);
+    assert.equal(summary.totals.lines,count);assert.equal(summary.totals.totalCents,count*10000+1);
+  }finally{
+    try{for(const {db} of await storageDatabases()){
+      assert(db.databaseName.startsWith(prefix+'_'));await db.dropDatabase();
+    }}finally{
+      await closeDatabase();resetLookupIndexes();
+      for(const [key,value] of Object.entries(before)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+    }
   }
 });

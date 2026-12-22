@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {uploadFiscalDocument} from '../public/analysis-document-upload.js';
 import {estimatePayloadBytes} from '../public/import-payload-size.js';
 
 test('Medição do payload conta JSON ASCII e um byte por linha', () => {
@@ -40,4 +41,33 @@ test('Medição conserva linhas, propriedades e referências originais', () => {
   assert.equal(JSON.stringify(rows),before);
   assert.equal(rows[0],row);assert.equal(row.metadata,nested);
   assert(Object.hasOwn(row,'ignored'));
+});
+
+test('análise mantém contagem única, bytes e identidade do envio ao repetir a reserva',async t=>{
+  const generationId=crypto.randomUUID(),clientId=crypto.randomUUID(),requestId=crypto.randomUUID();
+  const message='Não há capacidade para este envio. O histórico foi preservado.';
+  const requests=[];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(options.method==='GET')return Response.json({_id:generationId,companies:[{clientId}]});
+    requests.push(JSON.parse(options.body));
+    return Response.json({error:'STORAGE_POOL_FULL',message,requestId},{status:503});
+  });
+  for(const [type,uniqueCnpjs] of [['SALES',0],['PURCHASES',1],['SALES',undefined]]){
+    const rows=Array.from({length:2},()=>({document:uniqueCnpjs?'11222333000181':'12345678900',name:'Teste de importação'}));
+    const review={rows,errors:[],uniqueCnpjs,uploadBytes:estimatePayloadBytes(rows)};
+    const file={name:'teste.csv',size:150,arrayBuffer:()=>assert.fail('A importação já foi lida.')};
+    const context={generationId,clientId,type,issuerUf:'MG'};
+    let pending;
+    const failure=e=>e.code==='STORAGE_POOL_FULL'&&e.message===message+' Código da requisição: '+requestId+'.';
+    await assert.rejects(uploadFiscalDocument({...context,file,review,onPending:value=>{pending=value;}}),failure);
+    await assert.rejects(uploadFiscalDocument({...context,pending}),failure);
+    const [initial,retried]=requests.splice(0);
+    assert.deepEqual(initial,retried);
+    assert.equal(initial.expectedRows,2);
+    assert.equal(initial.expectedPayloadBytes,review.uploadBytes);
+    assert.equal(initial.expectedUniqueCnpjs,uniqueCnpjs);
+    assert.equal(Object.hasOwn(initial,'expectedUniqueCnpjs'),uniqueCnpjs!==undefined);
+    assert.equal(pending.rows,rows);
+    assert.equal(pending.offset,0);
+  }
 });

@@ -439,14 +439,16 @@ async function upload() {
   if (!S.review || S.review.errors.length || S.busy || !writable()) return;
   clearError(); stopProcessing(); S.seq++; S.rowsSeq++;
   if (S.resume && (S.file.name !== S.resume.fileName || S.review.rows.length !== S.resume.expectedRows)) throw new Error('Para retomar, selecione o mesmo arquivo, com o mesmo nome e número de linhas. Para substituir os dados, cancele este relatório primeiro.');
-  S.pending ??= {importId:S.resume?._id || crypto.randomUUID(), clientId:S.company, fileName:S.file.name, issuerUf:S.resume ? S.resume.issuerUf : S.issuerUf, expectedPayloadBytes:S.review.uploadBytes, rows:guided && S.review.uploadBytes ? S.review.rows : S.review.rows.map(({difal,anticipation,...row}) => row), offset:0};
+  S.pending ??= {importId:S.resume?._id || crypto.randomUUID(), clientId:S.company, fileName:S.file.name, issuerUf:S.resume ? S.resume.issuerUf : S.issuerUf, expectedPayloadBytes:S.review.uploadBytes,
+    expectedUniqueCnpjs:S.review.uniqueCnpjs ?? undefined, rows:guided && S.review.uploadBytes ? S.review.rows : S.review.rows.map(({difal,anticipation,...row}) => row), offset:0};
   const pending = S.pending, button = $('#purchase-confirm');
   setBusy(true); button.disabled = true; button.hidden = true;
   const request = automaticFiscalRequest(api, message=>status(number(pending.offset)+' de '+number(pending.rows.length)+' linhas confirmadas. '+message));
   status('Preparando o envio de '+number(pending.rows.length)+' linhas…');
   try {
     pending.expectedPayloadBytes ??= estimatePayloadBytes(pending.rows);
-    const attached=await request(S.generation ? `/api/v4/generations/${S.generation}/${sales ? 'sales' : 'purchases'}` : path(), 'POST', {importId:pending.importId, clientId:pending.clientId, fileName:pending.fileName, expectedRows:pending.rows.length, expectedPayloadBytes:pending.expectedPayloadBytes, type:reportType, issuerUf:pending.issuerUf});
+    const attached=await request(S.generation ? `/api/v4/generations/${S.generation}/${sales ? 'sales' : 'purchases'}` : path(), 'POST', {importId:pending.importId, clientId:pending.clientId, fileName:pending.fileName, expectedRows:pending.rows.length, expectedPayloadBytes:pending.expectedPayloadBytes,
+      expectedUniqueCnpjs:pending.expectedUniqueCnpjs, type:reportType, issuerUf:pending.issuerUf});
     while (pending.offset < pending.rows.length) {
       const d = await request(path(`/${pending.importId}/rows`), 'POST', {offset:pending.offset, rows:pending.rows.slice(pending.offset, pending.offset + 250)});
       const nextOffset = Math.min(pending.rows.length, pending.offset + 250);

@@ -30,7 +30,7 @@ for (const type of ['PURCHASES','SALES']) test(`${type} imports cp1252 columns, 
     const url = new URL(route.request().url()), method = route.request().method(), p = method === 'POST' ? route.request().postDataJSON() : {};
     if (url.pathname === `/api/v4/${endpoint}`) {
       if (method === 'GET') return route.fulfill({json:{items:job ? [job] : [],total:job ? 1 : 0,page:1}});
-      expect(p.clientId).toBe(clientId); expect(p.type).toBe(type); expect(p.expectedRows).toBe(3); expect(p.issuerUf).toBe('MG');
+      expect(p.clientId).toBe(clientId); expect(p.type).toBe(type); expect(p.expectedRows).toBe(3); expect(p.expectedUniqueCnpjs).toBe(1); expect(p.expectedPayloadBytes).toBeGreaterThan(0); expect(p.issuerUf).toBe('MG');
       job = {_id:p.importId,mode:type+'_V1',calculationVersion:'NET_V2',operationVersion:OPERATION_CATALOG_VERSION,issuerUf:p.issuerUf,...(sales?{difalVersion:DIFAL_VERSION}:{}),clientId,clientCode:'000',clientName:client.name,fileName:p.fileName,expectedRows:3,uploaded:0,status:'UPLOADING',createdAt:'2026-09-29T12:00:00Z',summary:{lines:3,unique:1,invalid:1,duplicates:1}};
       return route.fulfill({json:job});
     }
@@ -60,7 +60,7 @@ for (const type of ['PURCHASES','SALES']) test(`${type} imports cp1252 columns, 
   await expect(page.locator('#purchase-review .purchase-preview tbody')).toContainText(sales?'Vendas de serviços':'Devolução de venda');
   await page.getByRole('button',{name:'Confirmar empresa e consultar 1 CNPJs'}).click();
   await expect(page.getByRole('heading',{name:sales?'Total original do arquivo de vendas':'Compras consideradas',exact:true})).toBeVisible();
-  expect(posted).toEqual(lines.map((line,index)=>({...line,natureCode:codes[index].slice(0,4),description:'Descrição sintética',recipientUf:'SP',natureOperation:operations[index],operationVersion:OPERATION_CATALOG_VERSION,...(sales?{operation:index===2?'SERVICO':'VENDA',balanceCents:line.totalCents}:{})})));
+  expect(posted).toEqual(lines.map((line,index)=>({...line,natureCode:codes[index].slice(0,4),rawNatureCode:codes[index],description:'Descrição sintética',recipientUf:'SP',natureOperation:operations[index],operationVersion:OPERATION_CATALOG_VERSION,...(sales?{operation:index===2?'SERVICO':'VENDA',balanceCents:line.totalCents}:{})})));
   if (sales) {await expect(page.getByRole('heading',{name:'Explore os compradores e valores'})).toBeVisible();await expect(page).toHaveURL(/type=SALES/);}
   await expect(page.locator('.purchase-hero')).toContainText(sales?'165,20':'145,00');
   if(!sales){await expect(page.locator('#purchase-report-view [data-purchase-original-total]')).toContainText('165,20');await expect(page.locator('#purchase-report-view [data-purchase-excluded-total]')).toContainText('20,20');}

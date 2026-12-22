@@ -11,7 +11,7 @@ from unittest.mock import patch
 from reporting.core import ReportError, utcnow, MAX_RESPONSE_BYTES
 from reporting.purchases import (reconcile_purchase_snapshot, render_purchase_pdf, purchase_story, purchase_pdf_styles,
                                 money, percentage, reporting_percentages, signed_percentage, signed_reporting_percentages,
-                                _integer, MAX_SAFE_INTEGER, COMPONENT_FIELDS)
+                                _integer, MAX_SAFE_INTEGER, MAX_REPORT_LINES, COMPONENT_FIELDS)
 
 JOB = '00000000-0000-4000-8000-000000000071'
 CLIENT = '00000000-0000-4000-8000-000000000072'
@@ -74,6 +74,43 @@ def large_double_fixture():
 
 
 class PurchaseReportTests(unittest.TestCase):
+    def test_financial_reports_reconcile_120677_rows_including_the_last_cent(self):
+        count = 120_677
+        for make_fixture, nature in ((net_fixture, '1102'), (sales_fixture, '5102')):
+            with self.subTest(mode=make_fixture.__name__):
+                job, lines, _ = make_fixture()
+                row = dict(lines[-1], natureCode=nature, quantity='1', grossCents=100, totalCents=100,
+                           discountCents=0, accessoryCents=0, freightCents=0, abatementCents=0)
+                total = count * 100 + 1
+                components = {field: 0 for field in COMPONENT_FIELDS}
+                components.update(grossCents=total, totalCents=total)
+                job.update(expectedRows=count, uploaded=count,
+                           summary={'lines': count, 'unique': 0, 'invalid': count, 'duplicates': 0},
+                           purchaseInput={'totalCents': total, 'cnpjCents': 0, 'components': components})
+
+                def stream():
+                    for index in range(count - 1):
+                        yield dict(row, index=index)
+                    yield dict(row, index=count - 1, grossCents=101, totalCents=101)
+
+                meta = reconcile_purchase_snapshot(job, stream(), [], WORKSPACE)
+                self.assertEqual((meta['lineCount'], meta['totalCents'], meta['uniqueDocuments']), (count, total, 1))
+                if job['mode'] == 'PURCHASES_V1':
+                    selected = meta['purchaseSelection']['totals']
+                    self.assertEqual((selected['lines'], selected['totalCents']), (count, total))
+                else:
+                    self.assertEqual((meta['cpfLineCount'], meta['cpfCents']), (count, total))
+                self.assertTrue(render_purchase_pdf(meta).startswith(b'%PDF'))
+
+    def test_financial_limit_rejects_500001_rows_before_reading_the_payload(self):
+        self.assertEqual(MAX_REPORT_LINES, 500_000)
+        for make_fixture in (net_fixture, sales_fixture):
+            job, _, _ = make_fixture()
+            job.update(expectedRows=500_001, uploaded=500_001)
+            with self.subTest(mode=job['mode']), self.assertRaises(ReportError) as failure:
+                reconcile_purchase_snapshot(job, None, [], WORKSPACE)
+            self.assertEqual((failure.exception.status, failure.exception.code), (409, 'RESULT_COUNT'))
+
     def test_actual_snapshot_sources_are_listed_without_changing_unknowns_or_totals(self):
         job, lines, items = fixture()
         original = reconcile_purchase_snapshot(job, lines, items, WORKSPACE)
@@ -347,12 +384,15 @@ class PurchaseReportTests(unittest.TestCase):
         def missing_state(job, lines, items): items[0]['sourceState'] = []
         def wrong_status(job, lines, items): items[0]['sourceState'][0]['status'] = 'NAO_OPTANTE'
         def missing_lookup(job, lines, items): items.pop()
+        def missing_line(job, lines, items): lines.pop()
+        def extra_line(job, lines, items): lines.append(dict(lines[-1], index=len(lines)))
         def duplicated_index(job, lines, items): lines[1]['index'] = 0
         def fractional_money(job, lines, items): lines[0]['totalCents'] = 10000.5
         def bad_quantity(job, lines, items): lines[0]['quantity'] = 'NaN'
         def cpf_classified_as_cnpj(job, lines, items): lines[-1].update(valid=True, cnpj='12345678901')
         for change in (alter_job, alter_line, incomplete, wrong_client, wrong_workspace, missing_state,
-                       wrong_status, missing_lookup, duplicated_index, fractional_money, bad_quantity, cpf_classified_as_cnpj):
+                       wrong_status, missing_lookup, missing_line, extra_line, duplicated_index,
+                       fractional_money, bad_quantity, cpf_classified_as_cnpj):
             with self.subTest(change=change.__name__):
                 job, lines, items = fixture()
                 change(job, lines, items)

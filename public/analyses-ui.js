@@ -4,7 +4,7 @@ import {assessAnalysisDifal,savedDifalChoice} from './analysis-difal-assessment.
 import {loadDocumentDifal} from './analysis-document-difal.js';
 import {mountNavigation} from './navigation.js';
 import {analysisRequest} from './analyses-api.js';
-import {readFiscalDocument,uploadFiscalDocument} from './analysis-document-upload.js?fiscal=150m500k-r3';
+import {readFiscalDocument,uploadFiscalDocument} from './analysis-document-upload.js?fiscal=0.77.17-reserva';
 import {isReadyToFinalize} from './purchase-finalization.js';
 import {normalizeUf,isOutgoingDifalCompany} from './difal.js';
 import {defaultRegimeSelection,parseRegimeSelection,requiresSimplesReference,REGIME_SELECTION_VERSION} from './regime-selection.js';
@@ -1301,7 +1301,8 @@ async function addFiscalDocument(type,file,{retry=false}={}) {
     S.metadataState='ready';S.metadataKey=evidenceKey(S.analysis);
     readGenerationDifal(S.analysis,generation);
     feedback(`${type==='SALES'?'Saídas':'Entradas'} adicionadas. Você pode continuar nesta tela.`,'success');
-  } catch(error){state.status='error';state.error=error.message||'Não foi possível enviar o documento. Tente novamente.';state.progress=state.pending?'Seu progresso foi salvo. Tente novamente para continuar o mesmo documento.':'';
+  } catch(error){state.status='error';state.error=error.message||'Não foi possível enviar o documento. Tente novamente.';state.progress=state.pending?.job?'Seu progresso foi salvo. Tente novamente para continuar o mesmo documento.':
+      state.pending?'O arquivo continua nesta aba para uma nova tentativa.':'';
     if(error.code==='ANALYSIS_CONFLICT')showError(error);
   } finally {
     if(S.busy){setBusy(false);renderDetail();}else refreshDocumentUploads();

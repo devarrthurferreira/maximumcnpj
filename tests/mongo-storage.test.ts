@@ -139,3 +139,19 @@ test('pool: destinos 7 a 9 são opcionais, sequenciais e independentes do histó
     [7,env.MONGODB_DB,DEFAULT_STORAGE_LIMIT],[8,'synthetic_eighth',DEFAULT_STORAGE_LIMIT],[9,env.MONGODB_DB,20000000]
   ]);
 });
+
+test('120.677 linhas medidas cabem em 512 MiB sem sacrificar a margem, incluindo CPF ou CNPJ repetido',()=>{
+  const rows=120677,bytes=50925694,budget=Math.floor(.85*DEFAULT_STORAGE_LIMIT);
+  assert(jobStorageReservation(rows,bytes)>budget,'A aba anterior não informa o número de CNPJs.');
+  const cpf=jobStorageReservation(rows,bytes,0),single=jobStorageReservation(rows,bytes,1);
+  assert(cpf>bytes*2);
+  assert(cpf<single&&single<budget);
+  assert(jobStorageReservation(rows,bytes,10000)<budget);
+  assert(jobStorageReservation(rows,bytes,rows)>budget,'A reserva cresce com os documentos efetivamente consultáveis.');
+  assert(jobStorageReservation(rows,bytes*5,0)>budget);
+  assert(jobStorageReservation(rows,undefined,0)>budget,'Contar CNPJs não dispensa medir o arquivo.');
+  assert(jobStorageReservation(rows,bytes,1,true)<single,'Reconsulta copia somente o BSON definitivo.');
+  for(const value of [-1,0.5,rows+1,'0',null,false,NaN,Infinity]){
+    assert.throws(()=>jobStorageReservation(rows,bytes,value),(e:any)=>e.code==='VALIDATION');
+  }
+});

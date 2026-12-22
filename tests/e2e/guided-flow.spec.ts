@@ -92,7 +92,7 @@ test('Real guided reports reach a saved manual-RBT12 simulation and reopen with 
   }
   await expect(page.locator('#guided-rbt12-stage')).toBeVisible();await expect(page.locator('#simulator-form')).toBeHidden();
   await expect(page.locator('[data-guided-difal-summary]')).toContainText('Simples puro: não incluir. Simples híbrido: nenhuma operação selecionada.');
-  await expect(page.locator('[data-guided-difal-summary]')).toContainText('Saída desativada: R$ 0,00.');
+  await expect(page.locator('[data-guided-difal-summary]')).toContainText('Lucro Presumido: não incluir. Lucro Real: não incluir.');
   await page.locator('#guided-rbt12-skip').click();await expect(page.locator('#simulator-form')).toBeVisible();
   await expect(page.locator('#rbt12')).toBeEditable();await expect(page.locator('#rbt12')).toHaveValue('');
   await expect(page.locator('#serviceRevenue')).toHaveValue('0.00');
@@ -126,7 +126,8 @@ test('Real guided reports reach a saved manual-RBT12 simulation and reopen with 
     const reopened=await fresh.newPage();await reopened.goto(`/simulator.html?simulation=${snapshot._id}`);
     await expect(reopened.locator('#simulation-snapshot')).toContainText('informada manualmente');await expect(reopened.locator('#simulator-form')).toHaveCount(0);
     await expect(reopened.locator('[data-difal-option="pure"]')).toContainText('Não incluído por escolha');
-    await expect(reopened.locator('.sim-dre')).toContainText('12.000,00');await expect(reopened.locator('[data-dre-regime-result]')).toHaveCount(4);
+    await expect(reopened.locator('#dre-demonstrativo')).toContainText('12.000,00');
+    await expect(reopened.locator('#dre-demonstrativo thead th:not(:first-child)')).toHaveText(['Simples Puro','Simples Híbrido','Lucro Presumido','Lucro Real']);
     await reopened.locator('#create-version').click();await expect(reopened.locator('#rbt12')).toBeEditable();
     await expect(reopened.locator('#difal-enabled-pure')).not.toBeChecked();await expect(reopened.locator('#difal-enabled-actual')).toHaveCount(0);await expect(reopened.locator('#difal-enabled-hybrid')).toBeChecked();await expect(reopened.locator('#difal-entry-hybrid')).not.toBeChecked();
     for(const id of ['pure','hybrid']){
@@ -172,15 +173,20 @@ test('Guided import blocks an invalid or ambiguous model before sending any rows
 for(const role of ['operator','viewer'])test(`Guided ${role} resume respects processing permissions`,async({page})=>{
   const job=await purchaseSession(page,role,'PROCESSING');let writes=0;
   await page.route(/\/api\/v4\/purchases(?:[/?]|$)/,r=>{
-    if(r.request().method()!=='GET'){writes++;return r.fulfill({status:503,json:{message:'Fonte sintética temporariamente indisponível. Retome a consulta.'}});}
+    if(r.request().method()!=='GET'){
+      writes++;
+      if(writes===1)return r.fulfill({status:503,json:{error:'DATABASE_TIMEOUT',message:'Falha temporária sintética.'}});
+      return r.fulfill({status:409,json:{error:'SOURCE_CONFLICT',message:'Confira a origem sintética. Retome a consulta.'}});
+    }
     return r.fulfill({json:job});
   });
   await page.goto(guidedUrl+'&job='+jobId);
   await expect(page.getByRole('heading',{name:'Consultando os CNPJs'})).toBeVisible();
   if(role==='operator'){
-    await expect(page.locator('#purchase-error')).toContainText('Fonte sintética temporariamente indisponível');expect(writes).toBe(1);
+    await expect(page.locator('#purchase-process-status')).toContainText('Nova tentativa automática');
+    await expect(page.locator('#purchase-error')).toContainText('Confira a origem sintética');expect(writes).toBe(2);
     await expect(page.locator('#purchase-process')).toBeEnabled();await page.locator('#purchase-process').click();
-    await expect.poll(()=>writes).toBe(2);
+    await expect.poll(()=>writes).toBe(3);
   }else{
     await expect(page.locator('#purchase-file')).toHaveCount(0);await expect(page.locator('#purchase-process')).toHaveCount(0);
     await page.clock.install();await page.clock.runFor(5000);expect(writes).toBe(0);

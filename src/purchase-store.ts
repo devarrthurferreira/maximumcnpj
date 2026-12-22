@@ -358,6 +358,15 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
   const count=await stage.countDocuments(scope({jobId:id}));
   need(count===job.expectedRows&&job.uploaded===count,'Envio incompleto ou expirado. Reenvie a planilha.',409,'INCOMPLETE');
   const progress=finalizationProgress(job),large=count>FINALIZATION_ROWS_PER_REQUEST;
+  if(job.expectedUniqueCnpjs!==undefined&&progress.phase==='COPYING'&&progress.copiedRows===0){
+    // The browser's estimate can size the reservation, never determine the
+    // actual lookups. Check normalized, server-validated identifiers before copying.
+    const [actual]=await stage.aggregate([
+      {$match:scope({jobId:id,valid:true})},{$group:{_id:'$cnpj'}},{$count:'unique'}
+    ],{allowDiskUse:true,maxTimeMS:20000}).toArray();
+    need((actual?.unique??0)===job.expectedUniqueCnpjs,
+      'A quantidade de CNPJs distintos diverge da prévia. Confira o arquivo antes de iniciar um novo envio.',409,'STORAGE_RESERVATION_MISMATCH');
+  }
   if(progress.phase==='COPYING'){
     const limit=Math.min(count,progress.copiedRows+FINALIZATION_ROWS_PER_REQUEST);
     while(progress.copiedRows<limit){

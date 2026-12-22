@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.77.17] - 2026-12-22
+
+- A reserva para entradas e saídas considera o tamanho medido e cobra uma única vez o espaço de consulta de cada CNPJ válido distinto. O servidor confere a contagem ao finalizar e preserva o destino dos envios em andamento.
+- Quando o lote não cabe, a mensagem exibe o espaço exigido e o maior saldo disponível após as reservas e a margem de capacidade.
+- Os relatórios financeiros em Python agora leem até 500.000 linhas com verificação de integridade. Testes cobrem 120.677 linhas, retomada, total em centavos e geração de PDF.
+
 ## [0.77.16] - 2026-12-22
 
 - O Maximum CNPJ aceita os bancos MongoDB 7, 8 e 9 após o 6. A seleção automática mantém o banco 5 reservado ao histórico e às retomadas de envios já atribuídos.

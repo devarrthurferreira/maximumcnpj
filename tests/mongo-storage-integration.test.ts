@@ -81,7 +81,12 @@ test('three disposable MongoDB servers: sequential capacity, restart, identity a
     });
     await t.test('full pool rejects the new unit and preserves all existing sources',async()=>{
       process.env.MONGODB_STORAGE_LIMIT_BYTES='1';process.env.MONGODB_STORAGE_LIMIT_BYTES_2='1';process.env.MONGODB_STORAGE_LIMIT_BYTES_3='1';const job=fresh();
-      await assert.rejects(insertStoredJob(job),(error:any)=>error.code==='STORAGE_POOL_FULL');
+      await assert.rejects(insertStoredJob(job),(error:any)=>error.code==='STORAGE_POOL_FULL'&&
+        /MiB/.test(error.message)&&/85%/.test(error.message)&&!error.message.includes('mongodb://'));
+      const large={...fresh(),mode:SALES_MODE,expectedRows:120677,expectedPayloadBytes:50925694};
+      await assert.rejects(insertStoredJob(large),(e:any)=>e.code==='STORAGE_POOL_FULL'&&e.message.includes('Atualize a página'));
+      await assert.rejects(insertStoredJob({...large,expectedUniqueCnpjs:0}),(e:any)=>e.code==='STORAGE_POOL_FULL'&&e.message.includes('único banco'));
+      assert.equal(await(await collection('lookupJobs')).countDocuments({_id:large._id}),0);
       assert.equal(await(await collection('lookupJobs')).countDocuments({_id:job._id}),0);
       assert.equal((await(await jobCollection('purchaseLines',thirdJob)).findOne(scope({_id:'third-line'})))?.totalCents,24680);
     });

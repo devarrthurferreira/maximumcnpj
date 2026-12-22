@@ -42,7 +42,9 @@ async function createLookupRecord(actor:LookupActor,input:any,mode:string,repeat
     return existing;
   };
   if(old)return sameInput(old);
-  let job:Doc={_id:id,...scope(),mode,...(repeatedFrom?{repeatedFrom}:{}),...(repeatedFrom && sourceDifalPolicy !== undefined ? {difalPolicy:parseDifalPolicy(sourceDifalPolicy),difalPolicyOrigin:'RECHECK_SOURCE'} : {}),...(isFinancialMode(mode)?{calculationVersion:PURCHASE_CALCULATION_VERSION,operationVersion:OPERATION_CATALOG_VERSION,issuerUf}:{}),...(mode===SALES_MODE?{difalVersion:DIFAL_VERSION}:mode===PURCHASE_MODE?{anticipationVersion:ANTICIPATION_VERSION}:{}),clientId:c._id,clientCode:c.code||null,clientName:c.name,fileName,expectedRows:expected,...(expectedPayloadBytes===undefined?{}:{expectedPayloadBytes}),uploaded:0,status:'UPLOADING',createdAt:new Date(),createdBy:actor._id,version:VERSION,source:SOURCE_NAME,received:0};
+  const expectedUniqueCnpjs=isFinancialMode(mode)?input.expectedUniqueCnpjs:undefined;
+  let job:Doc={_id:id,...scope(),mode,...(repeatedFrom?{repeatedFrom}:{}),...(repeatedFrom && sourceDifalPolicy !== undefined ? {difalPolicy:parseDifalPolicy(sourceDifalPolicy),difalPolicyOrigin:'RECHECK_SOURCE'} : {}),...(isFinancialMode(mode)?{calculationVersion:PURCHASE_CALCULATION_VERSION,operationVersion:OPERATION_CATALOG_VERSION,issuerUf}:{}),...(mode===SALES_MODE?{difalVersion:DIFAL_VERSION}:mode===PURCHASE_MODE?{anticipationVersion:ANTICIPATION_VERSION}:{}),clientId:c._id,clientCode:c.code||null,clientName:c.name,fileName,expectedRows:expected,...(expectedPayloadBytes===undefined?{}:{expectedPayloadBytes}),
+    ...(expectedUniqueCnpjs===undefined?{}:{expectedUniqueCnpjs}),uploaded:0,status:'UPLOADING',createdAt:new Date(),createdBy:actor._id,version:VERSION,source:SOURCE_NAME,received:0};
   try{job=await insertStoredJob(job);}catch(error:any){
     if(error.code!==11000)throw error;
     const concurrent=await jobs.findOne(scope({_id:id}));
@@ -179,7 +181,7 @@ export async function recheckLookup(actor: LookupActor, id: string, input: any =
     const expectedPayloadBytes=await recheckPayloadBytes(old,financial);
     const fresh = await createLookupRecord(actor, {importId, clientId: old.clientId,
       fileName: 'Reconsulta · ' + old.fileName.slice(0,170), expectedRows: financial ? old.expectedRows : count,
-      issuerUf: old.issuerUf,expectedPayloadBytes}, old.mode, id, sourceSummary?.difalPolicy);
+      issuerUf: old.issuerUf,expectedPayloadBytes,expectedUniqueCnpjs:count}, old.mode, id, sourceSummary?.difalPolicy);
     // A lost HTTP response must return the same job, including one already processed.
     if (['PROCESSING', 'COMPLETED'].includes(fresh.status)) return fresh;
     return withJob(fresh._id, async locked => {

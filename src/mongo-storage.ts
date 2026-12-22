@@ -2,6 +2,7 @@ import type {Collection,Db} from 'mongodb';
 import {randomUUID} from 'node:crypto';
 import {collection,database,scope,workspace,type Doc} from './store.ts';
 import {AppError,need} from './security.ts';
+import {isFinancialMode} from './purchase-domain.ts';
 import {mongoDatabase,storageConfigs,importStorageConfigs,storageStats,rolloverPercent,isAtlasConnection,isStorageQuotaError,HISTORICAL_STORAGE_SLOT,isStorageSlot,type StorageSlot,type StorageStats} from './mongo-connections.ts';
 
 export const STORAGE_VERSION='MONGODB_POOL_V1';
@@ -11,7 +12,12 @@ const indexed=new WeakMap<Db,Promise<void>>();
 let statusCache:{key:string;until:number;slots:StorageStats[]}|undefined;
 const CONTROL_ID='mongo-storage-pool-v1';
 const MIN_RESERVATION=2*1024*1024;
-const METADATA_BYTES_PER_ROW=4096;
+const LEGACY_METADATA_BYTES_PER_ROW=4096;
+// The payload covers variable-length fields. Account separately for the two
+// sets of routing/derived fields and their indexes, then for distinct lookups.
+const FINANCIAL_ROW_OVERHEAD=1792;
+const COPY_INDEX_OVERHEAD=768;
+const CNPJ_LOOKUP_OVERHEAD=4096;
 // Old API clients cannot predict UTF-8 payload sizes. Reserve for the supported
 // string limits, including two copies of a 2,000-character financial description.
 const UNMEASURED_BYTES_PER_ROW=32768;
@@ -35,11 +41,20 @@ export function jobStorageSlot(job:Record<string,unknown>):StorageSlot{
 }
 
 /** A conservative reservation includes temporary rows, their final copy, lookup states and indexes. */
-export function jobStorageReservation(expectedRows:unknown,expectedPayloadBytes?:unknown){
+export function jobStorageReservation(expectedRows:unknown,expectedPayloadBytes?:unknown,expectedUniqueCnpjs?:unknown,recheck=false){
   need(typeof expectedRows==='number'&&Number.isSafeInteger(expectedRows)&&expectedRows>0,'Quantidade de linhas inválida para reservar armazenamento.');
   if(expectedPayloadBytes!==undefined)need(typeof expectedPayloadBytes==='number'&&Number.isSafeInteger(expectedPayloadBytes)&&expectedPayloadBytes>0,'Tamanho previsto do arquivo inválido para reservar armazenamento.');
-  const amount=expectedPayloadBytes===undefined?expectedRows*UNMEASURED_BYTES_PER_ROW+MIN_RESERVATION:
-    (expectedPayloadBytes as number)*2+expectedRows*METADATA_BYTES_PER_ROW+MIN_RESERVATION;
+  if(expectedUniqueCnpjs!==undefined)need(typeof expectedUniqueCnpjs==='number'&&Number.isSafeInteger(expectedUniqueCnpjs)&&expectedUniqueCnpjs>=0&&expectedUniqueCnpjs<=expectedRows,
+    'A previsão de CNPJs distintos deve ser um inteiro entre zero e a quantidade de linhas.');
+  let amount=MIN_RESERVATION;
+  if(expectedPayloadBytes===undefined)amount+=expectedRows*UNMEASURED_BYTES_PER_ROW;
+  else if(expectedUniqueCnpjs===undefined)amount+=expectedPayloadBytes*2+expectedRows*LEGACY_METADATA_BYTES_PER_ROW;
+  else {
+    // Rechecks copy BSON measured on the server directly to the final collections.
+    // Ordinary uploads temporarily keep both lookupStage and purchaseLines.
+    amount+=recheck?expectedPayloadBytes+expectedRows*COPY_INDEX_OVERHEAD:expectedPayloadBytes*2+expectedRows*FINANCIAL_ROW_OVERHEAD;
+    amount+=expectedUniqueCnpjs*CNPJ_LOOKUP_OVERHEAD;
+  }
   need(Number.isSafeInteger(amount),'Quantidade de linhas excede o armazenamento disponível.');
   return amount;
 }
@@ -106,17 +121,23 @@ export async function storagePoolStatus(){
   return {enabled,activeSlot,usedSlots,rolloverPercent:percent,slots};
 }
 
+function reservationFor(job:Record<string,unknown>){
+  return jobStorageReservation(job.expectedRows,job.expectedPayloadBytes,
+    isFinancialMode(job.mode)?job.expectedUniqueCnpjs:undefined,Boolean(job.repeatedFrom));
+}
+
 async function pendingReservations(slot:StorageSlot){
   // Reservations belong to the whole database, including other workspaces using the same quota.
   const routes=slot===1?{$or:[{storageSlot:1},{storageSlot:{$exists:false}}]}:{storageSlot:slot};
   const rows=await(await collection('lookupJobs')).find({...routes,status:{$in:['UPLOADING','PROCESSING']}})
-    .project({expectedRows:1,expectedPayloadBytes:1,storageReservedBytes:1}).toArray();
-  return rows.reduce((sum,row)=>sum+(Number.isSafeInteger(row.storageReservedBytes)&&row.storageReservedBytes>0?row.storageReservedBytes:jobStorageReservation(row.expectedRows,row.expectedPayloadBytes)),0);
+    .project({mode:1,expectedRows:1,expectedPayloadBytes:1,expectedUniqueCnpjs:1,repeatedFrom:1,storageReservedBytes:1}).toArray();
+  return rows.reduce((sum,row)=>sum+(Number.isSafeInteger(row.storageReservedBytes)&&row.storageReservedBytes>0?row.storageReservedBytes:reservationFor(row)),0);
 }
 
 /** The single control lease serializes reservations across independent server instances. */
 export async function insertStoredJob(job:Doc):Promise<Doc>{
   need(job.workspaceId===workspace(),'Consulta não autorizada.',403,'FORBIDDEN');
+  const reservation=reservationFor(job);
   const configs=importStorageConfigs(),jobs=await collection('lookupJobs'),controls=await collection('storageControl');
   // Do not change the long-standing one-database behavior when no extra connection is enabled.
   if(configs.length===1){
@@ -139,7 +160,8 @@ export async function insertStoredJob(job:Doc):Promise<Doc>{
     if(await jobs.findOne({_id:job._id},{projection:{_id:1}})){
       throw Object.assign(new Error('Duplicate storage identity'),{code:11000});
     }
-    const reservation=jobStorageReservation(job.expectedRows,job.expectedPayloadBytes),percent=rolloverPercent();
+    const percent=rolloverPercent();
+    let largestAvailable=0;
     const prior=poolControlState(locked,configs.map(config=>config.slot));
     const unmeasured:StorageSlot[]=[];
     // Temporary copies and cancelled reservations can release space. Reuse it
@@ -151,7 +173,11 @@ export async function insertStoredJob(job:Doc):Promise<Doc>{
         continue;
       }
       const reserved=await pendingReservations(config.slot),budget=Math.floor(config.limitBytes*percent/100);
-      if(stats.usedBytes+reserved+reservation>budget)continue;
+      const available=Math.max(0,budget-stats.usedBytes-reserved);
+      if(reservation>available){
+        largestAvailable=Math.max(largestAvailable,available);
+        continue;
+      }
       const db=await mongoDatabase(config.slot);
       try{await ensureJobDataIndexes(db);}catch(error){
         // Only a new, still-empty unit may change destination after a proven quota failure.
@@ -168,7 +194,13 @@ export async function insertStoredJob(job:Doc):Promise<Doc>{
     if(unmeasured.length){
       throw new AppError(503,'STORAGE_MEASUREMENT_UNAVAILABLE',`Nenhum banco confirmou espaço suficiente para este envio. A medição de capacidade está indisponível (MongoDB ${unmeasured.join(', MongoDB ')}). Verifique a conexão e as permissões de medição e tente novamente.`);
     }
-    throw new AppError(503,'STORAGE_POOL_FULL','Os bancos configurados não têm espaço reservado suficiente para concluir esta importação. Configure o próximo MongoDB ou amplie a capacidade. O histórico existente foi preservado.');
+    const required=Math.ceil(reservation/1048576),available=Math.floor(largestAvailable/1048576);
+    const oldPreview=isFinancialMode(job.mode)&&(job.expectedPayloadBytes===undefined||job.expectedUniqueCnpjs===undefined);
+    const guidance=oldPreview?'Atualize a página e selecione novamente o arquivo para medir os bytes e os CNPJs distintos.':
+      reservation>Math.max(...configs.map(c=>Math.floor(c.limitBytes*percent/100)))
+        ?'É necessário um banco com maior capacidade útil.'
+        :'Confira as importações em andamento e o espaço livre em Armazenamento MongoDB.';
+    throw new AppError(503,'STORAGE_POOL_FULL',`Este envio exige ${required} MiB em um único banco. O maior saldo disponível é de ${available} MiB após descontar as reservas e aplicar o limite de ${percent}%. ${guidance} O histórico foi preservado.`);
   }finally{
     // Releasing a lease must not turn an acknowledged insert into an apparent failure.
     await controls.updateOne({_id:CONTROL_ID,leaseOwner:owner},{$set:{leaseOwner:'',leaseUntil:new Date(0)}}).catch(()=>{});

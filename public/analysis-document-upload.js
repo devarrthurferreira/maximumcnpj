@@ -116,7 +116,8 @@ export async function uploadFiscalDocument({file,review,type,generationId,client
       if(other?.status==='COMPLETED')assertAnalysisPurchaseCompetences(review.period,other.reportPeriod);
     }
     pending={...context,importId:active?._id||crypto.randomUUID(),fileName:active?.fileName||file.name,
-      issuerUf:normalizeUf(active?active.issuerUf:issuerUf),expectedPayloadBytes:needsRows?review.uploadBytes:undefined,rows:needsRows&&review.uploadBytes?review.rows:needsRows?review.rows.map(({difal,anticipation,...row})=>row):null,offset:0,job:active};
+      issuerUf:normalizeUf(active?active.issuerUf:issuerUf),expectedPayloadBytes:needsRows?review.uploadBytes:undefined,
+      expectedUniqueCnpjs:needsRows?(review.uniqueCnpjs??undefined):undefined,rows:needsRows&&review.uploadBytes?review.rows:needsRows?review.rows.map(({difal,anticipation,...row})=>row):null,offset:0,job:active};
     // Persist the attempt identity in UI state before the first write, including uncertain network outcomes.
     onPending(pending);
   }
@@ -127,7 +128,8 @@ export async function uploadFiscalDocument({file,review,type,generationId,client
     pending.expectedPayloadBytes??=estimatePayloadBytes(pending.rows);
     onProgress('Salvando o documento…');
     const attached=await request('/api/v4/generations/'+generationId+'/'+(type==='SALES'?'sales':'purchases'),'POST',{
-      importId:pending.importId,clientId,fileName:pending.fileName,expectedRows:pending.rows.length,expectedPayloadBytes:pending.expectedPayloadBytes,type,issuerUf:pending.issuerUf});
+      importId:pending.importId,clientId,fileName:pending.fileName,expectedRows:pending.rows.length,expectedPayloadBytes:pending.expectedPayloadBytes,
+      expectedUniqueCnpjs:pending.expectedUniqueCnpjs,type,issuerUf:pending.issuerUf});
     job=own(attached.job);pending.job=job;onPending(pending);
     if(job.status==='UPLOADING'){
       // A reselected file starts at zero so the API verifies hashes of previously saved chunks.

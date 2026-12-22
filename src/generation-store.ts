@@ -360,7 +360,7 @@ async function attachGenerationReport(actor: LookupActor, id: string, input: any
     }
     need(!company[historySlot].includes(importId) || company[slot] === importId,
       'Este identificador pertence a um relatório anterior. Inicie uma nova importação.', 409, conflict);
-    const lookupInput = {clientId, importId, fileName, expectedRows, ...(input.issuerUf !== undefined ? {issuerUf} : {}),
+    const lookupInput = {clientId, importId, fileName, expectedRows, expectedUniqueCnpjs:input.expectedUniqueCnpjs, ...(input.issuerUf !== undefined ? {issuerUf} : {}),
       ...(expectedPayloadBytes===undefined?{}:{expectedPayloadBytes})};
     let job: Doc;
     try { job = await createLookup(actor, lookupInput, mode); }
