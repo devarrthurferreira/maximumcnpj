@@ -1,3 +1,4 @@
+import {automaticFiscalRequest} from './fiscal-retry.js';
 import {addCompanyDreButton} from './company-dre.js';
 import {mountNavigation} from './navigation.js';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
@@ -48,7 +49,7 @@ async function api(url, method = 'GET', data) {
   try {
     const r = await fetch(url, {method, credentials:'same-origin', headers:method === 'GET' ? {} : {'Content-Type':'application/json'}, body:data === undefined ? undefined : JSON.stringify(data), signal:controller.signal});
     let d;
-    try { d = await r.json(); } catch { throw new Error('Resposta inesperada do servidor. Confira a implantação e tente novamente.'); }
+    try { d = await r.json(); } catch { throw Object.assign(new Error('O servidor não confirmou a resposta (HTTP '+r.status+').'),{status:r.status,code:r.ok?'RESPONSE_INVALID':undefined}); }
     if (!r.ok) {
       if (r.status === 401) throw new Error('Sua sessão expirou. Entre novamente pelo painel.');
       const failure=new Error(d.message || 'Não foi possível concluir a operação.');
@@ -421,7 +422,7 @@ async function showGuidedReview(review) {
     $('#purchase-review').innerHTML = `<div class="warning purchase-validation"><h3>Não foi possível importar este arquivo</h3><p>Nenhuma linha foi enviada. Corrija as pendências e selecione o arquivo novamente.</p>${review.errors.length ? `<ul>${review.errors.slice(0,20).map(item => `<li>Linha ${number(item.line)}: ${esc(item.message)}</li>`).join('')}</ul>${review.errors.length > 20 ? `<p>${number(review.errors.length)} pendências no total; exibindo as primeiras 20.</p>` : ''}` : '<p>O relatório não contém linhas de dados.</p>'}</div>`;
     return;
   }
-  const generation = await api('/api/v4/generations/' + encodeURIComponent(S.generation));
+  const generation = await automaticFiscalRequest(api,status)('/api/v4/generations/' + encodeURIComponent(S.generation));
   const company = generation.companies.find(item => item.clientId === S.company);
   if (!company) throw new Error('A empresa não pertence mais a esta geração. Abra o Histórico para conferir.');
   const other = sales ? company.purchase : company.sales;
@@ -429,7 +430,7 @@ async function showGuidedReview(review) {
   S.generationDetails = generation;
   setBusy(false);
   const repairs = review.repairedCount || 0;
-  $('#purchase-review').innerHTML = `${purchaseSelectionAudit(review, true)}${difalPanel(review.difal, true)}${anticipationPanel(review.anticipation, true)}${repairs ? `<p class="hint purchase-repairs">${number(repairs)} linha(s) alinhada(s) automaticamente, preservando os valores originais.</p>` : ''}<button id="purchase-confirm" class="primary" hidden>Retomar envio deste relatório</button>`;
+  $('#purchase-review').innerHTML = `${purchaseSelectionAudit(review, true)}${difalPanel(review.difal, true)}${anticipationPanel(review.anticipation, true)}${repairs ? `<p class="hint purchase-repairs">${number(repairs)} linha(s) alinhada(s) automaticamente, preservando os valores originais.</p>` : ''}<button id="purchase-confirm" class="primary" hidden>Tentar novamente</button>`;
   $('#purchase-confirm').onclick = () => upload().catch(error);
   status('Arquivo reconhecido. Importando e iniciando a consulta…');
   upload().catch(error);
@@ -441,25 +442,36 @@ async function upload() {
   if (S.resume && (S.file.name !== S.resume.fileName || S.review.rows.length !== S.resume.expectedRows)) throw new Error('Para retomar, selecione o mesmo arquivo, com o mesmo nome e número de linhas. Para substituir os dados, cancele este relatório primeiro.');
   S.pending ??= {importId:S.resume?._id || crypto.randomUUID(), clientId:S.company, fileName:S.file.name, issuerUf:S.resume ? S.resume.issuerUf : S.issuerUf, rows:S.review.rows.map(({difal,anticipation,...row}) => row), offset:0};
   const pending = S.pending, button = $('#purchase-confirm');
-  setBusy(true); button.disabled = true;
+  setBusy(true); button.disabled = true; button.hidden = true;
+  const request = automaticFiscalRequest(api, message=>status(number(pending.offset)+' de '+number(pending.rows.length)+' linhas confirmadas. '+message));
+  status('Preparando o envio de '+number(pending.rows.length)+' linhas…');
   try {
     pending.expectedPayloadBytes ??= estimatePayloadBytes(pending.rows);
-    await api(S.generation ? `/api/v4/generations/${S.generation}/${sales ? 'sales' : 'purchases'}` : path(), 'POST', {importId:pending.importId, clientId:pending.clientId, fileName:pending.fileName, expectedRows:pending.rows.length, expectedPayloadBytes:pending.expectedPayloadBytes, type:reportType, issuerUf:pending.issuerUf});
+    await request(S.generation ? `/api/v4/generations/${S.generation}/${sales ? 'sales' : 'purchases'}` : path(), 'POST', {importId:pending.importId, clientId:pending.clientId, fileName:pending.fileName, expectedRows:pending.rows.length, expectedPayloadBytes:pending.expectedPayloadBytes, type:reportType, issuerUf:pending.issuerUf});
     while (pending.offset < pending.rows.length) {
-      const d = await api(path(`/${pending.importId}/rows`), 'POST', {offset:pending.offset, rows:pending.rows.slice(pending.offset, pending.offset + 250)});
+      const d = await request(path(`/${pending.importId}/rows`), 'POST', {offset:pending.offset, rows:pending.rows.slice(pending.offset, pending.offset + 250)});
       const nextOffset = Math.min(pending.rows.length, pending.offset + 250);
-      if (d.uploaded < nextOffset) throw new Error('O envio não avançou. Clique em retomar para continuar o mesmo relatório.');
+      if (!Number.isInteger(d.uploaded) || d.uploaded < nextOffset) throw new Error('O servidor não confirmou a quantidade de linhas enviada.');
       pending.offset = nextOffset;
       status(`${number(pending.offset)} / ${number(pending.rows.length)} linhas enviadas…`);
     }
-    const uploaded=await api(path('/'+pending.importId));
-    await finalizeFinancialDocument(uploaded,{request:api,onProgress:status});
+    const uploaded=await request(path('/'+pending.importId));
+    if(uploaded?._id!==pending.importId || uploaded.clientId!==pending.clientId || uploaded.mode!==reportType+'_V1' ||
+       (S.generation && uploaded.generationId!==S.generation)) throw new Error('O relatório recebido não corresponde à empresa e ao documento selecionados.');
+    const saved=await finalizeFinancialDocument(uploaded,{request,onProgress:status});
+    if(!['PROCESSING','COMPLETED'].includes(saved.status))throw new Error('O servidor não confirmou a conclusão do envio.');
     S.pending = null; S.resume = null; setBusy(false); button.disabled = true; button.textContent = 'Relatório importado';
     status('Relatório salvo. Consultando os CNPJs únicos…');
-    await loadHistory(1); await openJob(pending.importId, true);
+    await openJob(pending.importId, true, saved);
+    if(!guided) await loadHistory(1);
   } catch (e) {
-    button.textContent = 'Retomar envio deste relatório'; button.disabled = false; button.hidden = false;
-    status('O progresso salvo será retomado. Mantenha esta página aberta para reenviar somente o que falta.');
+    button.hidden = true;
+    if (!S.pending) {
+      status('Relatório salvo. Falha ao abrir o resultado: '+e.message);
+    } else {
+      status('Envio interrompido · '+number(pending.offset)+' de '+number(pending.rows.length)+' linhas confirmadas. '+e.message);
+      button.textContent = 'Tentar novamente'; button.disabled = false; button.hidden = false;
+    }
     throw e;
   } finally { setBusy(false); }
 }
@@ -516,7 +528,7 @@ async function resumeFinalization() {
   if(S.busy||S.pending||!writable()||!isReadyToFinalize(S.job))return;
   const job=S.job;setBusy(true);clearError();
   try {
-    await finalizeFinancialDocument(job,{request:api,onProgress:message=>{status(message);if($('#purchase-finalize-status'))$('#purchase-finalize-status').textContent=message;}});
+    await finalizeFinancialDocument(job,{request:automaticFiscalRequest(api,status),onProgress:message=>{status(message);if($('#purchase-finalize-status'))$('#purchase-finalize-status').textContent=message;}});
     S.resume=null;setBusy(false);await openJob(job._id,true);
   }catch(e){error(e);}
   finally{setBusy(false);if($('#purchase-finalize'))$('#purchase-finalize').disabled=false;}
@@ -563,7 +575,7 @@ async function process(seq) {
   S.running = true; if ($('#purchase-process')) $('#purchase-process').disabled = true;
   if ($('#purchase-process-status')) $('#purchase-process-status').textContent = 'Consultando a fonte. Aguarde…';
   try {
-    const id = S.job._id, result = await api(path(`/${id}/process`), 'POST', {});
+    const id = S.job._id, result = await automaticFiscalRequest(api,message=>{const el=$('#purchase-process-status');if(el)el.textContent=message;},{active:()=>seq===S.seq&&!S.paused})(path(`/${id}/process`), 'POST', {});
     if (seq !== S.seq) return;
     // /process already returns the persisted job. Read again only for an older/incomplete response.
     const job = result?._id === id && result.clientId === S.company && result.summary && result.status
@@ -573,7 +585,7 @@ async function process(seq) {
     if (job.status === 'PROCESSING') updateProcessingCount();
     else await renderJob(seq);
     if (job.status === 'COMPLETED') { stopProcessing(); await loadHistory(1); }
-  } catch (e) { if (seq === S.seq) { stopProcessing(); error(e); } }
+  } catch (e) { if (seq === S.seq && !S.paused) { stopProcessing(); error(e); } }
   finally {
     S.running = false;
     if ($('#purchase-process')) $('#purchase-process').disabled = false;

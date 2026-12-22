@@ -27,3 +27,23 @@ test('Retry e ausência de avanço têm limites e preservam o erro real',async()
  let calls=0;await assert.rejects(finalizeFinancialDocument(job,{request:async()=>{calls++;throw Object.assign(new Error('Indisponível'),{code:'DATABASE_UNAVAILABLE',retryable:true});},wait:noWait}),/Indisponível/);assert.equal(calls,4);
  calls=0;await assert.rejects(finalizeFinancialDocument(job,{request:async()=>{calls++;return {...job,finalization:{phase:'COPY',copiedRows:1000}};},wait:noWait}),/não avançou/);assert.equal(calls,4);
 });
+
+import {automaticFiscalRequest} from '../public/fiscal-retry.js';
+test('Repete o mesmo lote após perda de resposta, bloqueio e limite temporário',async()=>{
+  const body={offset:250,rows:[{line:251}]},delays=[];
+  const errors=[new TypeError('Failed to fetch'),{code:'JOB_BUSY'},{status:429},{status:504}];
+  const send=automaticFiscalRequest(async payload=>{
+    assert.equal(payload,body);
+    if(errors.length)throw errors.shift();
+    return {uploaded:251};
+  },()=>{},{sleep:async ms=>delays.push(ms)});
+  assert.equal((await send(body)).uploaded,251);
+  assert.deepEqual(delays,[2000,4000,60000,8000]);
+});
+test('Não repete falhas de capacidade, permissão ou inconsistência',async()=>{
+  for(const failure of [{status:503,code:'STORAGE_POOL_FULL'},{status:401},{status:409,code:'UPLOAD_OFFSET'}]){
+    let calls=0;
+    await assert.rejects(automaticFiscalRequest(async()=>{calls++;throw failure},()=>{},{sleep:noWait}),e=>e===failure);
+    assert.equal(calls,1);
+  }
+});

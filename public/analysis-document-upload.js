@@ -1,3 +1,4 @@
+import {automaticFiscalRequest} from './fiscal-retry.js';
 import {assertFiscalReportSize,FISCAL_MAX_ROWS} from './domain.js?fiscal=150m500k';
 import {analysisRequest} from './analyses-api.js';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
@@ -90,7 +91,7 @@ export async function readFiscalDocument(file,{type,companyCode,issuerUf,resume=
 export async function uploadFiscalDocument({file,review,type,generationId,clientId,issuerUf,resume=null,pending=null,onPending=()=>{},onProgress=()=>{},signal}){
   checkType(type);checkSignal(signal);
   if(!UUID.test(generationId||'')||!UUID.test(clientId||''))throw new Error('Abra os documentos pelo Fiscal da empresa.');
-  const context={type,generationId,clientId},request=(path,method='GET',body)=>analysisRequest(path,{method,body,signal});
+  const context={type,generationId,clientId},request=automaticFiscalRequest((path,method='GET',body)=>analysisRequest(path,{method,body,signal}),onProgress,{signal});
   if(resume)ownedJob(resume,context);
   if(pending&&(pending.type!==type||pending.generationId!==generationId||pending.clientId!==clientId))throw new Error('Há um envio pendente de outra empresa ou documento. Retome o envio original.');
   if(pending&&resume&&pending.importId!==resume._id)throw new Error('O relatório vinculado mudou. Atualize a análise antes de continuar.');

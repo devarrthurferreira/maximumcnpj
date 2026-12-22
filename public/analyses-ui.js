@@ -4,7 +4,7 @@ import {assessAnalysisDifal,savedDifalChoice} from './analysis-difal-assessment.
 import {loadDocumentDifal} from './analysis-document-difal.js';
 import {mountNavigation} from './navigation.js';
 import {analysisRequest} from './analyses-api.js';
-import {readFiscalDocument,uploadFiscalDocument} from './analysis-document-upload.js?fiscal=150m500k';
+import {readFiscalDocument,uploadFiscalDocument} from './analysis-document-upload.js?fiscal=150m500k-r2';
 import {isReadyToFinalize} from './purchase-finalization.js';
 import {normalizeUf,isOutgoingDifalCompany} from './difal.js';
 import {defaultRegimeSelection,parseRegimeSelection,requiresSimplesReference,REGIME_SELECTION_VERSION} from './regime-selection.js';
