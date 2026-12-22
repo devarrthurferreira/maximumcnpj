@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.77.16] - 2026-12-22
+
+- O Maximum CNPJ aceita os bancos MongoDB 7, 8 e 9 após o 6. A seleção automática mantém o banco 5 reservado ao histórico e às retomadas de envios já atribuídos.
+- O painel soma a capacidade dos oito destinos de novas importações quando todos estão configurados. Relatórios PDF e CSV usam a origem de cada consulta.
+- Testes cobrem a troca de banco, a reconexão e a preservação dos dados. O teste de reconsulta compara a estimativa de DIFAL da venda sintética com a da origem, mantendo a regra de cálculo existente.
+
 ## [0.77.15] - 2026-12-18
 
 - Quando só há devoluções de vendas e a receita de mercadorias foi ajustada para zero, o simulador mantém os documentos e os créditos de compras sem criar venda fictícia. Vendas positivas sem composição e operações com UF pendente continuam bloqueadas.

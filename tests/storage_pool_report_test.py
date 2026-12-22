@@ -34,16 +34,16 @@ class StorageRouteTests(unittest.TestCase):
     def test_legacy_and_explicit_routes_are_strict(self):
         from bson.int64 import Int64
         self.assertEqual(storage.job_storage_slot({}), 1)
-        for slot in (1, 2, 3, 4, 5, 6):
+        for slot in range(1, 10):
             self.assertEqual(storage.job_storage_slot({'storageSlot': slot, 'storageVersion': storage.STORAGE_VERSION}), slot)
-        for slot in (2.0, Int64(3)):
+        for slot in (2.0, Int64(3), 7.0, Int64(9)):
             selected = storage.job_storage_slot({'storageSlot': slot, 'storageVersion': storage.STORAGE_VERSION})
             self.assertEqual(selected, int(slot))
             self.assertIs(type(selected), int)
         invalid = [{'storageSlot': 1}, {'storageVersion': storage.STORAGE_VERSION},
                    {'storageSlot': 1, 'storageVersion': 'UNKNOWN'},
                    *({'storageSlot': slot, 'storageVersion': storage.STORAGE_VERSION}
-                     for slot in (None, True, False, '2', 2.1, 0, 7))]
+                     for slot in (None, True, False, '2', 2.1, 0, '7', 8.5, 10))]
         for job in invalid:
             with self.subTest(job=job), self.assertRaises(ReportError) as caught:
                 storage.job_storage_slot(job)
@@ -72,6 +72,16 @@ class StorageRouteTests(unittest.TestCase):
             os.environ['MONGODB_DB_2'] = 'changed_destination'
             self.assertEqual(storage.slot_database(2), (4, 'changed_destination'))
             self.assertEqual(factory.call_count, 4)
+            for position, slot in enumerate((7, 8, 9), start=5):
+                uri = f'mongodb://slot{slot}.test'
+                os.environ[f'MONGODB_URI_{slot}'] = uri
+                if slot == 8:
+                    os.environ['MONGODB_DB_8'] = 'synthetic_eighth'
+                expected = (position, 'synthetic_eighth' if slot == 8 else 'synthetic_primary')
+                self.assertEqual(storage.slot_database(slot), expected)
+                self.assertEqual(storage.slot_database(slot), expected)
+                self.assertEqual(factory.call_args.args[0], uri)
+            self.assertEqual(factory.call_count, 7)
         storage.close_databases()
         for client in clients:
             client.close.assert_called_once()
@@ -80,10 +90,14 @@ class StorageRouteTests(unittest.TestCase):
         with patch.dict(os.environ, {'MONGODB_URI': 'mongodb://primary.test'}, clear=True), patch('pymongo.MongoClient') as factory:
             storage.slot_database(1)
             factory.return_value.__getitem__.assert_called_once_with('maximum_cnpj')
-            for slot in (2, 3, 4, 5, 6):
+            for slot in range(2, 10):
                 with self.subTest(slot=slot), self.assertRaises(ReportError) as caught:
                     storage.slot_database(slot)
                 self.assertEqual((caught.exception.status, caught.exception.code), (503, 'STORAGE_NOT_CONFIGURED'))
+            for slot in (True, '7', 8.5, 0, 10):
+                with self.subTest(slot=slot), self.assertRaises(ReportError) as caught:
+                    storage.slot_database(slot)
+                self.assertEqual((caught.exception.status, caught.exception.code), (409, 'STORAGE_ROUTE'))
             self.assertEqual(factory.call_count, 1)
 
     def test_primary_injection_and_deletion_guards_precede_remote_connections(self):
@@ -109,11 +123,11 @@ class StoragePoolMongoTests(unittest.TestCase):
         uri = os.environ['MONGODB_URI']
         cls.connection = MongoClient(uri, serverSelectionTimeoutMS=8000, tz_aware=True)
         prefix = 'maximum_python_storage_' + uuid.uuid4().hex
-        cls.databases = {slot: cls.connection[f'{prefix}_{slot}'] for slot in (1, 2, 3)}
+        cls.databases = {slot: cls.connection[f'{prefix}_{slot}'] for slot in (1, 2, 3, 5, 7, 8, 9)}
         cls.workspace, cls.client_id = 'synthetic-storage-reports', str(uuid.uuid4())
         cls.environment = patch.dict(os.environ, {'MONGODB_DB': cls.databases[1].name,
-            'MONGODB_URI_2': uri, 'MONGODB_DB_2': cls.databases[2].name,
-            'MONGODB_URI_3': uri, 'MONGODB_DB_3': cls.databases[3].name,
+            **{f'MONGODB_URI_{slot}': uri for slot in cls.databases if slot != 1},
+            **{f'MONGODB_DB_{slot}': db.name for slot, db in cls.databases.items() if slot != 1},
             'WORKSPACE_ID': cls.workspace, 'NODE_ENV': 'development', 'VERCEL': '0',
             'APP_ORIGIN': 'http://storage-reports.test'})
         cls.environment.start()
@@ -177,7 +191,13 @@ class StoragePoolMongoTests(unittest.TestCase):
         return job
 
     def test_legacy_and_slots_1_2_3_share_history_and_use_their_local_state_joins(self):
-        for slot, tagged in ((1, False), (1, True), (2, True), (3, True)):
+        self.check_history_and_local_joins(((1, False), (1, True), (2, True), (3, True)))
+
+    def test_historical_and_new_destinations_preserve_local_csv_and_pdf_sources(self):
+        self.check_history_and_local_joins(((5, True), (7, True), (8, True), (9, True)))
+
+    def check_history_and_local_joins(self, routes):
+        for slot, tagged in routes:
             with self.subTest(slot=slot, tagged=tagged):
                 job = self.generic_job(slot, tagged)
                 meta = metadata(self.control, get_job(self.control, job['_id'], self.workspace), self.workspace, 'ALL')
@@ -193,12 +213,14 @@ class StoragePoolMongoTests(unittest.TestCase):
                 self.assertEqual(status, 200, content)
                 self.assertTrue(content.startswith(b'%PDF'))
         history = jobs(self.control, self.workspace, self.client_id, 1)
-        self.assertEqual(history['total'], 4)
-        self.assertEqual(len(history['items']), 4)
-        for slot in (2, 3):
+        self.assertEqual(history['total'], len(routes))
+        self.assertEqual(len(history['items']), len(routes))
+        for slot, _ in routes:
+            if slot == 1:
+                continue
             self.assertEqual(self.databases[slot].lookupJobs.count_documents({}), 0)
             self.assertEqual(self.databases[slot].limits.count_documents({}), 0)
-        self.assertEqual(sum(record['count'] for record in self.control.limits.find({})), 8)
+        self.assertEqual(sum(record['count'] for record in self.control.limits.find({})), 2 * len(routes))
 
     def test_required_destination_missing_unavailable_or_empty_never_reads_primary_copy(self):
         from pymongo.errors import ServerSelectionTimeoutError

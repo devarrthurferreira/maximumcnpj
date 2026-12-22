@@ -71,3 +71,17 @@ test('dashboard after retiring the last active bank shows the new pool while awa
  assert.match(markup,/data-storage-slot="6"/);
  assert.doesNotMatch(markup,/data-storage-slot="5"/);
 });
+
+test('painel soma os oito destinos de gravação e exibe os bancos 7, 8 e 9',()=>{
+ const slots=([1,2,3,4,6,7,8,9] as const).map(slot=>slotStats(slot,100));
+ const summary=storagePoolSummary({enabled:true,activeSlot:8,usedSlots:[1,2,3,4,5,6,7,8],rolloverPercent:85,slots});
+ assert.equal(summary.configuredSlots,8);
+ assert.equal(summary.limitBytes,8000);
+ assert.equal(summary.remainingBytes,7200);
+ assert.deepEqual(summary.slots.slice(-3).map(s=>[s.slot,s.state]),[[7,'HISTORY'],[8,'ACTIVE'],[9,'RESERVE']]);
+ const markup=storageCard(summary);
+ assert.match(markup,/Banco 8 para novos lotes/);
+ assert.match(markup,/8 bancos configurados/);
+ assert.doesNotMatch(markup,/data-storage-slot="5"/);
+ for(const slot of [7,8,9])assert(markup.includes(`data-storage-slot="${slot}"`));
+});

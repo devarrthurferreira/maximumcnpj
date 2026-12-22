@@ -198,3 +198,52 @@ test('three disposable MongoDB servers: sequential capacity, restart, identity a
     for(const key of keys){if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];}
   }
 });
+
+const expandedSlots=[1,2,3,4,5,6,7,8,9] as const;
+test('novos lotes avançam do 6 até o 9 sem alterar os destinos após reconexão',{
+  skip:!enabled||!expandedSlots.slice(3).every(slot=>process.env[`MONGODB_TEST_URI_${slot}`]),timeout:120000
+},async()=>{
+  const name='maximum_expanded_'+randomUUID().replaceAll('-','');
+  const settings:Record<string,string>={WORKSPACE_ID:'expanded-pool-test',MONGODB_ROLLOVER_PERCENT:'85'};
+  for(const slot of expandedSlots){
+    const suffix=slot===1?'':`_${slot}`;
+    if(slot!==1)settings[`MONGODB_URI${suffix}`]=process.env[`MONGODB_TEST_URI${suffix}`]!;
+    settings[`MONGODB_DB${suffix}`]=name;
+    settings[`MONGODB_STORAGE_LIMIT_BYTES${suffix}`]=slot<5?'1':'100000000';
+  }
+  const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+  await closeDatabase();
+  Object.assign(process.env,settings);
+  const fresh=()=>({_id:randomUUID(),...scope(),expectedRows:1,status:'UPLOADING'});
+  try{
+    const ids=new Map<number,string>();
+    for(const slot of [6,7,8,9] as const){
+      const job=await insertStoredJob(fresh());
+      assert.equal(job.storageSlot,slot);
+      ids.set(slot,job._id);
+      await(await jobCollection('purchaseLines',job)).insertOne({_id:'same-id',...scope(),jobId:job._id,slot});
+      process.env[`MONGODB_STORAGE_LIMIT_BYTES_${slot}`]='1';
+    }
+    await assert.rejects(insertStoredJob(fresh()),(error:any)=>error.code==='STORAGE_POOL_FULL');
+    await closeDatabase();
+    const status=await storagePoolStatus();
+    assert.equal(status.activeSlot,9);
+    assert.deepEqual(status.slots.map(s=>s.slot),[1,2,3,4,6,7,8,9]);
+    assert.deepEqual((await storageDatabases({usedOnly:true})).map(s=>s.slot),[1,6,7,8,9]);
+    for(const [slot,id] of ids){
+      assert.equal((await(await jobCollection('purchaseLines',id)).findOne(scope({_id:'same-id'})))?.slot,slot);
+    }
+    delete process.env.MONGODB_URI_9;
+    await assert.rejects(storagePoolStatus(),(error:any)=>error.code==='STORAGE_NOT_CONFIGURED');
+    await assert.rejects(jobDatabase(ids.get(9)!),(error:any)=>error.code==='STORAGE_NOT_CONFIGURED');
+  }finally{
+    Object.assign(process.env,settings);
+    try{for(const slot of expandedSlots)await(await mongoDatabase(slot)).dropDatabase();}
+    finally{
+      await closeDatabase();
+      for(const [key,value] of Object.entries(previous)){
+        if(value===undefined)delete process.env[key];else process.env[key]=value;
+      }
+    }
+  }
+});

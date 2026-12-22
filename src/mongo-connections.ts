@@ -1,9 +1,12 @@
 import type {Db, MongoClient} from 'mongodb';
 import {AppError} from './security.ts';
 
-export const STORAGE_SLOTS = [1,2,3,4,5,6] as const;
+export const STORAGE_SLOTS = [1,2,3,4,5,6,7,8,9] as const;
 export const HISTORICAL_STORAGE_SLOT = 5;
 export type StorageSlot = typeof STORAGE_SLOTS[number];
+export function isStorageSlot(value:unknown):value is StorageSlot {
+  return STORAGE_SLOTS.some(slot=>slot===value);
+}
 export type StorageConfig = {slot:StorageSlot;uri:string;database:string;limitBytes:number};
 export const DEFAULT_STORAGE_LIMIT = 512 * 1024 * 1024;
 export const DEFAULT_ROLLOVER_PERCENT = 85;
@@ -35,7 +38,7 @@ export function storageConfigs(env:NodeJS.ProcessEnv=process.env):StorageConfig[
       if(port<1||port>65535)throw configError(`A conexão do MongoDB ${slot} é inválida.`);
       return `${parsed[1].replace(/\.$/,'')}:${port}`;
     });
-    if(hosts.some(host=>endpoints.has(host)))throw configError('Use clusters diferentes para os MongoDB 1 a 6. Nomes de banco diferentes no mesmo cluster não ampliam a capacidade.');
+    if(hosts.some(host=>endpoints.has(host)))throw configError('Use clusters diferentes para cada destino MongoDB. Nomes de banco diferentes no mesmo cluster não ampliam a capacidade.');
     hosts.forEach(host=>endpoints.add(host));
     const database=(env[`MONGODB_DB${suffix}`]||env.MONGODB_DB||'maximum_cnpj').trim();
     if(!database||/[\/\\. "$*<>:|?\u0000]/.test(database))throw configError(`O nome do banco MongoDB ${slot} é inválido.`);

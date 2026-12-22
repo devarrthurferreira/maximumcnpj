@@ -85,5 +85,17 @@ test('overview shows three storage banks, reserve and unavailable measurements w
  await page.setViewportSize({width:1440,height:1000});
  await page.evaluate(()=>window.scrollTo(0,0));
  if(process.env.DASHBOARD_QA_SCREENSHOTS)await page.screenshot({path:process.env.DASHBOARD_QA_SCREENSHOTS+'/pool-desktop.png',fullPage:true});
+ storage=storagePoolSummary({...pool,activeSlot:8,usedSlots:[1,2,3,4,5,6,7,8],
+  slots:[...pool.slots,stats(4,1024),stats(6,1024),stats(7,1024),stats(8,512),stats(9,0)]});
+ await page.getByRole('button',{name:'Atualizar dashboard'}).click();
+ await expect(card.locator('[data-storage-slot]')).toHaveCount(8);
+ await expect(card.locator('[data-storage-slot="5"]')).toHaveCount(0);
+ await expect(card.locator('[data-storage-slot="7"]')).toContainText('Histórico preservado');
+ await expect(card.locator('[data-storage-slot="8"]')).toContainText('Novos lotes');
+ await expect(card.locator('[data-storage-slot="9"] .dashboard-storage-slot-usage strong')).toHaveText('0 B');
+ for(const width of [1440,390,320]){
+  await page.setViewportSize({width,height:900});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ }
  expect(errors).toEqual([]);
 });

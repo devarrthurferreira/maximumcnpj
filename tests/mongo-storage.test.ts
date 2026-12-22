@@ -29,8 +29,8 @@ test('pool: incomplete configuration, duplicate clusters and unsafe limits are r
 });
 test('pool: a saved destination never silently falls back to the primary',()=>{
   assert.equal(jobStorageSlot({}),1);
-  for(const slot of [1,2,3,4,5,6])assert.equal(jobStorageSlot({storageSlot:slot,storageVersion:STORAGE_VERSION}),slot);
-  for(const data of [{storageSlot:2},{storageVersion:STORAGE_VERSION},{storageSlot:true,storageVersion:STORAGE_VERSION},{storageSlot:7,storageVersion:STORAGE_VERSION},{storageSlot:2,storageVersion:'future'}]){
+  for(const slot of [1,2,3,4,5,6,7,8,9])assert.equal(jobStorageSlot({storageSlot:slot,storageVersion:STORAGE_VERSION}),slot);
+  for(const data of [{storageSlot:2},{storageVersion:STORAGE_VERSION},{storageSlot:true,storageVersion:STORAGE_VERSION},{storageSlot:'7',storageVersion:STORAGE_VERSION},{storageSlot:8.5,storageVersion:STORAGE_VERSION},{storageSlot:10,storageVersion:STORAGE_VERSION},{storageSlot:2,storageVersion:'future'}]){
     assert.throws(()=>jobStorageSlot(data),(error:any)=>error.code==='STORAGE_ROUTE');
   }
 });
@@ -119,4 +119,23 @@ test('pool: seis clusters em sequência, com limites e nomes independentes',()=>
  }
  assert.throws(()=>storageConfigs({...env,...extra,MONGODB_URI_4:''}),/MongoDB 4/);
  assert.throws(()=>storageConfigs({...env,...extra,MONGODB_URI_6:extra.MONGODB_URI_5}),/clusters diferentes/);
+});
+
+test('pool: destinos 7 a 9 são opcionais, sequenciais e independentes do histórico no 5',()=>{
+  const base={...env,...Object.fromEntries([2,3,4,6].map(slot=>[`MONGODB_URI_${slot}`,`mongodb://mongo${slot}.test`]))};
+  const extra:NodeJS.ProcessEnv={MONGODB_DB_8:'synthetic_eighth',MONGODB_STORAGE_LIMIT_BYTES_9:'20000000'};
+  for(const slot of [7,8,9]){
+    extra[`MONGODB_URI_${slot}`]=`mongodb+srv://cluster${slot}.test/`;
+    const slots=[1,2,3,4,6,7,8,9].filter(id=>id<=slot);
+    for(const historical of ['', 'mongodb://mongo5.test']){
+      const configured={...base,...extra,MONGODB_URI_5:historical};
+      assert.deepEqual(importStorageConfigs(configured).map(c=>c.slot),slots);
+      assert.equal(storageConfigs(configured).some(c=>c.slot===5),Boolean(historical));
+    }
+    assert.throws(()=>storageConfigs({...base,...extra,[`MONGODB_URI_${slot-1}`]:''}),/Configure o MongoDB/);
+    assert.throws(()=>storageConfigs({...base,...extra,[`MONGODB_URI_${slot}`]:'mongodb://mongo6.test'}),/clusters diferentes/);
+  }
+  assert.deepEqual(importStorageConfigs({...base,...extra}).slice(-3).map(c=>[c.slot,c.database,c.limitBytes]),[
+    [7,env.MONGODB_DB,DEFAULT_STORAGE_LIMIT],[8,'synthetic_eighth',DEFAULT_STORAGE_LIMIT],[9,env.MONGODB_DB,20000000]
+  ]);
 });

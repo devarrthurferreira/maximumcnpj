@@ -1,4 +1,8 @@
-# Maximum CNPJ · v0.77.15
+# Maximum CNPJ · v0.77.16
+
+As importações agora podem usar mais três clusters MongoDB. Para expandir uma instalação já configurada até o 6, adicione `MONGODB_URI_7`, `MONGODB_URI_8` e `MONGODB_URI_9` em ordem. Cada relatório continua vinculado ao destino em que foi gravado.
+
+## v0.77.15
 
 Quando só há devoluções de vendas e a receita de mercadorias foi ajustada para zero, o simulador mantém os documentos e os créditos de compras sem criar venda fictícia. Vendas positivas sem composição e operações com UF pendente continuam bloqueadas.
 
@@ -488,13 +492,13 @@ A atualização é restrita à simulação solicitada, autenticada e permitida a
 
 Os acessos pelo histórico usam a versão capturada na época, identificada como histórica. Isso inclui o atalho **Abrir versão salva** logo após o salvamento e os registros de atividade do dashboard. O PDF sempre corresponde à versão que está aberta. O motor passa a `1.17.0-dre-sales-difal-sync`, com sua variante de competências disponíveis, e o lote de revisões a `DIFAL_DRE_SYNC_2026_10_V12`, permitindo conferir novamente versões geradas pelas regras anteriores. As análises continuam utilizando as competências disponíveis entre janeiro e setembro.
 
-## MongoDB 1 → 2 → 3 → 4 → 6 para armazenamento dos relatórios
+## MongoDB 1 → 2 → 3 → 4 → 6 → 7 → 8 → 9 para armazenamento dos relatórios
 
-Novas importações verificam os bancos **1, 2, 3, 4 e 6**, nessa ordem. O painel soma a capacidade desses destinos. O banco 5 atende apenas relatórios e envios que já receberam esse destino. O banco 6 pode ser configurado após o 4, inclusive quando o 5 nunca foi usado. As linhas temporárias, linhas financeiras, itens consultados e respectivos estados cadastrais ficam juntos no destino salvo no cabeçalho do relatório (`storageVersion: MONGODB_POOL_V1`, `storageSlot: 1|2|3|4|5|6`). Ao avançar para os bancos 2 a 6, os relatórios anteriores continuam sendo lidos pelo seu destino original. Registros antigos sem localizador permanecem no banco 1; não existe migração destrutiva nem nova consulta cadastral para habilitar o pool.
+Novas importações verificam os bancos **1, 2, 3, 4, 6, 7, 8 e 9**, nessa ordem. O painel soma a capacidade desses destinos. O banco 5 atende apenas relatórios e envios que já receberam esse destino. O banco 6 pode ser configurado após o 4, inclusive quando o 5 nunca foi usado. As linhas temporárias, linhas financeiras, itens consultados e respectivos estados cadastrais ficam juntos no destino salvo no cabeçalho do relatório (`storageVersion: MONGODB_POOL_V1`, `storageSlot: 1|2|3|4|5|6|7|8|9`). Ao avançar para os próximos bancos, os relatórios anteriores continuam sendo lidos pelo seu destino original. Registros antigos sem localizador permanecem no banco 1; não existe migração destrutiva nem nova consulta cadastral para habilitar o pool.
 
 ### Variáveis na Vercel
 
-Mantenha `MONGODB_URI` e `MONGODB_DB` como estão e cadastre, no projeto **maximumcnpj**, em **Settings → Environment Variables → Production**:
+Mantenha `MONGODB_URI` e `MONGODB_DB` como estão e cadastre, no projeto **maximumcnpj**, em **Settings → Environment Variables → Production**. Mantenha as conexões existentes e adicione apenas as que faltam.
 
 | Variável | Valor |
 |---|---|
@@ -508,24 +512,34 @@ Mantenha `MONGODB_URI` e `MONGODB_DB` como estão e cadastre, no projeto **maxim
 | `MONGODB_DB_5` | Nome do banco 5; omitido, herda `MONGODB_DB` |
 | `MONGODB_URI_6` | URI completa do cluster 6 |
 | `MONGODB_DB_6` | Nome do banco 6; omitido, herda `MONGODB_DB` |
+| `MONGODB_URI_7` | URI completa do cluster 7 |
+| `MONGODB_DB_7` | Opcional. Nome do banco no cluster 7 |
+| `MONGODB_URI_8` | URI completa do cluster 8 |
+| `MONGODB_DB_8` | Opcional. Nome do banco no cluster 8 |
+| `MONGODB_URI_9` | URI completa do cluster 9 |
+| `MONGODB_DB_9` | Opcional. Nome do banco no cluster 9 |
+
+É possível adicionar os três juntos ou um por vez, a partir do 7. O 7 requer o 6, o 8 requer o 7 e o 9 requer o 8. Se o nome for igual ao do banco principal, omita as variáveis `MONGODB_DB_7`, `MONGODB_DB_8` e `MONGODB_DB_9`. Cada destino usa `MONGODB_DB` por padrão ou `maximum_cnpj` se ele não estiver definido. Após a implantação, confira os bancos e as medições em **Armazenamento MongoDB**.
 
 As URIs são segredos de servidor. Não use prefixos públicos nem envie credenciais ao navegador. Salve as variáveis e faça **Redeploy** para aplicá-las à execução. Para testar em Preview, use credenciais e bancos próprios de teste. Não é necessário selecionar manualmente um banco ativo: a configuração de um destino adicional para novas importações habilita a escolha automática. Sem conexões adicionais, o comportamento de um banco permanece compatível.
 
-Os destinos precisam ser **clusters distintos**. Criar vários databases no mesmo cluster não aumenta sua cota; conexões com o mesmo endereço são rejeitadas, mesmo que apontem para databases diferentes. O Atlas permite normalmente um cluster Free por projeto, portanto seis Free requerem projetos distintos. [Limitações oficiais do Atlas Free](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/).
+Os destinos precisam ser **clusters distintos**. Criar vários databases no mesmo cluster não aumenta sua cota; conexões com o mesmo endereço são rejeitadas, mesmo que apontem para databases diferentes. [Limitações oficiais do Atlas Free](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/).
 
 ### Capacidade, reserva e continuidade
 
-No modo pool, cada destino assume um orçamento conservador configurável de `536870912` bytes. Use `MONGODB_STORAGE_LIMIT_BYTES`, `MONGODB_STORAGE_LIMIT_BYTES_2` até `MONGODB_STORAGE_LIMIT_BYTES_6` para informar outros orçamentos, sempre compatíveis com a capacidade real. O gatilho padrão é **85%**, ajustável por `MONGODB_ROLLOVER_PERCENT` entre 50 e 90. A seleção inclui reserva estimada para terminar o novo relatório: linhas temporárias e finais coexistem durante a conferência, além de itens, estados e índices. Reservas de importações ainda em andamento também entram na escolha; cancelá-las libera a reserva lógica. A margem e a reserva podem fazer a troca ocorrer antes dos 85%.
+No modo pool, cada destino assume um orçamento conservador configurável de `536870912` bytes. Use `MONGODB_STORAGE_LIMIT_BYTES`, `MONGODB_STORAGE_LIMIT_BYTES_2` até `MONGODB_STORAGE_LIMIT_BYTES_9` para informar outros orçamentos, sempre compatíveis com a capacidade real. O gatilho padrão é **85%**, ajustável por `MONGODB_ROLLOVER_PERCENT` entre 50 e 90. A seleção inclui reserva estimada para terminar o novo relatório: linhas temporárias e finais coexistem durante a conferência, além de itens, estados e índices. Reservas de importações ainda em andamento também entram na escolha; cancelá-las libera a reserva lógica. A margem e a reserva podem fazer a troca ocorrer antes dos 85%.
 
 O comando oficial `atlasSize` mede **dados BSON sem compressão + índices de todo o cluster**. Ao reservar espaço para um novo envio, o sistema verifica os destinos na ordem configurada. Se a capacidade de um destino Atlas estiver indisponível ou se a medição abranger apenas um database, o sistema passa ao próximo. Só grava após confirmar a capacidade do destino e descontar as reservas. Se nenhum atender ao envio, a mensagem identifica os destinos com medição pendente. Em **Saídas**, use **Tentar novamente** na mesma aba para retomar o arquivo selecionado. Um envio que já tem destino reservado continua nele. Em MongoDB local/dedicado, o fallback `dbStats` mede somente o database configurado e fica identificado como tal. O dashboard apresenta cada destino, sua ocupação, o banco ativo e as medições indisponíveis, sem publicar URIs ou credenciais. [Comando oficial atlasSize](https://www.mongodb.com/docs/atlas/free-tier-commands/).
 
 **O banco 1 continua sendo o controle central** de usuários, sessões, cadastros, análises, versões da DRE, documentos do extrato, limites, recibos de exclusão e cabeçalhos/localizadores. A expansão distribui o volume das importações de consultas, compras e vendas; não representa réplicas nem permite desligar o primário. Por isso a troca acontece preventivamente, preservando margem para salvamentos. Se o primário já estiver totalmente cheio, configurar destinos adicionais não recupera sozinho o espaço necessário ao controle: será preciso liberar capacidade de forma conferida ou ampliá-la antes de novas gravações. Não remova uma URI depois que ela receber histórico.
 
-O destino fica fixo para cada relatório, inclusive nas retomadas. Uma falha depois de parte do lote gravado não muda o proprietário nem duplica registros no próximo banco. O navegador mede o conteúdo UTF-8 de cada linha, e o servidor confere o tamanho acumulado de cada parte antes de gravar; a reserva inclui duas cópias do conteúdo e margem por linha. Clientes antigos sem essa medição recebem uma reserva conservadora pelos limites de texto suportados. A reconsulta mede os registros originais no servidor, cria uma nova versão no destino disponível e copia as linhas em partes idempotentes, mantendo a origem. Espaço liberado por finalização ou cancelamento pode atender **novas** importações, seguindo a preferência 1 → 2 → 3 → 4 → 6, sem mover dados anteriores. Se todos os destinos configurados estiverem sem orçamento, o sistema bloqueia a nova importação e conserva o histórico. Falhas reais de cota no meio de uma operação permanecem explícitas e retomáveis, sem sucesso parcial silencioso.
+O destino fica fixo para cada relatório, inclusive nas retomadas. Uma falha depois de parte do lote gravado não muda o proprietário nem duplica registros no próximo banco. O navegador mede o conteúdo UTF-8 de cada linha, e o servidor confere o tamanho acumulado de cada parte antes de gravar; a reserva inclui duas cópias do conteúdo e margem por linha. Clientes antigos sem essa medição recebem uma reserva conservadora pelos limites de texto suportados. A reconsulta mede os registros originais no servidor, cria uma nova versão no destino disponível e copia as linhas em partes idempotentes, mantendo a origem. Espaço liberado por finalização ou cancelamento pode atender **novas** importações, seguindo a preferência 1 → 2 → 3 → 4 → 6 → 7 → 8 → 9, sem mover dados anteriores. Se todos os destinos configurados estiverem sem orçamento, o sistema bloqueia a nova importação e conserva o histórico. Falhas reais de cota no meio de uma operação permanecem explícitas e retomáveis, sem sucesso parcial silencioso.
 
 Telas, totais cadastrais, contagens do dashboard, DIFAL, conciliação de receita, DRE e exportações Python resolvem cada origem pelo destino salvo. Compras e vendas da mesma análise podem estar em clusters diferentes; autenticação e exclusões continuam usando a autoridade central. Uma origem necessária indisponível gera erro explícito, em vez de receita zero, histórico truncado ou cópia desatualizada.
 
 ### Verificação do pool
+
+Com nove servidores descartáveis, informe também `MONGODB_TEST_URI_7`, `MONGODB_TEST_URI_8` e `MONGODB_TEST_URI_9` junto às conexões de teste de 1 a 6. A suíte verifica o avanço de 6 até 9, o bloqueio quando a capacidade se esgota e a leitura de cada origem após reconectar.
 
 A regressão da troca do 5 pelo 6 usa seis servidores descartáveis. Ao fornecer também `MONGODB_TEST_URI_4`, `MONGODB_TEST_URI_5` e `MONGODB_TEST_URI_6`, o teste confere o destino das novas vendas, a retomada de um envio anterior no 5 e a sequência com a conexão 5 ausente. Os demais testes do pool usam três servidores MongoDB descartáveis. `npm run test:mongo-storage` recebe o primário em `MONGODB_URI` e os outros dois em `MONGODB_TEST_URI_2` / `MONGODB_TEST_URI_3`, cria databases com UUID, habilita as novas conexões apenas no teste e as remove ao concluir. A CI mantém os testes de banco único e adiciona os fluxos de capacidade, reinício, concorrência, reconsulta, exclusão, PDF/CSV e origens distribuídas. Nenhum teste usa credenciais ou documentos reais de clientes.
 
