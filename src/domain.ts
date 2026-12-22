@@ -3,7 +3,8 @@ export const MAX_ROWS = 80_000;
 export const MAX_COLUMNS = 80;
 export const SPREADSHEET_LIMIT_MIB = 15;
 
-export const FISCAL_REPORT_LIMIT_MIB = 100;
+export const FISCAL_REPORT_LIMIT_MIB = 150;
+export const FISCAL_MAX_ROWS = 500_000;
 
 export function assertFiscalReportSize(bytes: number): void {
   assertSpreadsheetSize(bytes, FISCAL_REPORT_LIMIT_MIB);
@@ -87,7 +88,7 @@ export function csvEncode(rows: unknown[][]): string {
   return '\uFEFF' + rows.map(row => row.map(v => '"' + safeCell(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
 }
 /** Delimitador explícito ou detectado; aspas, BOM e quebras em células. */
-export function csvParse(text: string, delimiter?: string): string[][] {
+export function csvParse(text: string, delimiter?: string, maxRows = MAX_ROWS): string[][] {
   text = text.replace(/^\uFEFF/, '');
   if (!delimiter) {
     const first = text.split(/\r?\n/, 1)[0];
@@ -96,7 +97,7 @@ export function csvParse(text: string, delimiter?: string): string[][] {
   if (![';',',','\t'].includes(delimiter)) throw new Error('Separador inválido.');
   const rows: string[][] = []; let row: string[] = [], cell = '', quoted = false;
   const push = () => { row.push(cell); cell = ''; if (row.length > MAX_COLUMNS) throw new Error('Mais de 80 colunas.'); };
-  const line = () => { push(); if (row.some(v => v !== '')) rows.push(row); row = []; if (rows.length > MAX_ROWS + 21) throw new Error('Mais de 80.000 linhas de dados.'); };
+  const line = () => { push(); if (row.some(v => v !== '')) rows.push(row); row = []; if (rows.length > maxRows + 21) throw new Error(`Mais de ${maxRows.toLocaleString('pt-BR')} linhas de dados.`); };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === '"') { if (quoted && text[i+1] === '"') { cell += '"'; i++; } else if (!cell || quoted) quoted = !quoted; else cell += c; }

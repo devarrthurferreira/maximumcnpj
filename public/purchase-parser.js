@@ -1,5 +1,5 @@
 /* Browser-only preview. The API validates every value again before persistence. */
-import {csvParse, MAX_ROWS, MAX_COLUMNS, normalizeCnpj} from './domain.js';
+import {csvParse, FISCAL_MAX_ROWS, MAX_COLUMNS, normalizeCnpj} from './domain.js?fiscal=150m500k';
 import {documentKind} from './lookup-domain.js';
 import {calculateDifal, normalizeUf, salesOperation, summarizeDifal, DIFAL_VERSION, DIFAL_PREVIOUS_VERSION, isDifalVersion} from './difal.js';
 import {classifyOperationNature, normalizeOperationNature, OPERATION_CATALOG_VERSION} from './operation-catalog.js';
@@ -166,7 +166,7 @@ export function parsePurchaseMatrix(matrix, headerIndex = 0, options = {}) {
     const sourceLine = Number.isSafeInteger(options.sourceLines?.[index]) && options.sourceLines[index] > 0 ? options.sourceLines[index] : index + 1;
     let repaired = null;
     if (!raw.some(v => String(v ?? '').trim())) { ignored++; continue; }
-    if (rows.length + errors.length >= MAX_ROWS) throw new Error('O relatório aceita até 80.000 linhas de dados. Divida o arquivo.');
+    if (rows.length + errors.length >= FISCAL_MAX_ROWS) throw new Error('O relatório aceita até 500.000 linhas de dados. Divida o arquivo.');
     try {
       if (raw.length > MAX_COLUMNS) throw new Error('Máximo de 80 colunas por linha.');
       if (raw.slice(lastHeader + 1).some(value => String(value ?? '').trim())) {
@@ -231,7 +231,7 @@ export function decodePurchaseCsv(buffer, encoding = 'auto') {
   } else text = new TextDecoder(encoding).decode(buffer);
   const first = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0];
   const delimiter = [';', ',', '\t'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
-  const matrix = csvParse(text, delimiter);
+  const matrix = csvParse(text, delimiter, FISCAL_MAX_ROWS);
   return {matrix, encoding:usedEncoding, delimiter, sourceLines:csvSourceLines(text, delimiter)};
 }
 

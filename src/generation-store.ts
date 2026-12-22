@@ -4,7 +4,7 @@ import { collection, scope, audit } from './store.ts';
 import {jobDatabase} from './mongo-storage.ts';
 import type { Doc } from './store.ts';
 import { AppError, need, text, integer, escapeRegex } from './security.ts';
-import { VERSION, MAX_ROWS } from './domain.ts';
+import { VERSION, FISCAL_MAX_ROWS } from './domain.ts';
 import { write } from './lookup-db.ts';
 import type { LookupActor } from './lookup-db.ts';
 import { createLookup,validateExpectedPayloadBytes } from './lookup-jobs.ts';
@@ -340,7 +340,7 @@ async function attachGenerationReport(actor: LookupActor, id: string, input: any
   const slot = type === 'PURCHASES' ? 'purchaseJobId' : 'salesJobId';
   const historySlot = type === 'PURCHASES' ? 'purchaseJobIds' : 'salesJobIds';
   const conflict = type === 'PURCHASES' ? 'GENERATION_PURCHASE_EXISTS' : 'GENERATION_SALES_EXISTS';
-  const fileName = text(input.fileName, 200), expectedRows = integer(input.expectedRows, 1, MAX_ROWS), issuerUf = normalizeUf(input.issuerUf),
+  const fileName = text(input.fileName, 200), expectedRows = integer(input.expectedRows, 1, FISCAL_MAX_ROWS), issuerUf = normalizeUf(input.issuerUf),
     expectedPayloadBytes=validateExpectedPayloadBytes(input.expectedPayloadBytes);
   return withGeneration(id, async (generation, owner) => {
     const company = generation.companies.find((item: GenerationCompany) => item.clientId === clientId) as GenerationCompany | undefined;

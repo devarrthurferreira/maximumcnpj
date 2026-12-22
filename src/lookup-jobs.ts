@@ -9,7 +9,7 @@ import { collection, scope, audit } from './store.ts';
 import type { Doc } from './store.ts';
 import { insertStoredJob, jobCollection } from './mongo-storage.ts';
 import { need, text, integer, digest } from './security.ts';
-import { VERSION, MAX_ROWS } from './domain.ts';
+import { VERSION, MAX_ROWS, FISCAL_MAX_ROWS } from './domain.ts';
 import { LOOKUP_MODE, compactLine, SOURCE_NAME } from './lookup-domain.ts';
 import { ensureLookupIndexes, withJob, getJob, write } from './lookup-db.ts';
 import type { LookupActor } from './lookup-db.ts';
@@ -34,7 +34,7 @@ async function createLookupRecord(actor:LookupActor,input:any,mode:string,repeat
   await assertLookupNotDeleted(id);
   const c=await (await collection('clients')).findOne(scope({_id:text(input.clientId),active:true}));need(c,'Escolha uma empresa/carteira ativa.');
   const issuerUf=isFinancialMode(mode)?normalizeUf(input.issuerUf === undefined ? c.uf : input.issuerUf):'';
-  const expected=integer(input.expectedRows,1,MAX_ROWS),fileName=text(input.fileName,200),expectedPayloadBytes=validateExpectedPayloadBytes(input.expectedPayloadBytes);
+  const expected=integer(input.expectedRows,1,isFinancialMode(mode)?FISCAL_MAX_ROWS:MAX_ROWS),fileName=text(input.fileName,200),expectedPayloadBytes=validateExpectedPayloadBytes(input.expectedPayloadBytes);
   const jobs=await collection('lookupJobs'),old=await jobs.findOne(scope({_id:id}));
   const sameInput=async(existing:NonNullable<typeof old>)=>{
     if(existing.generationId)await assertGenerationNotDeleted(existing.generationId);

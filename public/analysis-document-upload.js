@@ -1,4 +1,4 @@
-import {assertFiscalReportSize} from './domain.js?fiscal=100m2';
+import {assertFiscalReportSize,FISCAL_MAX_ROWS} from './domain.js?fiscal=150m500k';
 import {analysisRequest} from './analyses-api.js';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
 import {DIFAL_VERSION,normalizeUf} from './difal.js';
@@ -26,7 +26,7 @@ function checkReview(review){
     const error=new Error(review.errors.length?`O arquivo tem ${number(review.errors.length)} pendência(s). Nenhuma linha foi enviada.\n${details}${review.errors.length>20?'\nExibindo as primeiras 20 pendências.':''}`:'O relatório não contém linhas de dados. Nenhuma linha foi enviada.');
     error.validationErrors=review.errors;error.review=review;throw error;
   }
-  if(review.rows.length>80000)throw new Error('Arquivo acima do limite de 80.000 linhas. Divida o relatório.');
+  if(review.rows.length>FISCAL_MAX_ROWS)throw new Error('Arquivo acima do limite de 500.000 linhas. Divida o relatório.');
 }
 function ownedJob(job,{type,generationId,clientId,importId}){
   if(!job||!UUID.test(job._id||'')||(importId&&job._id!==importId)||job.clientId!==clientId||job.generationId!==generationId||job.mode!==type+'_V1'){
@@ -50,15 +50,27 @@ export async function readFiscalDocument(file,{type,companyCode,issuerUf,resume=
   onProgress('Lendo e conferindo o arquivo… Relatórios grandes podem levar mais tempo para leitura e processamento.');
   const buffer=await file.arrayBuffer();checkSignal(signal);
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('/purchase-import-worker.js?fiscal=100m2');
+    const worker=new Worker('/purchase-import-worker.js?fiscal=150m500k');
     const finish=(error,review)=>{worker.terminate();signal?.removeEventListener('abort',cancel);error?reject(error):resolve(review);};
     const cancel=()=>finish(aborted());
     signal?.addEventListener('abort',cancel,{once:true});
     worker.onerror=()=>finish(new Error('Não foi possível iniciar a leitura. Selecione o arquivo novamente.'));
+    const received=[];
     worker.onmessage=({data})=>{
+      if(data.type==='rowBatch'){
+        if(data.offset!==received.length||received.length+data.batch.length>FISCAL_MAX_ROWS){
+          finish(new Error('Lote de linhas inválido. Selecione novamente o relatório.'));return;
+        }
+        for(const row of data.batch)received.push(row);
+        return;
+      }
       if(data.type==='error'){finish(new Error(data.message||'Não foi possível ler o relatório.'));return;}
       if(data.type!=='validated')return;
       try{
+        if(data.rowCount!==undefined){
+          if(received.length!==data.rowCount)throw new Error('Leitura incompleta. Selecione novamente o relatório.');
+          data.rows=received;
+        }
         checkReview(data);
         if(resume&&(file.name!==resume.fileName||data.rows.length!==resume.expectedRows))throw new Error('Para retomar, selecione o mesmo arquivo, com o mesmo nome e número de linhas. O documento já enviado será preservado.');
         onProgress(`Arquivo reconhecido · ${number(data.rows.length)} linha(s).${data.rows.length>50000?' Relatório grande: o processamento poderá demorar mais.':''}`);

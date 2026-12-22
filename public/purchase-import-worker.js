@@ -4,8 +4,9 @@ function sheetMatrix(name, preview = false) {
   const sheet = book.Sheets[name];
   if (!sheet) throw new Error('Aba não encontrada.');
   const full = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'] || 'A1');
-  if (!preview && (full.e.r >= 80022 || full.e.c >= 80)) throw new Error('Aba acima do limite de 80.000 linhas de dados ou 80 colunas.');
-  if (!preview) for (const [address, cell] of Object.entries(sheet)) {
+  if (!preview && (full.e.r >= 500022 || full.e.c >= 80)) throw new Error('Aba acima do limite de 500.000 linhas de dados ou 80 colunas.');
+  if (!preview) for (const address of Object.keys(sheet)) {
+    const cell = sheet[address];
     if (!address.startsWith('!') && cell && typeof cell === 'object' && cell.f) {
       cell.v = '[FORMULA_NAO_SUPORTADA]'; cell.t = 's'; delete cell.w;
     }
@@ -25,9 +26,9 @@ function validate(parser, data, header) {
 }
 self.onmessage = async ({data}) => {
   try {
-    const parser = await import('./purchase-parser.js');
+    const parser = await import('./purchase-parser.js?fiscal=150m500k');
     if (data.action === 'open') {
-      const D = await import('./domain.js?fiscal=100m2');
+      const D = await import('./domain.js?fiscal=150m500k');
       D.assertFiscalReportSize(data.buffer.byteLength);
       if (/\.csv$/i.test(data.name)) {
         book = null;
@@ -38,7 +39,7 @@ self.onmessage = async ({data}) => {
         csvSource = null;
         if (/\.xlsx$/i.test(data.name)) D.inspectXlsxZip(data.buffer, true);
         if (!self.XLSX) importScripts('/vendor/xlsx.full.min.js');
-        book = XLSX.read(data.buffer, {type:'array', cellFormula:true, cellDates:false, sheetRows:D.MAX_ROWS + 22});
+        book = XLSX.read(data.buffer, {type:'array', cellFormula:true, cellDates:false, sheetRows:D.FISCAL_MAX_ROWS + 22});
         if (!data.automatic) self.postMessage({type:'sheets', sheets:book.SheetNames});
       } else throw new Error('Use um arquivo CSV, XLSX ou XLS.');
       if (data.automatic) {
@@ -51,7 +52,15 @@ self.onmessage = async ({data}) => {
         if (book) matrix = sheetMatrix(selected.name);
         const review = validate(parser, data, selected.header);
         if (!review.errors.length) assertPurchaseCompany(matrix, selected.header, data.companyCode, {recoverDescriptionSeparators:!!csvSource});
-        self.postMessage({type:'validated', automatic:true, sheet:selected.name, header:selected.header, ...review});
+        book = matrix = csvSource = null;
+        // Keep each structured clone small, even for a half-million-line report.
+        const {rows, ...summary} = review;
+        for (let offset = 0; offset < rows.length; offset += 5000) {
+          const batch = rows.slice(offset, offset + 5000);
+          self.postMessage({type:'rowBatch', offset, batch});
+          rows.fill(null, offset, offset + batch.length);
+        }
+        self.postMessage({type:'validated', automatic:true, sheet:selected.name, header:selected.header, ...summary, rowCount:rows.length});
       }
     }
     if (data.action === 'sheet') {

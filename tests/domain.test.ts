@@ -56,11 +56,11 @@ test('Agrupamento gerencial tem dois grupos sem alterar a situação original',(
  assert.equal(statistics([]).reportingNonOptantsPercent,0);
 });
 
-test('Entradas e Saídas aceitam até 100 MiB e a importação geral mantém 15 MiB', () => {
+test('Entradas e Saídas aceitam até 150 MiB e a importação geral mantém 15 MiB', () => {
   const mib = 1024 * 1024;
   assert.doesNotThrow(() => assertFiscalReportSize(15 * mib + 1));
-  assert.doesNotThrow(() => assertFiscalReportSize(100 * mib));
-  assert.throws(() => assertFiscalReportSize(100 * mib + 1), /100 MiB/);
+  assert.doesNotThrow(() => assertFiscalReportSize(150 * mib));
+  assert.throws(() => assertFiscalReportSize(150 * mib + 1), /150 MiB/);
   assert.throws(() => assertSpreadsheetSize(15 * mib + 1), /15 MiB/);
 });
 
