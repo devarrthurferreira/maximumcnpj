@@ -479,3 +479,10 @@ test('prévia distingue 9005002 em célula numérica ou textual de outras saída
   assert.deepEqual(result.rows.map(r=>r.operation),['SERVICO','SERVICO','SERVICO','OUTRAS','OUTRAS']);
   assert.deepEqual(result.rows.map(r=>r.natureOperation),['SERVICO_VENDA','SERVICO_VENDA','SERVICO_VENDA','NAO_CLASSIFICADA','NAO_CLASSIFICADA']);
 });
+
+test('Uma leitura CSV mantém linhas físicas com campos multilinha e linhas vazias',()=>{
+  const csv='a;b\r\n\r\n"dois\r\ncampos";x\r\n;\nfinal;y';
+  const parsed=decodePurchaseCsv(new TextEncoder().encode(csv).buffer);
+  assert.deepEqual(parsed.sourceLines,[1,3,6]);
+  assert.equal(parsed.matrix[1][0],'dois\r\ncampos');
+});

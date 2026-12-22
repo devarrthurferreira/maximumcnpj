@@ -26,9 +26,9 @@ function validate(parser, data, header) {
 }
 self.onmessage = async ({data}) => {
   try {
-    const parser = await import('./purchase-parser.js?fiscal=150m500k');
+    const parser = await import('./purchase-parser.js?fiscal=150m500k-r3');
     if (data.action === 'open') {
-      const D = await import('./domain.js?fiscal=150m500k');
+      const D = await import('./domain.js?fiscal=150m500k-r3');
       D.assertFiscalReportSize(data.buffer.byteLength);
       if (/\.csv$/i.test(data.name)) {
         book = null;
@@ -55,12 +55,15 @@ self.onmessage = async ({data}) => {
         book = matrix = csvSource = null;
         // Keep each structured clone small, even for a half-million-line report.
         const {rows, ...summary} = review;
+        const {estimatePayloadBytes} = await import('./import-payload-size.js');
+        let uploadBytes = 0;
         for (let offset = 0; offset < rows.length; offset += 5000) {
-          const batch = rows.slice(offset, offset + 5000);
+          const batch = rows.slice(offset, offset + 5000).map(({difal,anticipation,...row})=>row);
+          uploadBytes += estimatePayloadBytes(batch);
           self.postMessage({type:'rowBatch', offset, batch});
           rows.fill(null, offset, offset + batch.length);
         }
-        self.postMessage({type:'validated', automatic:true, sheet:selected.name, header:selected.header, ...summary, rowCount:rows.length});
+        self.postMessage({type:'validated', automatic:true, sheet:selected.name, header:selected.header, ...summary, uploadBytes, rowCount:rows.length});
       }
     }
     if (data.action === 'sheet') {

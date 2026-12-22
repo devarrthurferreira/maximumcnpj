@@ -1,5 +1,5 @@
 /* Browser-only preview. The API validates every value again before persistence. */
-import {csvParse, FISCAL_MAX_ROWS, MAX_COLUMNS, normalizeCnpj} from './domain.js?fiscal=150m500k';
+import {csvParse, FISCAL_MAX_ROWS, MAX_COLUMNS, normalizeCnpj} from './domain.js?fiscal=150m500k-r3';
 import {documentKind} from './lookup-domain.js';
 import {calculateDifal, normalizeUf, salesOperation, summarizeDifal, DIFAL_VERSION, DIFAL_PREVIOUS_VERSION, isDifalVersion} from './difal.js';
 import {classifyOperationNature, normalizeOperationNature, OPERATION_CATALOG_VERSION} from './operation-catalog.js';
@@ -231,28 +231,7 @@ export function decodePurchaseCsv(buffer, encoding = 'auto') {
   } else text = new TextDecoder(encoding).decode(buffer);
   const first = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0];
   const delimiter = [';', ',', '\t'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
-  const matrix = csvParse(text, delimiter, FISCAL_MAX_ROWS);
-  return {matrix, encoding:usedEncoding, delimiter, sourceLines:csvSourceLines(text, delimiter)};
-}
-
-// Match csvParse's quote/empty-row handling, retaining physical row starts for diagnostics.
-function csvSourceLines(input, delimiter) {
-  const text = input.replace(/^\uFEFF/, ''), sourceLines = [];
-  let cell = '', quoted = false, rowHasValue = false, physicalLine = 1, rowStart = 1;
-  const finish = () => { if (rowHasValue || cell !== '') sourceLines.push(rowStart); cell = ''; rowHasValue = false; };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '\r' || (c === '\n' && text[i - 1] !== '\r')) physicalLine++;
-    if (c === '"') {
-      if (quoted && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (!cell || quoted) quoted = !quoted;
-      else cell += c;
-    } else if (c === delimiter && !quoted) { rowHasValue ||= cell !== ''; cell = ''; }
-    else if ((c === '\n' || c === '\r') && !quoted) {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      finish(); rowStart = physicalLine;
-    } else cell += c;
-  }
-  if (cell || rowHasValue) finish();
-  return sourceLines;
+  const sourceLines = [];
+  const matrix = csvParse(text, delimiter, FISCAL_MAX_ROWS, sourceLines);
+  return {matrix, encoding:usedEncoding, delimiter, sourceLines};
 }

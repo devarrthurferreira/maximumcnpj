@@ -5,7 +5,7 @@ import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalizati
 import {requiresSimplesReference} from './regime-selection.js';
 import {difalDirectionSelection} from './difal-policy.js';
 import {renderRevenueReconciliation,renderSalesAudience,renderSalesKpiCards} from './revenue-reconciliation-view.js';
-import {assertFiscalReportSize,FISCAL_REPORT_LIMIT_MIB,FISCAL_MAX_ROWS,formatCnpj,REPORTING_LABELS} from './domain.js?fiscal=150m500k';
+import {assertFiscalReportSize,FISCAL_REPORT_LIMIT_MIB,FISCAL_MAX_ROWS,formatCnpj,REPORTING_LABELS} from './domain.js?fiscal=150m500k-r3';
 import {assertMatchingPurchaseCompetences,assertAnalysisPurchaseCompetences} from './purchase-model.js';
 import {estimatePayloadBytes} from './import-payload-size.js';
 import {BRAZIL_UFS as brazilianUfs, calculateDifal, DIFAL_VERSION, DIFAL_OPT_IN_VERSION, DIFAL_CPF_CNPJ_VERSION, isDifalVersion, isOutgoingDifalCompany, isPendingDifal, normalizeUf, summarizeDifal} from './difal.js';
@@ -349,7 +349,7 @@ async function openFile() {
   $('#purchase-file-preview').innerHTML = '<p>Lendo o relatório no navegador… Relatórios grandes podem levar mais tempo para leitura e processamento.</p>'; $('#purchase-review').innerHTML = ''; status('');
   assertFiscalReportSize(file.size);
   if (guided) { setBusy(true); $('#purchase-file-label').textContent = file.name; }
-  S.worker = new Worker('/purchase-import-worker.js?fiscal=150m500k');
+  S.worker = new Worker('/purchase-import-worker.js?fiscal=150m500k-r3');
   const worker = S.worker;
   const received = [];
   function failBatch() {
@@ -390,7 +390,7 @@ async function openFile() {
         worker.terminate();
         S.worker = null;
       }
-      updateReviewEstimates(d);
+      if (!guided) updateReviewEstimates(d);
       showReview(d);
     }
   };
@@ -400,7 +400,6 @@ async function openFile() {
   worker.postMessage({action:'open', name:file.name, encoding:$('#purchase-encoding').value, buffer,...(guided ? {automatic:true,reportType,issuerUf:S.issuerUf,difalVersion:S.resume ? S.resume.difalVersion || null : DIFAL_VERSION,operationVersion:S.resume ? S.resume.operationVersion || null : OPERATION_CATALOG_VERSION,anticipationVersion:S.resume ? S.resume.anticipationVersion || null : ANTICIPATION_VERSION,companyCode:S.clients.find(c => c._id === S.company)?.code,calculationVersion:S.resume?.calculationVersion || (S.resume ? 'Q_V1' : 'NET_V2')} : {})}, [buffer]);
 }
 function showReview(review) {
-  if(sales)updateReviewEstimates(review);
   if (guided) { showGuidedReview(review).catch(e => { setBusy(false); error(e); }); return; }
   S.review = review; status('');
   const company = S.clients.find(c => c._id === S.company);
@@ -440,14 +439,14 @@ async function upload() {
   if (!S.review || S.review.errors.length || S.busy || !writable()) return;
   clearError(); stopProcessing(); S.seq++; S.rowsSeq++;
   if (S.resume && (S.file.name !== S.resume.fileName || S.review.rows.length !== S.resume.expectedRows)) throw new Error('Para retomar, selecione o mesmo arquivo, com o mesmo nome e número de linhas. Para substituir os dados, cancele este relatório primeiro.');
-  S.pending ??= {importId:S.resume?._id || crypto.randomUUID(), clientId:S.company, fileName:S.file.name, issuerUf:S.resume ? S.resume.issuerUf : S.issuerUf, rows:S.review.rows.map(({difal,anticipation,...row}) => row), offset:0};
+  S.pending ??= {importId:S.resume?._id || crypto.randomUUID(), clientId:S.company, fileName:S.file.name, issuerUf:S.resume ? S.resume.issuerUf : S.issuerUf, expectedPayloadBytes:S.review.uploadBytes, rows:guided && S.review.uploadBytes ? S.review.rows : S.review.rows.map(({difal,anticipation,...row}) => row), offset:0};
   const pending = S.pending, button = $('#purchase-confirm');
   setBusy(true); button.disabled = true; button.hidden = true;
   const request = automaticFiscalRequest(api, message=>status(number(pending.offset)+' de '+number(pending.rows.length)+' linhas confirmadas. '+message));
   status('Preparando o envio de '+number(pending.rows.length)+' linhas…');
   try {
     pending.expectedPayloadBytes ??= estimatePayloadBytes(pending.rows);
-    await request(S.generation ? `/api/v4/generations/${S.generation}/${sales ? 'sales' : 'purchases'}` : path(), 'POST', {importId:pending.importId, clientId:pending.clientId, fileName:pending.fileName, expectedRows:pending.rows.length, expectedPayloadBytes:pending.expectedPayloadBytes, type:reportType, issuerUf:pending.issuerUf});
+    const attached=await request(S.generation ? `/api/v4/generations/${S.generation}/${sales ? 'sales' : 'purchases'}` : path(), 'POST', {importId:pending.importId, clientId:pending.clientId, fileName:pending.fileName, expectedRows:pending.rows.length, expectedPayloadBytes:pending.expectedPayloadBytes, type:reportType, issuerUf:pending.issuerUf});
     while (pending.offset < pending.rows.length) {
       const d = await request(path(`/${pending.importId}/rows`), 'POST', {offset:pending.offset, rows:pending.rows.slice(pending.offset, pending.offset + 250)});
       const nextOffset = Math.min(pending.rows.length, pending.offset + 250);
@@ -455,7 +454,10 @@ async function upload() {
       pending.offset = nextOffset;
       status(`${number(pending.offset)} / ${number(pending.rows.length)} linhas enviadas…`);
     }
-    const uploaded=await request(path('/'+pending.importId));
+    const initial=attached?.job ?? attached;
+    const uploaded=initial?.status==='UPLOADING' && initial.expectedRows===pending.offset
+      ? {...initial,uploaded:pending.offset}
+      : await request(path('/'+pending.importId));
     if(uploaded?._id!==pending.importId || uploaded.clientId!==pending.clientId || uploaded.mode!==reportType+'_V1' ||
        (S.generation && uploaded.generationId!==S.generation)) throw new Error('O relatório recebido não corresponde à empresa e ao documento selecionados.');
     const saved=await finalizeFinancialDocument(uploaded,{request,onProgress:status});

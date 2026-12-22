@@ -1,5 +1,5 @@
 import {automaticFiscalRequest} from './fiscal-retry.js';
-import {assertFiscalReportSize,FISCAL_MAX_ROWS} from './domain.js?fiscal=150m500k';
+import {assertFiscalReportSize,FISCAL_MAX_ROWS} from './domain.js?fiscal=150m500k-r3';
 import {analysisRequest} from './analyses-api.js';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
 import {DIFAL_VERSION,normalizeUf} from './difal.js';
@@ -51,7 +51,7 @@ export async function readFiscalDocument(file,{type,companyCode,issuerUf,resume=
   onProgress('Lendo e conferindo o arquivo… Relatórios grandes podem levar mais tempo para leitura e processamento.');
   const buffer=await file.arrayBuffer();checkSignal(signal);
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('/purchase-import-worker.js?fiscal=150m500k');
+    const worker=new Worker('/purchase-import-worker.js?fiscal=150m500k-r3');
     const finish=(error,review)=>{worker.terminate();signal?.removeEventListener('abort',cancel);error?reject(error):resolve(review);};
     const cancel=()=>finish(aborted());
     signal?.addEventListener('abort',cancel,{once:true});
@@ -116,7 +116,7 @@ export async function uploadFiscalDocument({file,review,type,generationId,client
       if(other?.status==='COMPLETED')assertAnalysisPurchaseCompetences(review.period,other.reportPeriod);
     }
     pending={...context,importId:active?._id||crypto.randomUUID(),fileName:active?.fileName||file.name,
-      issuerUf:normalizeUf(active?active.issuerUf:issuerUf),rows:needsRows?review.rows.map(({difal,anticipation,...row})=>row):null,offset:0,job:active};
+      issuerUf:normalizeUf(active?active.issuerUf:issuerUf),expectedPayloadBytes:needsRows?review.uploadBytes:undefined,rows:needsRows&&review.uploadBytes?review.rows:needsRows?review.rows.map(({difal,anticipation,...row})=>row):null,offset:0,job:active};
     // Persist the attempt identity in UI state before the first write, including uncertain network outcomes.
     onPending(pending);
   }

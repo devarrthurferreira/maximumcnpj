@@ -88,7 +88,7 @@ export function csvEncode(rows: unknown[][]): string {
   return '\uFEFF' + rows.map(row => row.map(v => '"' + safeCell(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
 }
 /** Delimitador explícito ou detectado; aspas, BOM e quebras em células. */
-export function csvParse(text: string, delimiter?: string, maxRows = MAX_ROWS): string[][] {
+export function csvParse(text: string, delimiter?: string, maxRows = MAX_ROWS, sourceLines?: number[]): string[][] {
   text = text.replace(/^\uFEFF/, '');
   if (!delimiter) {
     const first = text.split(/\r?\n/, 1)[0];
@@ -97,9 +97,11 @@ export function csvParse(text: string, delimiter?: string, maxRows = MAX_ROWS): 
   if (![';',',','\t'].includes(delimiter)) throw new Error('Separador inválido.');
   const rows: string[][] = []; let row: string[] = [], cell = '', quoted = false;
   const push = () => { row.push(cell); cell = ''; if (row.length > MAX_COLUMNS) throw new Error('Mais de 80 colunas.'); };
-  const line = () => { push(); if (row.some(v => v !== '')) rows.push(row); row = []; if (rows.length > maxRows + 21) throw new Error(`Mais de ${maxRows.toLocaleString('pt-BR')} linhas de dados.`); };
+  let physicalLine = 1, rowStart = 1;
+  const line = () => { push(); if (row.some(v => v !== '')) { rows.push(row); sourceLines?.push(rowStart); } rowStart = physicalLine; row = []; if (rows.length > maxRows + 21) throw new Error(`Mais de ${maxRows.toLocaleString('pt-BR')} linhas de dados.`); };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
+    if (c === '\r' || (c === '\n' && text[i - 1] !== '\r')) physicalLine++;
     if (c === '"') { if (quoted && text[i+1] === '"') { cell += '"'; i++; } else if (!cell || quoted) quoted = !quoted; else cell += c; }
     else if (c === delimiter && !quoted) push();
     else if ((c === '\n' || c === '\r') && !quoted) { if (c === '\r' && text[i+1] === '\n') i++; line(); }
