@@ -5,6 +5,7 @@ import {AppError,need} from './security.ts';
 import {isFinancialMode} from './purchase-domain.ts';
 import {mongoDatabase,storageConfigs,importStorageConfigs,storageStats,rolloverPercent,isAtlasConnection,isStorageQuotaError,HISTORICAL_STORAGE_SLOT,isStorageSlot,type StorageSlot,type StorageStats} from './mongo-connections.ts';
 
+export const PACKED_FORMAT='FISCAL_DEFLATE_V1';
 export const STORAGE_VERSION='MONGODB_POOL_V1';
 export const JOB_DATA_COLLECTIONS=['lookupStage','purchaseLines','lookupItems','cnpjStates'] as const;
 const DATA_NAMES=new Set<string>(JOB_DATA_COLLECTIONS);
@@ -41,7 +42,7 @@ export function jobStorageSlot(job:Record<string,unknown>):StorageSlot{
 }
 
 /** A conservative reservation includes temporary rows, their final copy, lookup states and indexes. */
-export function jobStorageReservation(expectedRows:unknown,expectedPayloadBytes?:unknown,expectedUniqueCnpjs?:unknown,recheck=false){
+export function jobStorageReservation(expectedRows:unknown,expectedPayloadBytes?:unknown,expectedUniqueCnpjs?:unknown,recheck=false,packed=false){
   need(typeof expectedRows==='number'&&Number.isSafeInteger(expectedRows)&&expectedRows>0,'Quantidade de linhas inválida para reservar armazenamento.');
   if(expectedPayloadBytes!==undefined)need(typeof expectedPayloadBytes==='number'&&Number.isSafeInteger(expectedPayloadBytes)&&expectedPayloadBytes>0,'Tamanho previsto do arquivo inválido para reservar armazenamento.');
   if(expectedUniqueCnpjs!==undefined)need(typeof expectedUniqueCnpjs==='number'&&Number.isSafeInteger(expectedUniqueCnpjs)&&expectedUniqueCnpjs>=0&&expectedUniqueCnpjs<=expectedRows,
@@ -50,9 +51,11 @@ export function jobStorageReservation(expectedRows:unknown,expectedPayloadBytes?
   if(expectedPayloadBytes===undefined)amount+=expectedRows*UNMEASURED_BYTES_PER_ROW;
   else if(expectedUniqueCnpjs===undefined)amount+=expectedPayloadBytes*2+expectedRows*LEGACY_METADATA_BYTES_PER_ROW;
   else {
-    // Rechecks copy BSON measured on the server directly to the final collections.
-    // Ordinary uploads temporarily keep both lookupStage and purchaseLines.
-    amount+=recheck?expectedPayloadBytes+expectedRows*COPY_INDEX_OVERHEAD:expectedPayloadBytes*2+expectedRows*FINANCIAL_ROW_OVERHEAD;
+    // A compact import stores one immutable deflated copy. Budget explicitly for
+    // variable text and per-row data, then check the actual encoded size on every write.
+    if(packed)amount+=recheck?expectedPayloadBytes+expectedRows*8:Math.ceil(expectedPayloadBytes*0.35)+expectedRows*128;
+    // Legacy uploads keep both lookupStage and purchaseLines. A recheck uses the measured source BSON directly.
+    else amount+=recheck?expectedPayloadBytes+expectedRows*COPY_INDEX_OVERHEAD:expectedPayloadBytes*2+expectedRows*FINANCIAL_ROW_OVERHEAD;
     amount+=expectedUniqueCnpjs*CNPJ_LOOKUP_OVERHEAD;
   }
   need(Number.isSafeInteger(amount),'Quantidade de linhas excede o armazenamento disponível.');
@@ -123,14 +126,14 @@ export async function storagePoolStatus(){
 
 function reservationFor(job:Record<string,unknown>){
   return jobStorageReservation(job.expectedRows,job.expectedPayloadBytes,
-    isFinancialMode(job.mode)?job.expectedUniqueCnpjs:undefined,Boolean(job.repeatedFrom));
+    isFinancialMode(job.mode)?job.expectedUniqueCnpjs:undefined,Boolean(job.repeatedFrom),job.lineFormat===PACKED_FORMAT);
 }
 
 async function pendingReservations(slot:StorageSlot){
   // Reservations belong to the whole database, including other workspaces using the same quota.
   const routes=slot===1?{$or:[{storageSlot:1},{storageSlot:{$exists:false}}]}:{storageSlot:slot};
   const rows=await(await collection('lookupJobs')).find({...routes,status:{$in:['UPLOADING','PROCESSING']}})
-    .project({mode:1,expectedRows:1,expectedPayloadBytes:1,expectedUniqueCnpjs:1,repeatedFrom:1,storageReservedBytes:1}).toArray();
+    .project({mode:1,lineFormat:1,expectedRows:1,expectedPayloadBytes:1,expectedUniqueCnpjs:1,repeatedFrom:1,storageReservedBytes:1}).toArray();
   return rows.reduce((sum,row)=>sum+(Number.isSafeInteger(row.storageReservedBytes)&&row.storageReservedBytes>0?row.storageReservedBytes:reservationFor(row)),0);
 }
 
@@ -143,7 +146,8 @@ export async function insertStoredJob(job:Doc):Promise<Doc>{
   if(configs.length===1){
     const prior=await controls.findOne({_id:CONTROL_ID});
     poolControlState(prior,configs.map(config=>config.slot));
-    await jobs.insertOne(job);return job;
+    const value=job.lineFormat===PACKED_FORMAT?{...job,storageReservedBytes:reservation}:job;
+    await jobs.insertOne(value);return value;
   }
   const owner=randomUUID();
   try{await controls.updateOne({_id:CONTROL_ID},{$setOnInsert:{activeSlot:1,highestSlot:1,usedSlots:[1],leaseUntil:new Date(0),leaseOwner:''}},{upsert:true});}

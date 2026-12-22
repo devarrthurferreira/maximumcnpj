@@ -20,6 +20,14 @@ test('transporte aplica os prazos de leitura de PDF, conferência fiscal e consu
   for(const [path,method,expected] of [[reading,'POST',285000],[reading,'post',285000],[reading,'GET',55000],
     ['/api/v4/simples-documents','POST',55000],[document+'/process-urls','POST',55000],
     [document+'/status','GET',55000],['/api/v4/analyses/'+clientId+'/fiscal','PATCH',310000],
+    ['/api/v4/purchases/'+documentId+'/summary','GET',310000],
+    ['/api/v4/sales/'+documentId+'/difal-period','GET',310000],
+    ['/api/v4/sales/'+documentId+'/revenue-csv','POST',310000],
+    ['/api/v4/purchases/'+documentId+'/finalize','POST',310000],
+    ['/api/v4/purchases/'+documentId+'/rows','POST',55000],
+    ['/api/v4/generations/'+documentId+'/simulator?clientId='+clientId,'GET',310000],
+    ['/api/v4/lookups/'+documentId+'/recheck','POST',310000],
+    ['/api/reports','POST',310000],
     ['/api/v4/analyses/'+clientId+'/accounting','PATCH',55000],['/api/simples-other','POST',55000]]){
     const body=method==='GET'?undefined:{documentId};
     assert.deepEqual(await analysisRequest(path,{method,body}),{confirmed:true});
@@ -28,7 +36,7 @@ test('transporte aplica os prazos de leitura de PDF, conferência fiscal e consu
     assert.equal(calls.at(-1).options.credentials,'same-origin');
     assert.equal(calls.at(-1).options.body,body===undefined?undefined:JSON.stringify(body));
   }
-  assert.equal(calls.length,9,'O transporte não repete mutações nem consultas globalmente.');
+  assert.equal(calls.length,17,'O transporte não repete mutações nem consultas globalmente.');
 });
 
 test('falha não JSON da função mostra contexto, código seguro e nenhuma URL ou HTML',async t=>{

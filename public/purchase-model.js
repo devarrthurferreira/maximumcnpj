@@ -22,21 +22,26 @@ export function purchaseModelHeaders(rows, {type = 'PURCHASES', calculationVersi
   return matches;
 }
 
-export function assertPurchaseCompany(matrix, headerIndex, companyCode, {recoverDescriptionSeparators = false} = {}) {
-  const header = matrix[headerIndex], codeColumn = header.findIndex(value => ['codigoempresa', 'codempresa'].includes(normalized(value)));
-  if (codeColumn < 0) return;
+export function purchaseCompanyCheck(header, companyCode, {recoverDescriptionSeparators = false} = {}) {
+  const codeColumn = header.findIndex(value => ['codigoempresa', 'codempresa'].includes(normalized(value)));
+  if (codeColumn < 0) return null;
   const normalizeCode = value => String(value ?? '').trim().replace(/^0+(?=\d)/, '');
   const expected = normalizeCode(companyCode);
   if (!expected) throw new Error('A empresa selecionada não possui código para conferir este arquivo. Atualize o cadastro antes de importar. Nenhum dado foi enviado.');
   const lastHeader = header.findLastIndex(value => String(value ?? '').trim());
-  for (let index = headerIndex + 1; index < matrix.length; index++) {
-    const row = matrix[index];
-    if (!row.some(value => String(value ?? '').trim())) continue;
+  return (row, sourceLine) => {
+    if (!row.some(value => String(value ?? '').trim())) return;
     // Only called after parser validation succeeds: any extra CSV description
     // separators have already been proven safe, with the selected company anchor.
     const surplus = recoverDescriptionSeparators ? Math.max(0, row.findLastIndex(value => String(value ?? '').trim()) - lastHeader) : 0;
-    if (normalizeCode(row[codeColumn + surplus]) !== expected) throw new Error(`Linha ${index + 1}: o código da empresa no arquivo não corresponde à empresa selecionada. Nenhum dado foi enviado.`);
-  }
+    if (normalizeCode(row[codeColumn + surplus]) !== expected) throw new Error(`Linha ${sourceLine}: o código da empresa no arquivo não corresponde à empresa selecionada. Nenhum dado foi enviado.`);
+  };
+}
+
+export function assertPurchaseCompany(matrix, headerIndex, companyCode, options) {
+  const check = purchaseCompanyCheck(matrix[headerIndex], companyCode, options);
+  if (!check) return;
+  for (let index = headerIndex + 1; index < matrix.length; index++) check(matrix[index], index + 1);
 }
 
 export function uniquePurchaseModel(candidates) {

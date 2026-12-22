@@ -1,4 +1,10 @@
-# Maximum CNPJ · v0.77.17
+# Maximum CNPJ · v0.77.18
+
+As entradas e saídas aceitam **até 1.000.000 de linhas de dados por arquivo e 300 MiB**. Para volumes grandes, prefira CSV. O navegador lê os registros em sequência e mantém a seleção do arquivo e a confirmação do relatório. Em XLSX continuam valendo as verificações de expansão e a memória disponível para abrir as abas. Os limites dos demais tipos de importação permanecem iguais.
+
+Recarregue as abas abertas antes da atualização para carregar o novo leitor. Uma importação que já começou conserva seu formato e seu banco. Quando houver zero linhas confirmadas e nenhum envio iniciado, selecione o arquivo completo na página atualizada.
+
+## v0.77.17
 
 A importação de entradas e saídas agora dimensiona a reserva pelo tamanho dos dados, pela quantidade de linhas e pelos CNPJs válidos distintos. Se uma aba aberta antes desta versão bloqueou um envio com zero linhas confirmadas, recarregue a página e selecione o arquivo completo novamente. Cada lote continua em um único banco, com a mesma margem de capacidade.
 
@@ -537,13 +543,19 @@ O comando oficial `atlasSize` mede **dados BSON sem compressão + índices de to
 
 **O banco 1 continua sendo o controle central** de usuários, sessões, cadastros, análises, versões da DRE, documentos do extrato, limites, recibos de exclusão e cabeçalhos/localizadores. A expansão distribui o volume das importações de consultas, compras e vendas; não representa réplicas nem permite desligar o primário. Por isso a troca acontece preventivamente, preservando margem para salvamentos. Se o primário já estiver totalmente cheio, configurar destinos adicionais não recupera sozinho o espaço necessário ao controle: será preciso liberar capacidade de forma conferida ou ampliá-la antes de novas gravações. Não remova uma URI depois que ela receber histórico.
 
-O destino fica fixo para cada relatório, inclusive nas retomadas. Uma falha depois de parte do lote gravado não muda o proprietário nem duplica registros no próximo banco. Nas entradas e saídas, o navegador mede o conteúdo em UTF-8 e conta os CNPJs válidos distintos. A reserva inclui 2 MiB fixos, duas cópias do conteúdo, 1.792 bytes por linha para metadados e índices e 4.096 bytes por CNPJ distinto. O servidor confere os bytes acumulados a cada parte e valida os CNPJs antes de consolidar. Clientes antigos sem as medições completas mantêm a reserva conservadora. A leitura de relatórios financeiros aceita até 500.000 linhas, sujeita à capacidade do destino.
+O destino fica fixo para cada relatório, inclusive nas retomadas. O navegador mede o conteúdo em UTF-8 e conta os CNPJs válidos distintos. O servidor valida os registros antes de persistir e confere a contagem ao finalizar. Clientes antigos sem as medições completas mantêm a reserva conservadora.
+
+Nos novos envios medidos a partir de 125.000 linhas, a API armazena uma única cópia em blocos compactados no formato `FISCAL_DEFLATE_V1`. Cada parte tem até 2.000 linhas e o navegador limita o corpo a 2,5 MiB. A coleção `purchaseLines` conserva a primeira posição, a contagem, um resumo SHA-256 e o conteúdo normalizado. O servidor verifica a sequência e a integridade antes de liberar totais, páginas, CSV, reconsultas e PDFs. Uma parte repetida com conteúdo diferente é recusada. O cancelamento de um envio incompleto libera os blocos desse envio.
+
+A reserva dos blocos considera 2 MiB fixos, 35% do conteúdo medido, 128 bytes por linha e 4.096 bytes por CNPJ distinto. A cada gravação, a API verifica o tamanho compactado com margem para os índices. Nos envios medidos menores, a reserva inclui 2 MiB fixos, duas cópias do conteúdo, 1.792 bytes por linha e 4.096 bytes por CNPJ distinto. A quantidade de linhas é um limite de leitura. O espaço livre em um único destino, o tamanho dos textos e a quantidade de CNPJs distintos também limitam cada importação.
 
 A reconsulta mede os registros originais no servidor, cria uma nova versão no destino disponível e copia as linhas em partes idempotentes, mantendo a origem. Espaço liberado por finalização ou cancelamento pode atender **novas** importações, seguindo a preferência 1 → 2 → 3 → 4 → 6 → 7 → 8 → 9, sem mover dados anteriores. Se todos os destinos configurados estiverem sem orçamento, o sistema bloqueia a nova importação e conserva o histórico. Falhas reais de cota no meio de uma operação permanecem explícitas e retomáveis, sem sucesso parcial silencioso.
 
 Telas, totais cadastrais, contagens do dashboard, DIFAL, conciliação de receita, DRE e exportações Python resolvem cada origem pelo destino salvo. Compras e vendas da mesma análise podem estar em clusters diferentes; autenticação e exclusões continuam usando a autoridade central. Uma origem necessária indisponível gera erro explícito, em vez de receita zero, histórico truncado ou cópia desatualizada.
 
 ### Verificação do pool
+
+Com os servidores descartáveis de 1 a 7, execute `RUN_MILLION_STORAGE_TEST=1 npm run test:mongo-storage` para validar 1.000.000 de saídas sintéticas, incluindo reconexão, seleção do banco 7, totais, última parte do CSV e recusa de um bloco danificado. Para validar os dois PDFs em volume máximo, use `RUN_LARGE_STORAGE_TEST=1 python -m unittest discover -s tests -p 'purchases_report_test.py'`.
 
 Para reproduzir uma importação de 120.677 saídas sintéticas, use `RUN_LARGE_STORAGE_TEST=1 npm run test:mongo-storage` com os servidores descartáveis de 1 a 7. O teste interrompe a conexão, repete uma parte já recebida e verifica a quantidade de linhas e o total em centavos no banco 7.
 

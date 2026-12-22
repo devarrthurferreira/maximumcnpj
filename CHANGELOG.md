@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## [0.77.18] - 2026-12-22
+
+- Entradas e saídas aceitam até 1.000.000 de linhas e 300 MiB. O leitor percorre os registros do CSV de forma incremental e envia os dados validados em partes.
+- Novos lotes medidos a partir de 125.000 linhas usam blocos compactados com verificação de ordem, tamanho, integridade e totais. Envios antigos continuam com o formato e o banco de origem.
+- Consultas, DRE, reconsulta, paginação e exportações leem os blocos. O PDF valida um bloco por vez. A API e os relatórios têm até 300 segundos para processar cada requisição.
+
 ## [0.77.17] - 2026-12-22
 
 - A reserva para entradas e saídas considera o tamanho medido e cobra uma única vez o espaço de consulta de cada CNPJ válido distinto. O servidor confere a contagem ao finalizar e preserva o destino dos envios em andamento.

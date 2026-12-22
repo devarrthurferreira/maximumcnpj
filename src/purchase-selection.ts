@@ -31,6 +31,7 @@ export function selectPurchaseLine(row: SelectionRow, available = true) {
 export function summarizePurchaseSelection(rows: SelectionRow[], options: {
   origin?: Exclude<PurchaseSelectionOrigin, 'UNAVAILABLE'>;
   includeGroups?: boolean;
+  statusFor?:(cnpj:string)=>string|undefined;
   calculationVersion?: 'NET_V2' | 'Q_V1';
 } = {}) {
   const reportTotalCents = rows.reduce((sum, row) => add(sum, row.totalCents), 0);
@@ -56,8 +57,8 @@ export function summarizePurchaseSelection(rows: SelectionRow[], options: {
     const normalized = normalizeCnpj(row.document), kind = documentKind(row.document);
     const document = String(row.document ?? '').trim().replace(/[.\/\-\s]/g, '').toUpperCase();
     const identity = normalized.valid ? normalized.cnpj : document ? `NON_CNPJ:${kind}:${document}` : `MISSING:${index}`;
-    if (options.includeGroups && normalized.valid && !STATUSES.includes(row.status)) throw new Error('Situação de origem ausente na seleção de compras.');
-    const status = normalized.valid && options.includeGroups ? row.status : null;
+    const status = normalized.valid && options.includeGroups ? (options.statusFor ? options.statusFor(normalized.cnpj) : row.status) : null;
+    if (options.includeGroups && normalized.valid && !STATUSES.includes(status)) throw new Error('Situação de origem ausente na seleção de compras.');
     const group = documents.get(identity) || { valid: normalized.valid, documentKind: kind, status, lines: 0, totalCents: 0 };
     if (group.status !== status) throw new Error('Situação divergente para o mesmo CNPJ na seleção de compras.');
     group.lines++; group.totalCents = add(group.totalCents, row.totalCents); documents.set(identity, group);

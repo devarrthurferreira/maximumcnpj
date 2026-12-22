@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {uploadFiscalDocument} from '../public/analysis-document-upload.js';
-import {estimatePayloadBytes} from '../public/import-payload-size.js';
+import {estimatePayloadBytes,nextFiscalOffset} from '../public/import-payload-size.js';
 
 test('Medição do payload conta JSON ASCII e um byte por linha', () => {
   assert.equal(estimatePayloadBytes([{a:1}]), 8);
@@ -70,4 +70,21 @@ test('análise mantém contagem única, bytes e identidade do envio ao repetir a
     assert.equal(pending.rows,rows);
     assert.equal(pending.offset,0);
   }
+});
+
+test('partes compactadas respeitam os limites de linhas e bytes em UTF-8 e retomam no mesmo ponto',()=>{
+  const packed={lineFormat:'FISCAL_DEFLATE_V1'},rows=Array(4010).fill({description:'teste'});
+  assert.equal(nextFiscalOffset(rows,0,packed),2000);
+  assert.equal(nextFiscalOffset(rows,4000,packed),4010);
+  assert.equal(nextFiscalOffset(rows,0,{}),250);
+  const unicode=Array(2501).fill({description:'漢'.repeat(2000)});
+  let offset=0;
+  while(offset<unicode.length){
+    const next=nextFiscalOffset(unicode,offset,packed);
+    assert.equal(next,nextFiscalOffset(unicode,offset,packed));
+    assert(next>offset&&next-offset<2000);
+    assert(Buffer.byteLength(JSON.stringify({offset,rows:unicode.slice(offset,next)}))<=2.5*1024*1024);
+    offset=next;
+  }
+  assert.equal(offset,unicode.length);
 });

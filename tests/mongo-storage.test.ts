@@ -155,3 +155,13 @@ test('120.677 linhas medidas cabem em 512 MiB sem sacrificar a margem, incluindo
     assert.throws(()=>jobStorageReservation(rows,bytes,value),(e:any)=>e.code==='VALIDATION');
   }
 });
+
+test('reserva compacta mede o conteúdo e a quantidade de CNPJs do milhão de linhas',()=>{
+  const capacity=Math.floor(DEFAULT_STORAGE_LIMIT*.85),bytes=407000004;
+  const amount=jobStorageReservation(1_000_000,bytes,1,false,true);
+  assert(amount<capacity&&amount>0);
+  assert(jobStorageReservation(1_000_000,bytes,100000,false,true)>capacity);
+  assert(jobStorageReservation(1_000_000,bytes,1)>capacity);
+  assert(jobStorageReservation(1_000_000,bytes,1,true,true)>bytes);
+  assert.throws(()=>jobStorageReservation(1_000_000,bytes,1_000_001,false,true));
+});

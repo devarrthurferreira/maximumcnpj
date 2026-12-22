@@ -364,3 +364,129 @@ test('120.677 saídas chegam ao banco 7, retomam sem duplicar e fecham com o úl
     }
   }
 });
+
+test('1.000.000 saídas no banco 7 preservam ordem, retomada, CNPJ e centavos',{
+  skip:process.env.RUN_MILLION_STORAGE_TEST!=='1'||!enabled||![4,6,7].every(i=>process.env[`MONGODB_TEST_URI_${i}`]),
+  timeout:600000
+},async t=>{
+  const prefix='maximum_scale_'+randomUUID().replaceAll('-','');
+  const settings:Record<string,string>={WORKSPACE_ID:'synthetic-large',MONGODB_ROLLOVER_PERCENT:'85'};
+  for(const slot of [1,2,3,4,5,6,7,8,9]){
+    const suffix=slot===1?'':`_${slot}`;
+    if(slot!==1)settings['MONGODB_URI'+suffix]=[5,8,9].includes(slot)?'':process.env['MONGODB_TEST_URI'+suffix]!;
+    settings['MONGODB_DB'+suffix]=prefix+'_'+slot;
+    settings['MONGODB_STORAGE_LIMIT_BYTES'+suffix]=slot===7?String(512*1024*1024):'1';
+  }
+  const before=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+  await closeDatabase();resetLookupIndexes();Object.assign(process.env,settings);
+  try{
+    const clientId=(await importCatalog(actor,[{code:'9001',name:'Empresa sintética',uf:'MG'}])).items[0].id;
+    const generation=await createGeneration(actor,{generationId:randomUUID(),clientIds:[clientId]});
+    const count=1_000_000,normal={...financialRow(0,'12345678900'),rawNatureCode:'5102.001',documentSpecies:'NFE',
+      operation:'VENDA',balanceCents:10000,natureOperation:'VENDA',operationVersion:'SYNTHETIC'};
+    const last={...normal,document:cnpj,name:'Cliente sintético final',totalCents:10001,grossCents:10001,balanceCents:10001,serviceDate:'2026-09-30'};
+    const expectedPayloadBytes=(count-1)*payloadBytes([normal])+payloadBytes([last]);
+    const input={clientId,importId:randomUUID(),fileName:'sintetico.csv',issuerUf:'MG',expectedRows:count,expectedPayloadBytes,expectedUniqueCnpjs:1};
+    await assert.rejects(attachGenerationSale(actor,generation._id,{...input,expectedRows:count+1}),(e:any)=>e.code==='VALIDATION');
+    const {job}=await attachGenerationSale(actor,generation._id,input);
+    assert.equal(job.storageSlot,7);assert.equal(job.lineFormat,'FISCAL_DEFLATE_V1');
+    assert(job.storageReservedBytes<=Math.floor(512*1024*1024*.85));
+    for(let offset=0;offset<count;offset+=2000){
+      const rows=Array(2000).fill(normal);
+      if(offset+2000===count)rows[1999]=last;
+      const part={offset,rows};
+      assert.equal((await uploadLookup(actor,job._id,part)).uploaded,offset+2000);
+      if(offset===500000){
+        await closeDatabase();resetLookupIndexes();
+        assert.equal((await attachGenerationSale(actor,generation._id,input)).job.storageSlot,7);
+        assert.equal((await uploadLookup(actor,job._id,part)).uploaded,offset+2000);
+        await assert.rejects(uploadLookup(actor,job._id,{offset,rows:[last]}),/outros dados/);
+      }
+    }
+    const saved=await getJob(job._id);
+    assert.equal(saved.packedChunks,500);assert.equal(saved.uploaded,count);
+    const lines=await jobCollection('purchaseLines',job);
+    assert.equal(await lines.countDocuments(scope({jobId:job._id})),500);
+    assert.equal(await (await jobCollection('lookupStage',job)).countDocuments(scope({jobId:job._id})),0);
+    const stats=await(await jobDatabase(job)).command({dbStats:1,scale:1});
+    t.diagnostic('reserva='+job.storageReservedBytes+' BSON e índices='+(stats.dataSize+stats.indexSize));
+    assert(stats.dataSize+stats.indexSize<job.storageReservedBytes);
+    const result=await finalizeLookup(actor,job._id);
+    assert.equal(result.status,'PROCESSING');assert.equal(result.summary.lines,count);assert.equal(result.summary.unique,1);
+    assert.equal(result.purchaseInput.totalCents,count*10000+1);
+    await processLookup(actor,job._id,provider(()=>true));
+    const summary=await purchaseSummary(job._id,true,SALES_MODE);
+    assert.equal(summary.totals.lines,count);assert.equal(summary.totals.totalCents,count*10000+1);
+    assert.equal(summary.totals.cnpjCents,10001);
+    const end=await purchaseExport(job._id,'ALL',500,SALES_MODE);
+    assert.equal(end.total,count);assert.match(end.content,/Cliente sintético final/);
+    t.diagnostic('RSS máximo em KiB='+process.resourceUsage().maxRSS);
+    await lines.updateOne(scope({jobId:job._id,index:0}),{$set:{hash:'corrompido'}});
+    await assert.rejects(purchaseSummary(job._id,true,SALES_MODE),(e:any)=>e.code==='RESULT_COUNT');
+  }finally{
+    try{for(const {db} of await storageDatabases()){
+      assert(db.databaseName.startsWith(prefix+'_'));await db.dropDatabase();
+    }}finally{
+      await closeDatabase();resetLookupIndexes();
+      for(const [key,value] of Object.entries(before)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+    }
+  }
+});
+
+test('compras compactadas preservam o grupo, a seleção e a reconsulta em outro banco',{
+  skip:!enabled,timeout:180000
+},async()=>{
+  const prefix='packed_purchases_'+randomUUID().replaceAll('-','');
+  const settings:Record<string,string>={WORKSPACE_ID:'packed-purchases',MONGODB_ROLLOVER_PERCENT:'85'};
+  for(const slot of [1,2,3,4,5,6,7,8,9]){
+    const suffix=slot===1?'':'_'+slot;
+    if(slot!==1)settings['MONGODB_URI'+suffix]=slot<=3?process.env['MONGODB_TEST_URI'+suffix]!:'';
+    settings['MONGODB_DB'+suffix]=prefix+'_'+slot;
+    settings['MONGODB_STORAGE_LIMIT_BYTES'+suffix]=slot===1?'1':'100000000';
+  }
+  const previous=Object.fromEntries(Object.keys(settings).map(key=>[key,process.env[key]]));
+  await closeDatabase();resetLookupIndexes();Object.assign(process.env,settings);
+  try{
+    const clientId=(await importCatalog(actor,[{code:'9002',name:'Comprador sintético',uf:'MG'}])).items[0].id;
+    const count=125001,normal=financialRow(0,cnpj,'2102'),last=financialRow(1,cnpj,'1202');
+    const input={clientId,importId:randomUUID(),fileName:'compras.csv',issuerUf:'MG',expectedRows:count,
+      expectedPayloadBytes:(count-1)*payloadBytes([normal])+payloadBytes([last]),expectedUniqueCnpjs:1};
+    const original=await createLookup(actor,input,'PURCHASES_V1');
+    assert.equal(original.storageSlot,2);assert.equal(original.lineFormat,'FISCAL_DEFLATE_V1');
+    const id=original._id;
+    for(let offset=0;offset<count;offset+=2000){
+      const rows=Array(Math.min(count-offset,2000)).fill(normal);
+      if(offset+rows.length===count)rows[rows.length-1]=last;
+      await uploadLookup(actor,id,{offset,rows});
+    }
+    await finalizeLookup(actor,id);await processLookup(actor,id,provider(()=>true));
+    const grouped=await purchaseRows(id,'OPTANTE',1);
+    assert.equal(grouped.total,1);assert.equal(grouped.items[0].occurrences,count);
+    assert.equal(grouped.items[0].consideredCents,(count-1)*10000);
+    assert.equal(grouped.items[0].selectedLines,count-1);
+    assert.equal(grouped.items[0].purchaseSelection.reason,'MIXED_OPERATIONS');
+    process.env.MONGODB_STORAGE_LIMIT_BYTES_2='1';
+    const importId=randomUUID();
+    const copy=await recheckLookup(actor,id,{importId});
+    assert.equal(copy.storageSlot,3);assert.equal(copy.uploaded,count);assert.equal(copy.packedChunks,63);
+    assert.equal((await recheckLookup(actor,id,{importId}))._id,copy._id);
+    await processLookup(actor,copy._id,provider(()=>false));
+    const summary=await purchaseSummary(copy._id);
+    assert.equal(summary.totals.totalCents,count*10000+1);
+    assert.equal(summary.purchaseSelection?.totals?.lines,count-1);
+    assert.equal(summary.groups.find(g=>g.status==='NAO_OPTANTE')?.count,1);
+    const pending=await createLookup(actor,{...input,importId:randomUUID()},'PURCHASES_V1');
+    await uploadLookup(actor,pending._id,{offset:0,rows:[normal]});
+    await cancelLookup(actor,pending._id);
+    const lines=await jobCollection('purchaseLines',pending);
+    assert.equal(await lines.countDocuments(scope({jobId:pending._id})),0);
+    assert.equal(await lines.countDocuments(scope({jobId:copy._id})),63);
+  }finally{
+    try{for(const {db} of await storageDatabases()){
+      assert(db.databaseName.startsWith(prefix+'_'));await db.dropDatabase();
+    }}finally{
+      await closeDatabase();resetLookupIndexes();
+      for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+    }
+  }
+});

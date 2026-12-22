@@ -7,8 +7,8 @@ const config = JSON.parse(read('vercel.json'));
 const pkg = JSON.parse(read('package.json'));
 test('OCR recebe orçamento próprio sem ampliar as demais funções',()=>{
  assert.equal(config.functions['api/simples.py'].maxDuration,300);
- assert.equal(config.functions['api/index.ts'].maxDuration,60);
- assert.equal(config.functions['api/reports.py'].maxDuration,60);
+ assert.equal(config.functions['api/index.ts'].maxDuration,300);
+ assert.equal(config.functions['api/reports.py'].maxDuration,300);
  assert.match(read('api/simples.py'),/convert_statement_pdf\(content, section_only=True, timeout_seconds=180\)/);
 });
 test('Vercel usa Other e saída estática',()=>{assert.equal(config.framework,null);assert.equal(config.outputDirectory,'public');assert.equal(config.buildCommand,'npm run build');assert.equal(pkg.engines.node,'>=22.16.0 <23');assert.equal(config.builds,undefined);});

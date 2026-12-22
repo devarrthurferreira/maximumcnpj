@@ -1,3 +1,4 @@
+import {requestTimeoutMs} from './dre-request-timing.js?fiscal=0.77.18-1m';
 import {formatCnpj} from './domain.js';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const number = value => Number(value || 0).toLocaleString('pt-BR');
@@ -99,9 +100,10 @@ async function recheck() {
   }
   const clearId = () => { recheckIds.delete(id); try { sessionStorage.removeItem(storageKey); } catch {} };
   rechecking = true; button.disabled = true; panel.querySelector('[data-recheck-error]').textContent = '';
-  const abort = new AbortController(), timeout = setTimeout(() => abort.abort(), 55000);
+  const path = `/api/v4/lookups/${id}/recheck`;
+  const abort = new AbortController(), timeout = setTimeout(() => abort.abort(), requestTimeoutMs(path,'POST'));
   try {
-    const response = await fetch(`/api/v4/lookups/${id}/recheck`, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({importId}), signal:abort.signal});
+    const response = await fetch(path, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({importId}), signal:abort.signal});
     if ([400,401,403,404,422].includes(response.status)) clearId();
     const result = await response.json();
     if (!response.ok && ['RECHECK_CANCELLED','LOOKUP_EXISTS'].includes(result.code)) clearId();

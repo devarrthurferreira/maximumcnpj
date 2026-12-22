@@ -43,7 +43,8 @@ function canonicalFiscalDate(value: unknown) {
 }
 export function reportPeriod(values: unknown[]): ReportPeriod {
   need(values.length > 0, 'O relatório não possui datas na coluna H.');
-  const dates = values.map(canonicalFiscalDate).sort();
+  // The period only depends on distinct dates, even for million-line statements.
+  const dates = Array.from(new Set(values), canonicalFiscalDate).sort();
   const startDate = dates[0], endDate = dates[dates.length - 1], [sy, sm] = startDate.split('-').map(Number), [ey, em] = endDate.split('-').map(Number);
   const months = (ey - sy) * 12 + em - sm + 1;
   need(months >= 1 && months <= 12, `O relatório cobre ${months} meses pela coluna H. Use um período entre 1 e 12 meses.`);

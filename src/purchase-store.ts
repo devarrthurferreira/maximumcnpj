@@ -11,6 +11,8 @@ import { PURCHASE_SELECTION_VERSION, selectPurchaseLine, summarizePurchaseSelect
 import { normalizeCnpj, safeCell } from './domain.ts';
 import { documentKind } from './lookup-domain.ts';
 import { collection, scope, audit } from './store.ts';
+import {PACKED_FORMAT,packedGroups,packedOperations,readPackedRows} from './packed-lines.ts';
+import {packedPage} from './packed-page.ts';
 import { jobCollection } from './mongo-storage.ts';
 import type { Doc } from './store.ts';
 import { getJob } from './lookup-db.ts';
@@ -65,6 +67,15 @@ function validateOperationSnapshot(job: Doc, rows: Record<string,any>[], allowMi
     (row.documentSpecies===undefined||typeof row.documentSpecies==='string'&&row.documentSpecies.length<=80&&row.documentSpecies===row.documentSpecies.trim()),
   'Natureza ou classificação divergente do snapshot. Emissão bloqueada.',409,'OPERATION_SNAPSHOT');
 }
+// Pass only the fields needed by the tax calculators. A second million-row
+// array of object spreads would exhaust the function before reconciliation.
+function taxInput(row:Record<string,any>,derive=false){
+  return {totalCents:row.totalCents,natureCode:row.natureCode,description:row.description,
+    operation:derive?undefined:row.operation,document:row.document,recipientUf:row.recipientUf,documentSpecies:row.documentSpecies};
+}
+function* taxInputs(rows:Record<string,any>[],derive=false){
+  for(const row of rows)yield taxInput(row,derive);
+}
 /** Recompute from source fields and compare every persisted estimate before exposing it. */
 async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false,sourceRows?:Record<string,any>[],resolvedClientCode?:unknown):Promise<{difal:DifalSummary|null;difalOrigin:DifalOrigin;anticipation:AnticipationSummary|null;anticipationOrigin:AnticipationOrigin}> {
   need(job.operationVersion===undefined||job.operationVersion===OPERATION_CATALOG_VERSION,
@@ -86,13 +97,13 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
     'Linhas ou UF do estabelecimento divergentes do snapshot. Emissão bloqueada.',409,salesTax?'DIFAL_SNAPSHOT':'ANTICIPATION_SNAPSHOT');
   for(const row of rows){
     if(salesTax){
-      const expected=calculateDifal({...row,totalCents:row.totalCents,issuerUf:job.issuerUf},job.difalVersion);
+      const expected=calculateDifal({...taxInput(row),issuerUf:job.issuerUf},job.difalVersion);
       need(row.operation===salesOperation(importedNature(row),row.description,true,job.difalVersion)&&typeof row.recipientUf==='string'&&row.recipientUf===normalizeUf(row.recipientUf)&&row.difal&&
         Object.entries(expected).every(([field,value])=>row.difal[field]===value),
       'DIFAL divergente dos dados da venda. Emissão bloqueada.',409,'DIFAL_SNAPSHOT');
     }
     if(purchaseTax){
-      const expected=calculateAnticipation({...row,totalCents:row.totalCents,issuerUf:job.issuerUf},job.anticipationVersion);
+      const expected=calculateAnticipation({...taxInput(row),issuerUf:job.issuerUf},job.anticipationVersion);
       need(typeof row.recipientUf==='string'&&row.recipientUf===normalizeUf(row.recipientUf)&&row.anticipation&&
         Object.entries(expected).every(([field,value])=>row.anticipation[field]===value),
       'Antecipação de ICMS divergente dos dados da compra. Emissão bloqueada.',409,'ANTICIPATION_SNAPSHOT');
@@ -107,8 +118,8 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
     (job.issuerUf===undefined||typeof job.issuerUf==='string'&&job.issuerUf===normalizeUf(job.issuerUf))&&
     rows.every(row=>typeof row.natureCode==='string'&&/^\d{4}$/.test(row.natureCode)&&
       typeof row.recipientUf==='string'&&row.recipientUf===normalizeUf(row.recipientUf));
-  const historicalDifal=salesTax?summarizeDifal(rows.map(row=>({...row,totalCents:row.totalCents})),job.issuerUf,job.difalVersion):null;
-  const historicalAnticipation=purchaseTax?summarizeAnticipation(rows.map(row=>({...row,totalCents:row.totalCents})),job.issuerUf,job.anticipationVersion):null;
+  const historicalDifal=salesTax?summarizeDifal(taxInputs(rows),job.issuerUf,job.difalVersion):null;
+  const historicalAnticipation=purchaseTax?summarizeAnticipation(taxInputs(rows),job.issuerUf,job.anticipationVersion):null;
   // A current read-only view never excuses an inconsistent historical estimate.
   if(deriveLegacy){
     if(historicalDifal)need(sameTaxSummary(historicalDifal,job.purchaseInput?.difal),
@@ -116,9 +127,9 @@ async function financialTaxes(name:string,id:string,job:Doc,deriveLegacy = false
     if(historicalAnticipation)need(sameTaxSummary(historicalAnticipation,job.purchaseInput?.anticipation),
       'Resumo da antecipação de ICMS divergente do snapshot. Emissão bloqueada.',409,'ANTICIPATION_SNAPSHOT');
   }
-  return {difal:deriveSales?(canDeriveSales?summarizeDifal(rows.map(row=>({...row,totalCents:row.totalCents,operation:undefined})),job.issuerUf,salesVersion):null):historicalDifal,
+  return {difal:deriveSales?(canDeriveSales?summarizeDifal(taxInputs(rows,true),job.issuerUf,salesVersion):null):historicalDifal,
     difalOrigin:deriveSales?(canDeriveSales?'DERIVED_FROM_SNAPSHOT':'UNAVAILABLE'):salesTax?'IMPORTED':'UNAVAILABLE',
-    anticipation:derivePurchase?(canDerivePurchase?summarizeAnticipation(rows.map(row=>({...row,totalCents:row.totalCents})),job.issuerUf,ANTICIPATION_VERSION):null):historicalAnticipation,
+    anticipation:derivePurchase?(canDerivePurchase?summarizeAnticipation(taxInputs(rows),job.issuerUf,ANTICIPATION_VERSION):null):historicalAnticipation,
     anticipationOrigin:derivePurchase?(canDerivePurchase?'DERIVED_FROM_SNAPSHOT':'UNAVAILABLE'):purchaseTax?'IMPORTED':'UNAVAILABLE'};
 }
 /** Derive today's estimate from already reconciled frozen rows for a new scenario. */
@@ -355,10 +366,11 @@ function finalizationProgress(job:Doc):FinalizationProgress {
 export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
   need(isFinancialMode(job.mode), 'Tipo de relatório inválido.');
   const id=job._id,stage=await jobCollection('lookupStage',job),rows=await jobCollection('purchaseLines',job),items=await jobCollection('lookupItems',job);
-  const count=await stage.countDocuments(scope({jobId:id}));
+  const packed=job.lineFormat===PACKED_FORMAT;
+  const count=packed?job.expectedRows:await stage.countDocuments(scope({jobId:id}));
   need(count===job.expectedRows&&job.uploaded===count,'Envio incompleto ou expirado. Reenvie a planilha.',409,'INCOMPLETE');
   const progress=finalizationProgress(job),large=count>FINALIZATION_ROWS_PER_REQUEST;
-  if(job.expectedUniqueCnpjs!==undefined&&progress.phase==='COPYING'&&progress.copiedRows===0){
+  if(!packed&&job.expectedUniqueCnpjs!==undefined&&progress.phase==='COPYING'&&progress.copiedRows===0){
     // The browser's estimate can size the reservation, never determine the
     // actual lookups. Check normalized, server-validated identifiers before copying.
     const [actual]=await stage.aggregate([
@@ -367,7 +379,7 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
     need((actual?.unique??0)===job.expectedUniqueCnpjs,
       'A quantidade de CNPJs distintos diverge da prévia. Confira o arquivo antes de iniciar um novo envio.',409,'STORAGE_RESERVATION_MISMATCH');
   }
-  if(progress.phase==='COPYING'){
+  if(!packed&&progress.phase==='COPYING'){
     const limit=Math.min(count,progress.copiedRows+FINALIZATION_ROWS_PER_REQUEST);
     while(progress.copiedRows<limit){
       const source=await financialSourceBatch(job,progress.copiedRows);
@@ -379,7 +391,7 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
     if(progress.copiedRows===count){progress.phase='PREPARING';await saveFinalizationProgress(job,progress);}
     if(large)return getJob(id);
   }
-  if(progress.phase==='PREPARING'){
+  if(!packed&&progress.phase==='PREPARING'){
     do {
     // The compound source index bounds the remaining CNPJs. Only this batch is held in memory.
     const groups=await stage.aggregate([
@@ -402,7 +414,7 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
     } while(!large&&progress.phase==='PREPARING');
     if(large)return getJob(id);
   }
-  if(progress.phase==='VERIFYING'){
+  if(!packed&&progress.phase==='VERIFYING'){
     const limit=Math.min(count,progress.verifiedRows+FINALIZATION_ROWS_PER_REQUEST);
     while(progress.verifiedRows<limit){
       const source=await financialSourceBatch(job,progress.verifiedRows);await checkCopiedFinancialRows(job,source);
@@ -411,14 +423,34 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
     if(progress.verifiedRows===count){progress.phase='COMMITTING';await saveFinalizationProgress(job,progress);}
     if(large)return getJob(id);
   }
-  need(progress.phase==='COMMITTING','Finalização incompleta. Retome o mesmo documento.',409,'INCOMPLETE');
+  need(packed||progress.phase==='COMMITTING','Finalização incompleta. Retome o mesmo documento.',409,'INCOMPLETE');
   // Keep the existing financial reconciliation before publishing any totals or final state.
-  const groups=await financialGroups('lookupStage',id,job);
-  const {difal,anticipation}=await financialTaxes('lookupStage',id,job);
-  const period=calculationVersion(job)==='NET_V2'?await financialPeriod('lookupStage',id,job):null;
+  const frozen=packed?await readPackedRows(job):undefined;
+  const groups=frozen?packedGroups(frozen,job.mode===SALES_MODE):await financialGroups('lookupStage',id,job);
+  const {difal,anticipation}=await financialTaxes('lookupStage',id,job,false,frozen);
+  const period=calculationVersion(job)==='NET_V2'?await financialPeriod('lookupStage',id,job,frozen):null;
   const valid=groups.filter(group=>group.valid),invalid=groups.filter(group=>!group.valid).reduce((sum,group)=>sum+group.lines,0);
   const totalCents=exactCents(groups.reduce((sum,group)=>sum+exactCents(group.totalCents),0));
-  need(await rows.countDocuments(scope({jobId:id}))===count,'Cópia financeira incompleta.',409,'RESULT_COUNT');
+  if(packed){
+    need(job.uploadedPayloadBytes===job.expectedPayloadBytes&&valid.length===job.expectedUniqueCnpjs,
+      'O conteúdo ou a quantidade de CNPJs diverge da prévia. Confira o arquivo.',409,'STORAGE_RESERVATION_MISMATCH');
+    // One immutable copy doubles as the upload checkpoint. Retries only insert missing CNPJs.
+    for(let i=0;i<valid.length;i+=FINALIZATION_BATCH){
+      const batch=valid.slice(i,i+FINALIZATION_BATCH);
+      await items.bulkWrite(batch.map(group=>({updateOne:{filter:scope({_id:id+':'+group._id}),update:{$setOnInsert:{
+        ...scope(),jobId:id,clientId:job.clientId,cnpj:group._id,submittedName:group.name,kind:financialKind(job.mode),uf:'',
+        occurrences:group.lines,totalCents:exactCents(group.totalCents),state:'PENDING',attempts:0,createdAt:new Date()
+      }},upsert:true}})),{ordered:false});
+      const saved=await items.find(scope({jobId:id,cnpj:{$in:batch.map(group=>group._id)}})).toArray();
+      const byId=new Map(saved.map(item=>[item.cnpj,item]));
+      need(saved.length===batch.length&&batch.every(group=>{
+        const row=byId.get(group._id);
+        return row&&row.clientId===job.clientId&&row.kind===financialKind(job.mode)&&row.state==='PENDING'&&
+          row.submittedName===group.name&&row.occurrences===group.lines&&row.totalCents===group.totalCents;
+      }),'As consultas preparadas divergem dos blocos financeiros.',409,'PURCHASE_TOTAL');
+    }
+    progress.preparedCnpjs=valid.length;
+  }else need(await rows.countDocuments(scope({jobId:id}))===count,'Cópia financeira incompleta.',409,'RESULT_COUNT');
   need(await items.countDocuments(scope({jobId:id}))===valid.length&&progress.preparedCnpjs===valid.length,'Quantidade de CNPJs inconsistente.',409,'RESULT_COUNT');
   const summary={lines:count,unique:valid.length,invalid,duplicates:count-invalid-valid.length};
   const update:any={summary,...(period?{reportPeriod:period}:{}),purchaseInput:{...(difal?{difal}:{}),...(anticipation?{anticipation}:{}),totalCents,
@@ -427,7 +459,8 @@ export async function finalizePurchaseUpload(actor: LookupActor, job: Doc) {
   if(!valid.length){update.status='COMPLETED';update.completedAt=new Date();}
   const committed=await (await collection('lookupJobs')).updateOne(scope({_id:id,status:'UPLOADING',leaseOwner:job.leaseOwner}),{$set:update,$unset:{finalization:''}});
   need(committed.matchedCount===1,'A finalização foi atualizada por outra requisição. Retome o mesmo documento.',409,'JOB_BUSY');
-  await stage.deleteMany(scope({jobId:id}));await audit(actor._id,job.mode===SALES_MODE?'sales.validated':'purchases.validated',id);
+  if(!packed)await stage.deleteMany(scope({jobId:id}));
+  await audit(actor._id,job.mode===SALES_MODE?'sales.validated':'purchases.validated',id);
   return getJob(id);
 }
 
@@ -439,14 +472,15 @@ export async function reconciledPurchaseData(id: string, requireComplete = true,
   const version = calculationVersion(job), formula = purchaseFormula(version);
   // Taxes, dates and purchase selection validate the same immutable rows. Fetch
   // only their required fields once; names and other report display data stay out.
-  const sourceRows = await (await jobCollection('purchaseLines',job)).find(scope({jobId:id})).project({
+  const packed=job.lineFormat===PACKED_FORMAT;
+  const sourceRows = packed?await readPackedRows(job):await (await jobCollection('purchaseLines',job)).find(scope({jobId:id})).project({
     index:1,serviceDate:1,totalCents:1,document:1,natureCode:1,rawNatureCode:1,issExemptRental:1,description:1,documentSpecies:1,natureOperation:1,operationVersion:1,recipientUf:1,
     documentKind:1,valid:1,cnpj:1,balanceCents:1,
     ...Object.fromEntries(COMPONENT_FIELDS.map(field=>[field,1])),
     ...(mode===SALES_MODE?{operation:1,difal:1}:{anticipation:1})
   }).sort({index:1}).maxTimeMS(20000).toArray();
   const {difal,difalOrigin,anticipation,anticipationOrigin} = await financialTaxes('purchaseLines', id, job, true,sourceRows,resolvedClientCode);
-  const grouped = await financialGroups('purchaseLines', id, job);
+  const grouped = packed?packedGroups(sourceRows,mode===SALES_MODE):await financialGroups('purchaseLines', id, job);
   const components = version === 'NET_V2' ? componentTotals(grouped) : null;
   const period = job.reportPeriod ? await financialPeriod('purchaseLines', id, job,sourceRows) : null;
   if (job.reportPeriod) need(!!period && sameReportPeriod(period, job.reportPeriod) && period?.observedMonths === job.reportPeriod.observedMonths &&
@@ -495,7 +529,7 @@ export async function reconciledPurchaseData(id: string, requireComplete = true,
   const sources = [...new Set(items.map(item =>
     (typeof item.source === 'string' && item.source.trim()) ||
     (typeof job.source === 'string' && job.source.trim()) || 'Minha Receita'))].sort();
-  const operationTotals = mode === SALES_MODE ? await (await jobCollection('purchaseLines',job)).aggregate([
+  const operationTotals = mode === SALES_MODE ? packed?packedOperations(sourceRows):await (await jobCollection('purchaseLines',job)).aggregate([
     {$match: scope({jobId: id})}, {$group: {_id: {$ifNull: ['$operation', 'OUTRAS']}, lines: {$sum: 1}, totalCents: {$sum: '$totalCents'}, balanceCents: {$sum: {$ifNull: ['$balanceCents', '$totalCents']}}}}, {$sort: {_id: 1}}
   ], {maxTimeMS: 20000}).toArray() : [];
   // Use the already reconciled provider snapshots to keep services separate even
@@ -523,8 +557,8 @@ export async function reconciledPurchaseData(id: string, requireComplete = true,
       const checked = normalizeCnpj(row.document);
       return row.valid === checked.valid && row.documentKind === documentKind(row.document) && row.cnpj === (checked.valid ? checked.cnpj : '');
     }), 'Identidade do documento divergente do snapshot de compras. Emissão bloqueada.', 409, 'RESULT_COUNT');
-    purchaseSelection = summarizePurchaseSelection(sourceRows.map(row => ({...row, totalCents: row.totalCents, status: indexed.get(row.cnpj)?.status})),
-      {origin: 'DERIVED_FROM_SNAPSHOT', includeGroups: true, calculationVersion: version});
+    purchaseSelection = summarizePurchaseSelection(sourceRows as Array<{totalCents:number;[key:string]:any}>,
+      {origin: 'DERIVED_FROM_SNAPSHOT', includeGroups: true, calculationVersion: version,statusFor:cnpj=>indexed.get(cnpj)?.status});
   }
   const summary = {job, ...(difal?.version===DIFAL_OPT_IN_VERSION?{outgoingDifalCompanyCode:resolvedClientCode}:{}), ...(difalPolicy === undefined ? {} : {difalPolicy}), ...(mode === SALES_MODE ? {difal,difalOrigin,...(difal?.version===DIFAL_OPT_IN_VERSION?{outgoingDifalEligible:true as const}:{}),serviceGroups,servicesTotalCents} : {}), ...(mode===PURCHASE_MODE?{anticipation,anticipationOrigin,purchaseSelection}:{}), calculationVersion: version, formula, components, period, operationTotals: operationTotals.map(row => ({operation: row._id, lines: row.lines, totalCents: exactCents(row.totalCents), balanceCents: exactSignedCents(row.balanceCents)})),
     reportingGroups: reportingGroups(groups, uniqueDocuments, totalCents, {count: nonCnpjDocumentCount, lines: lines - cnpjLines, totalCents: nonCnpjCents}, excludedByKind.get('CPF') || {count: 0, lines: 0, totalCents: 0}, mode),
@@ -720,13 +754,16 @@ async function financialPage(id: string, status: string, page: number, pageSize:
   }), total: result?.count?.[0]?.total || 0, page, pageSize};
 }
 export async function purchaseRows(id: string, status: string, page: number, lines = false, mode: FinancialMode = PURCHASE_MODE) {
-  const summary=await reconciledPurchaseSummary(id, true, mode); purchaseFilter(status, mode);
-  return {...await financialPage(id, status, page, 100, !lines, mode,summary),
+  const {summary,rows}=await reconciledPurchaseData(id, true, mode); purchaseFilter(status, mode);
+  const result=summary.job.lineFormat===PACKED_FORMAT?await packedPage(summary.job,rows,status,page,100,!lines,summary):
+    await financialPage(id,status,page,100,!lines,mode,summary);
+  return {...result,
     ...(summary.difalPolicy === undefined ? {} : {difalPolicy:summary.difalPolicy})};
 }
 export async function purchaseExport(id: string, status: string, part: number, mode: FinancialMode = PURCHASE_MODE) {
-  const summary = await reconciledPurchaseSummary(id, true, mode); purchaseFilter(status, mode);
-  const result = await financialPage(id, status, part, 2000, false, mode,summary), parts = Math.max(1, Math.ceil(result.total / 2000));
+  const {summary,rows}=await reconciledPurchaseData(id, true, mode); purchaseFilter(status, mode);
+  const result = summary.job.lineFormat===PACKED_FORMAT?await packedPage(summary.job,rows,status,part,2000,false,summary):
+    await financialPage(id, status, part, 2000, false, mode,summary), parts = Math.max(1, Math.ceil(result.total / 2000));
   integer(part, 1, parts);
   const content = purchaseCsv(summary.job, result.items,summary);
   need(Buffer.byteLength(content, 'utf8') <= 4_000_000, 'Arquivo acima do limite. Escolha um grupo menor.', 413, 'REPORT_TOO_LARGE');

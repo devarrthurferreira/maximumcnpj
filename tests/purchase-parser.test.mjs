@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {amountCents, decimal, decodePurchaseCsv, parsePurchaseMatrix, fiscalDate} from '../public/purchase-parser.js';
+import {amountCents, decimal, decodePurchaseCsv, openPurchaseCsv, parsePurchaseMatrix, fiscalDate} from '../public/purchase-parser.js';
 import {OPERATION_CATALOG_VERSION} from '../public/operation-catalog.js';
 import {DIFAL_VERSION, DIFAL_CPF_ONLY_VERSION, DIFAL_CPF_CNPJ_VERSION, DIFAL_CATALOG_VERSION} from '../public/difal.js';
 import {ANTICIPATION_VERSION, ANTICIPATION_CPF_CNPJ_VERSION, ANTICIPATION_PREVIOUS_VERSION, ANTICIPATION_LEGACY_VERSION} from '../public/icms-anticipation.js';
@@ -447,16 +447,34 @@ test('5102 conserva receita e competências com saída zero; V5 e retomada V1 pe
   assert.throws(()=>parsePurchaseMatrix([header,...inputs],0,{type:'SALES',difalVersion:'UNKNOWN'}));
 });
 
- test('relatório fiscal de 500.000 linhas sem truncamento e bloqueio acima do limite', () => {
-  const input = row('11222333000181','Fornecedor sintético','1','1,00');
-  const matrix = [header, ...Array(500000).fill(input)];
-  const report = parsePurchaseMatrix(matrix, 0, {type:'PURCHASES'});
+test('relatório fiscal de 1.000.000 de linhas preserva a última e recusa o excedente', () => {
+  const input = row('12345678900','Fornecedor sintético','1','1,00');
+  const last = row('11222333000181','Fornecedor final','1','1,01');
+  const matrix = [header, ...Array(999_999).fill(input),last];
+  const report = parsePurchaseMatrix(matrix, 0, {type:'PURCHASES',uploadOnly:true});
   assert.equal(report.errors.length, 0);
-  assert.equal(report.rows.length, 500000);
-  assert.equal(report.totalCents, 50000000);
-  assert.throws(() => parsePurchaseMatrix([...matrix,input], 0, {type:'PURCHASES'}), /500[.]000/);
- });
+  assert.equal(report.rows.length, 1_000_000);
+  assert.equal(report.totalCents, 100_000_001);
+  assert.equal(report.rows.at(-1).totalCents,101);
+  assert.equal(report.uniqueCnpjs,1);
+  report.rows.length=0;
+  matrix.push(input);
+  assert.throws(() => parsePurchaseMatrix(matrix, 0, {type:'PURCHASES',uploadOnly:true}), /1[.]000[.]000/);
+});
 
+test('leitura incremental de CSV não perde linhas depois das 21 da prévia nem altera campos',()=>{
+  const input=row('12345678900','Fornecedor;\r\n sintético','1','10,01');
+  input[11]='5102001';input[9]='SP';
+  const matrix=[header,...Array(35).fill(input),row('11222333000181','Último','1','2,10')];
+  const csv=matrix.map(r=>r.map(v=>'"'+v+'"').join(';')).join('\r\n\r\n');
+  const file=openPurchaseCsv(Buffer.from(csv,'latin1'));
+  const full=parsePurchaseMatrix(matrix,0,{type:'SALES',issuerUf:'MG'});
+  const review=parsePurchaseMatrix(matrix.slice(0,21),0,{type:'SALES',issuerUf:'MG',records:file.records,uploadOnly:true});
+  assert.deepEqual(review,{...full,rows:full.rows.map(({difal,...row})=>row)});
+  assert.equal(file.encoding,'windows-1252');
+  const records=Array.from(file.records());
+  assert.equal(records.at(-1).sourceLine,108);
+});
 
 test('importador não perde o código completo 90005 e as subnaturezas de locação',()=>{
   const rows=['90005','90005.001','90005.002','90005.003','9000'].map(code=>{

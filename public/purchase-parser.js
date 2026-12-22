@@ -1,5 +1,5 @@
 /* Browser-only preview. The API validates every value again before persistence. */
-import {csvParse, FISCAL_MAX_ROWS, MAX_COLUMNS, normalizeCnpj} from './domain.js?fiscal=150m500k-r3';
+import {csvRecords, FISCAL_MAX_ROWS, MAX_COLUMNS, normalizeCnpj} from './domain.js?fiscal=0.77.18-1m';
 import {documentKind} from './lookup-domain.js';
 import {calculateDifal, normalizeUf, salesOperation, summarizeDifal, DIFAL_VERSION, DIFAL_PREVIOUS_VERSION, isDifalVersion} from './difal.js';
 import {classifyOperationNature, normalizeOperationNature, OPERATION_CATALOG_VERSION} from './operation-catalog.js';
@@ -61,12 +61,18 @@ export function fiscalDate(value, field='Data Escrituração/Serviço (H)') {
 
 export function fiscalPeriod(rows) {
   if (!rows.length) return null;
-  const dates=rows.map(row=>row.serviceDate).filter(Boolean).sort();
-  if (dates.length !== rows.length) throw new Error('Data Escrituração/Serviço (H): todas as linhas precisam ter uma data válida.');
-  const startDate=dates[0], endDate=dates[dates.length-1], [sy,sm]=startDate.split('-').map(Number), [ey,em]=endDate.split('-').map(Number);
+  let startDate=rows[0].serviceDate, endDate=startDate;
+  const observed=new Set();
+  for (const {serviceDate} of rows) {
+    if (!serviceDate) throw new Error('Data Escrituração/Serviço (H): todas as linhas precisam ter uma data válida.');
+    if (serviceDate<startDate) startDate=serviceDate;
+    if (serviceDate>endDate) endDate=serviceDate;
+    observed.add(serviceDate.slice(0,7));
+  }
+  const [sy,sm]=startDate.split('-').map(Number), [ey,em]=endDate.split('-').map(Number);
   const months=(ey-sy)*12 + em-sm + 1;
   if (months < 1 || months > 12) throw new Error(`O relatório cobre ${months} meses pela coluna H. Use um período entre 1 e 12 meses.`);
-  const observed=new Set(dates.map(date=>date.slice(0,7))), missingMonths=[];
+  const missingMonths=[];
   for (let i=0;i<months;i++) {
     const absolute=sy*12+(sm-1)+i, year=Math.floor(absolute/12), month=absolute%12+1, key=`${year}-${String(month).padStart(2,'0')}`;
     if (!observed.has(key)) missingMonths.push(key);
@@ -89,6 +95,20 @@ function isDescriptionText(value) {
   try { decimal(value, 6, 'Descrição'); return false; } catch { return true; }
 }
 
+// The worker supplies a repeatable source of records. The in-memory matrix API
+// remains available for existing small imports and programmatic checks.
+function* dataRecords(matrix, headerIndex, options) {
+  if (options.records) {
+    let index = 0;
+    for (const record of options.records()) if (index++ > headerIndex) yield record;
+    return;
+  }
+  for (let index = headerIndex + 1; index < matrix.length; index++) {
+    const line = options.sourceLines?.[index];
+    yield {row:matrix[index],sourceLine:Number.isSafeInteger(line)&&line>0 ? line : index+1};
+  }
+}
+
 function recoveryCompany(matrix, headerIndex, header, options) {
   if (options.sourceFormat !== 'CSV' || options.delimiter !== ';' || options.recoverDescriptionSeparators !== true ||
       options.calculationVersion === 'Q_V1' || header.findLastIndex(value => String(value ?? '').trim()) !== 29 ||
@@ -100,7 +120,7 @@ function recoveryCompany(matrix, headerIndex, header, options) {
   }
   // Without a selected-company anchor, require a single code from already aligned rows.
   const codes = new Set();
-  for (const row of matrix.slice(headerIndex + 1)) {
+  for (const {row} of dataRecords(matrix, headerIndex, options)) {
     if (!row.slice(30).some(value => String(value ?? '').trim()) && numericId(row[28]) && numericId(row[29])) {
       try { validateExportSuffix(row); codes.add(String(row[28]).trim()); } catch { /* Not an anchor. */ }
     }
@@ -161,12 +181,11 @@ export function parsePurchaseMatrix(matrix, headerIndex = 0, options = {}) {
   const recoveryCode = recoveryCompany(matrix, headerIndex, header, options);
   let nonCnpjLines = 0, ignored = 0, totalCents = 0, balanceCents = 0;
   const operations = {VENDA:{lines:0,totalCents:0,balanceCents:0},SERVICO:{lines:0,totalCents:0,balanceCents:0},DEVOLUCAO:{lines:0,totalCents:0,balanceCents:0},OUTRAS:{lines:0,totalCents:0,balanceCents:0}};
-  for (let index = headerIndex + 1; index < matrix.length; index++) {
-    let raw = matrix[index];
-    const sourceLine = Number.isSafeInteger(options.sourceLines?.[index]) && options.sourceLines[index] > 0 ? options.sourceLines[index] : index + 1;
+  for (const {row,sourceLine} of dataRecords(matrix, headerIndex, options)) {
+    let raw = row;
     let repaired = null;
     if (!raw.some(v => String(v ?? '').trim())) { ignored++; continue; }
-    if (rows.length + errors.length >= FISCAL_MAX_ROWS) throw new Error('O relatório aceita até 500.000 linhas de dados. Divida o arquivo.');
+    if (rows.length + errors.length >= FISCAL_MAX_ROWS) throw new Error(`O relatório aceita até ${FISCAL_MAX_ROWS.toLocaleString('pt-BR')} linhas de dados. Divida o arquivo.`);
     try {
       if (raw.length > MAX_COLUMNS) throw new Error('Máximo de 80 colunas por linha.');
       if (raw.slice(lastHeader + 1).some(value => String(value ?? '').trim())) {
@@ -174,6 +193,7 @@ export function parsePurchaseMatrix(matrix, headerIndex = 0, options = {}) {
         if (!repaired) throw new Error('Colunas desalinhadas: não foi possível realinhar a descrição com segurança. Revise separadores e campos com ponto e vírgula.');
         raw = repaired.row;
       }
+      options.checkCompany?.(raw,sourceLine);
       const document = String(raw[0] ?? '').trim(), name = String(raw[8] ?? '').trim();
       const documentSpecies = hasSpecies ? String(raw[3] ?? '').trim() : undefined;
       if (documentSpecies !== undefined && (documentSpecies.length > 80 || documentSpecies.includes('[FORMULA_NAO_SUPORTADA]'))) throw new Error('Espécie (D): confira o valor informado.');
@@ -206,12 +226,14 @@ export function parsePurchaseMatrix(matrix, headerIndex = 0, options = {}) {
       if (kind === 'CNPJ') unique.add(normalizeCnpj(document).cnpj); else nonCnpjLines++;
       rows.push(type === 'SALES'
         ? {document, name, serviceDate, quantity, natureCode, description, operation, balanceCents:lineBalanceCents, ...(hasSpecies ? {documentSpecies} : {}), ...financial, ...natureFields,
-            ...(difalEnabled ? {recipientUf,difal:calculateDifal({document,natureCode,description,operation,recipientUf,issuerUf:options.issuerUf,totalCents:cents}, difalVersion)} : {})}
+            ...(difalEnabled ? {recipientUf} : {}),
+            ...(difalEnabled && !options.uploadOnly ? {difal:calculateDifal({document,natureCode,description,operation,recipientUf,issuerUf:options.issuerUf,totalCents:cents}, difalVersion)} : {})}
         : {document, name, serviceDate, quantity, ...financial, ...natureFields,
-            ...(anticipationEnabled ? {anticipation:calculateAnticipation({document,natureCode,recipientUf,issuerUf:options.issuerUf,totalCents:cents}, anticipationVersion)} : {})});
+            ...(anticipationEnabled && !options.uploadOnly ? {anticipation:calculateAnticipation({document,natureCode,recipientUf,issuerUf:options.issuerUf,totalCents:cents}, anticipationVersion)} : {})});
       if (repaired) repairs.push({line:sourceLine, descriptionSeparators:repaired.descriptionSeparators,
         reason:'Separadores extras da descrição (O) recompostos; colunas P a AD realinhadas com os valores originais.'});
     } catch (error) { errors.push({line:sourceLine, message:error.message}); }
+    if ((rows.length + errors.length) % 50000 === 0) options.onProgress?.(rows.length + errors.length);
   }
   let period = null;
   if (!errors.length && rows.length && net) {
@@ -223,7 +245,7 @@ export function parsePurchaseMatrix(matrix, headerIndex = 0, options = {}) {
   }), rows, errors, repairs, repairedCount:repairs.length, ignored, uniqueCnpjs:unique.size, nonCnpjLines, totalCents, balanceCents:type === 'SALES' ? balanceCents : totalCents, operations:type === 'SALES' ? operations : null, components, period, reportType:type, calculationVersion:version, formula:net ? 'Q - Y + AA - AB' : 'Q'};
 }
 
-export function decodePurchaseCsv(buffer, encoding = 'auto') {
+export function openPurchaseCsv(buffer, encoding = 'auto') {
   let text, usedEncoding = encoding;
   if (encoding === 'auto') {
     try { text = new TextDecoder('utf-8', {fatal:true}).decode(buffer); usedEncoding = 'utf-8'; }
@@ -231,7 +253,13 @@ export function decodePurchaseCsv(buffer, encoding = 'auto') {
   } else text = new TextDecoder(encoding).decode(buffer);
   const first = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0];
   const delimiter = [';', ',', '\t'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
-  const sourceLines = [];
-  const matrix = csvParse(text, delimiter, FISCAL_MAX_ROWS, sourceLines);
-  return {matrix, encoding:usedEncoding, delimiter, sourceLines};
+  return {encoding:usedEncoding, delimiter, records:()=>csvRecords(text, delimiter, FISCAL_MAX_ROWS)};
+}
+
+export function decodePurchaseCsv(buffer, encoding = 'auto') {
+  const source=openPurchaseCsv(buffer,encoding), matrix=[], sourceLines=[];
+  for (const {row,sourceLine} of source.records()) {
+    matrix.push(row);sourceLines.push(sourceLine);
+  }
+  return {matrix, encoding:source.encoding, delimiter:source.delimiter, sourceLines};
 }

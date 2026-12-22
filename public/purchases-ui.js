@@ -1,3 +1,4 @@
+import {requestTimeoutMs} from './dre-request-timing.js?fiscal=0.77.18-1m';
 import {automaticFiscalRequest} from './fiscal-retry.js';
 import {addCompanyDreButton} from './company-dre.js';
 import {mountNavigation} from './navigation.js';
@@ -5,9 +6,9 @@ import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalizati
 import {requiresSimplesReference} from './regime-selection.js';
 import {difalDirectionSelection} from './difal-policy.js';
 import {renderRevenueReconciliation,renderSalesAudience,renderSalesKpiCards} from './revenue-reconciliation-view.js';
-import {assertFiscalReportSize,FISCAL_REPORT_LIMIT_MIB,FISCAL_MAX_ROWS,formatCnpj,REPORTING_LABELS} from './domain.js?fiscal=150m500k-r3';
-import {assertMatchingPurchaseCompetences,assertAnalysisPurchaseCompetences} from './purchase-model.js';
-import {estimatePayloadBytes} from './import-payload-size.js';
+import {assertFiscalReportSize,FISCAL_REPORT_LIMIT_MIB,FISCAL_MAX_ROWS,formatCnpj,REPORTING_LABELS} from './domain.js?fiscal=0.77.18-1m';
+import {assertMatchingPurchaseCompetences,assertAnalysisPurchaseCompetences} from './purchase-model.js?fiscal=0.77.18-1m';
+import {estimatePayloadBytes,nextFiscalOffset} from './import-payload-size.js?fiscal=0.77.18-1m';
 import {BRAZIL_UFS as brazilianUfs, calculateDifal, DIFAL_VERSION, DIFAL_OPT_IN_VERSION, DIFAL_CPF_CNPJ_VERSION, isDifalVersion, isOutgoingDifalCompany, isPendingDifal, normalizeUf, summarizeDifal} from './difal.js';
 import {OPERATION_CATALOG_VERSION,isIssExemptRentalNature} from './operation-catalog.js';
 import {PURCHASE_SELECTION_VERSION, selectPurchaseLine} from './purchase-selection.js';
@@ -45,7 +46,7 @@ function error(e) { $('#purchase-error').textContent = e.message || String(e); }
 function clearError() { $('#purchase-error').textContent = ''; }
 function status(text) { if ($('#purchase-progress-text')) $('#purchase-progress-text').textContent = text; }
 async function api(url, method = 'GET', data) {
-  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 55000);
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), requestTimeoutMs(url,method));
   try {
     const r = await fetch(url, {method, credentials:'same-origin', headers:method === 'GET' ? {} : {'Content-Type':'application/json'}, body:data === undefined ? undefined : JSON.stringify(data), signal:controller.signal});
     let d;
@@ -81,12 +82,12 @@ function bindIssuerUf() {
 function updateReviewEstimates(review) {
   if (sales) {
     const version = DIFAL_VERSION;
-    if (isDifalVersion(version)) for (const row of review.rows) row.difal = calculateDifal({...row,issuerUf:S.issuerUf}, version);
-    review.difal = isDifalVersion(version) ? summarizeDifal(review.rows, S.issuerUf, version) : null;
+    review.previewRows = review.rows.slice(0,8).map(row => ({...row,difal:isDifalVersion(version)?calculateDifal({...row,issuerUf:S.issuerUf},version):null}));
+    if(review.difal?.issuerUf!==S.issuerUf||review.difal?.version!==version) review.difal = isDifalVersion(version) ? summarizeDifal(review.rows, S.issuerUf, version) : null;
   } else {
     const version = S.resume ? S.resume.anticipationVersion : ANTICIPATION_VERSION;
-    if (isAnticipationVersion(version)) for (const row of review.rows) row.anticipation = calculateAnticipation({...row,issuerUf:S.issuerUf}, version);
-    review.anticipation = isAnticipationVersion(version) ? summarizeAnticipation(review.rows, S.issuerUf, version) : null;
+    review.previewRows = review.rows.slice(0,8).map(row => ({...row,anticipation:isAnticipationVersion(version)?calculateAnticipation({...row,issuerUf:S.issuerUf},version):null}));
+    if(review.anticipation?.issuerUf!==S.issuerUf||review.anticipation?.version!==version) review.anticipation = isAnticipationVersion(version) ? summarizeAnticipation(review.rows, S.issuerUf, version) : null;
   }
 }
 function reportDifalPolicy(preview=false) {
@@ -349,25 +350,28 @@ async function openFile() {
   $('#purchase-file-preview').innerHTML = '<p>Lendo o relatório no navegador… Relatórios grandes podem levar mais tempo para leitura e processamento.</p>'; $('#purchase-review').innerHTML = ''; status('');
   assertFiscalReportSize(file.size);
   if (guided) { setBusy(true); $('#purchase-file-label').textContent = file.name; }
-  S.worker = new Worker('/purchase-import-worker.js?fiscal=150m500k-r3');
+  S.worker = new Worker('/purchase-import-worker.js?fiscal=0.77.18-1m');
   const worker = S.worker;
-  const received = [];
+  let received = [];
   function failBatch() {
     worker.terminate();
     S.worker = null;
-    if (guided) setBusy(false);
+    setBusy(false);
     $('#purchase-file-preview').innerHTML = '';
     error(new Error('Leitura incompleta. Selecione o arquivo novamente.'));
   }
-  worker.onerror = () => { if (S.worker === worker) { if (guided) setBusy(false); error(new Error('O leitor da planilha não iniciou. Recarregue a página e tente novamente.')); } };
+  worker.onerror = () => { if (S.worker === worker) { setBusy(false); error(new Error('O leitor da planilha não iniciou. Recarregue a página e tente novamente.')); } };
   worker.onmessage = ({data:d}) => {
     if (S.worker !== worker) return;
-    if (d.type === 'error') { if (guided) { setBusy(false); $('#purchase-file-preview').innerHTML = ''; } error(new Error(d.message)); status('Não foi possível validar o relatório. Corrija o arquivo e tente novamente.'); return; }
+    if (d.type === 'progress') { status(number(d.count)+' linhas conferidas…'); return; }
+    if (d.type === 'error') { setBusy(false); received = []; if (guided) $('#purchase-file-preview').innerHTML = ''; error(new Error(d.message)); status('Não foi possível validar o relatório. Corrija o arquivo e tente novamente.'); return; }
     if (d.type === 'sheets') {
       $('#purchase-file-preview').innerHTML = `<div class="purchase-grid"><label>Aba do arquivo<select id="purchase-sheet">${d.sheets.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('')}</select></label><label>Linha do cabeçalho<select id="purchase-header"></select></label></div><p id="purchase-file-info" class="hint mt"></p><div id="purchase-source-preview" class="purchase-preview"></div><button id="purchase-validate" class="mt">Conferir colunas e valores</button>`;
       $('#purchase-sheet').onchange = () => { S.review = null; $('#purchase-review').innerHTML = ''; worker.postMessage({action:'sheet', name:$('#purchase-sheet').value}); };
       $('#purchase-header').onchange = () => { S.review = null; $('#purchase-review').innerHTML = ''; };
-      $('#purchase-validate').onclick = () => { clearError(); status('Conferindo documentos, quantidades e valores…'); worker.postMessage({action:'validate', reportType, issuerUf:S.issuerUf, difalVersion:S.resume ? S.resume.difalVersion || null : DIFAL_VERSION,operationVersion:S.resume ? S.resume.operationVersion || null : OPERATION_CATALOG_VERSION,anticipationVersion:S.resume ? S.resume.anticipationVersion || null : ANTICIPATION_VERSION, companyCode:S.clients.find(c => c._id === S.company)?.code, header:Number($('#purchase-header').value), calculationVersion:S.resume?.calculationVersion || (S.resume ? 'Q_V1' : 'NET_V2')}); };
+      $('#purchase-validate').onclick = () => {
+        clearError(); received = []; S.review = null; $('#purchase-review').innerHTML = ''; setBusy(true);
+        status('Conferindo documentos, quantidades e valores…'); worker.postMessage({action:'validate', reportType, issuerUf:S.issuerUf, difalVersion:S.resume ? S.resume.difalVersion || null : DIFAL_VERSION,operationVersion:S.resume ? S.resume.operationVersion || null : OPERATION_CATALOG_VERSION,anticipationVersion:S.resume ? S.resume.anticipationVersion || null : ANTICIPATION_VERSION, companyCode:S.clients.find(c => c._id === S.company)?.code, header:Number($('#purchase-header').value), calculationVersion:S.resume?.calculationVersion || (S.resume ? 'Q_V1' : 'NET_V2')}); };
       worker.postMessage({action:'sheet', name:d.sheets[0]});
     }
     if (d.type === 'preview') {
@@ -378,19 +382,22 @@ async function openFile() {
       if (code && company?.code !== code) status(`Atenção: o arquivo começa com o código ${code}, mas a empresa selecionada tem código ${company?.code || 'não informado'}. Confira a responsável antes de importar.`);
     }
     if (d.type === 'rowBatch') {
-      if (!guided || !Array.isArray(d.batch) || d.offset !== received.length ||
+      if (!Array.isArray(d.batch) || d.offset !== received.length ||
           received.length + d.batch.length > FISCAL_MAX_ROWS) return failBatch();
       for (const row of d.batch) received.push(row);
       return;
     }
     if (d.type === 'validated') {
+      if (d.rowCount !== received.length) return failBatch();
+      d.rows = received;
+      received = [];
       if (guided) {
-        if (d.rowCount !== received.length) return failBatch();
-        d.rows = received;
         worker.terminate();
         S.worker = null;
+      } else {
+        setBusy(false);
+        updateReviewEstimates(d);
       }
-      if (!guided) updateReviewEstimates(d);
       showReview(d);
     }
   };
@@ -410,7 +417,7 @@ function showReview(review) {
     return;
   }
   const periodNotice = review.period ? `<div class="warning info purchase-validation"><strong>Período identificado pela coluna H: ${esc(review.period.startMonth)} a ${esc(review.period.endMonth)} · ${number(review.period.months)} ${review.period.months===1?'mês':'meses'}</strong><p>Primeira data: ${esc(review.period.startDate)} · última data: ${esc(review.period.endDate)}.${review.period.missingMonths?.length ? ' Meses sem lançamentos dentro do intervalo: '+review.period.missingMonths.map(esc).join(', ')+'.' : ' Todos os meses do intervalo possuem ao menos um lançamento.'}</p></div>` : '';
-  $('#purchase-review').innerHTML = `<div class="purchase-section"><h2>Confira antes de importar</h2>${repairNotice}${periodNotice}${purchaseSelectionAudit(review, true)}${difalPanel(review.difal, true)}${anticipationPanel(review.anticipation, true)}<p class="hint mt">Empresa: <strong>${esc(company?.code || 'Sem código')} · ${esc(company?.name)}</strong></p><div class="import-totals">${[[`Linhas de ${reportLower}`, review.rows.length], ['CNPJs únicos', review.uniqueCnpjs], ['Linhas sem CNPJ válido', review.nonCnpjLines]].map(([l,v]) => `<div><b>${number(v)}</b><span>${l}</span></div>`).join('')}<div><b>${money(review.totalCents)}</b><span>${sales ? '' : 'Total original · '}${review.calculationVersion === 'Q_V1' ? 'Soma de Q · regra original' : 'Q − Y + AA − AB'}</span></div>${sales ? `<div><b>${money(review.balanceCents)}</b><span>Saldo das operações do relatório</span></div>` : ''}</div><div class="warning info purchase-validation">${groupingHelp} ${sales ? 'Todos os valores participam dos percentuais.' : 'Os percentuais usam somente as compras consideradas.'} Somente CNPJs válidos são consultados na API. O retorno original fica preservado nos detalhes.</div><div class="purchase-preview"><table><thead><tr><th>Documento</th><th>${partyHeading}</th><th>Quantidade</th><th>Q · Valor bruto</th><th>Y · Desconto</th><th>AA · Frete</th><th>AB · Abatimento</th><th>Natureza / CFOP</th><th>Operação</th><th>${review.calculationVersion === 'Q_V1' ? 'Total Q · original' : sales ? 'Novo total' : 'Valor original'}</th>${sales ? '' : '<th>Valor considerado nas compras</th>'}${sales ? '<th>Saldo</th><th>UF destinatário</th><th>DIFAL de saída</th>' : '<th>UF fornecedor</th><th>DIFAL de entrada — Antecipação de ICMS · 7,32%</th>'}</tr></thead><tbody>${review.rows.slice(0,8).map(r => `<tr><td>${esc(r.document || 'Ausente')}</td><td>${esc(r.name || 'Não informada')}</td><td>${esc(r.quantity)}</td><td>${money(r.grossCents ?? r.totalCents)}</td><td>${review.calculationVersion === 'Q_V1' ? '—' : money(r.discountCents)}</td><td>${review.calculationVersion === 'Q_V1' ? '—' : money(r.freightCents)}</td><td>${review.calculationVersion === 'Q_V1' ? '—' : money(r.abatementCents)}</td>${operationCells(r)}<td>${money(r.totalCents)}</td>${sales ? '' : `<td>${consideredCell({purchaseSelection:selectPurchaseLine(r, !!selectedPurchases(review))})}</td>`}${sales ? `<td>${money(r.balanceCents)}</td><td>${esc(r.recipientUf || 'Não informada')}</td><td>${difalCell(review.difal ? r.difal : null, undefined, true)}</td>` : `<td>${esc(r.recipientUf || 'Não informada')}</td><td>${anticipationCell(review.anticipation ? r.anticipation : null, undefined, true)}</td>`}</tr>`).join('')}</tbody></table></div><button id="purchase-confirm" class="primary mt">Confirmar empresa e consultar ${number(review.uniqueCnpjs)} CNPJs</button></div>`;
+  $('#purchase-review').innerHTML = `<div class="purchase-section"><h2>Confira antes de importar</h2>${repairNotice}${periodNotice}${purchaseSelectionAudit(review, true)}${difalPanel(review.difal, true)}${anticipationPanel(review.anticipation, true)}<p class="hint mt">Empresa: <strong>${esc(company?.code || 'Sem código')} · ${esc(company?.name)}</strong></p><div class="import-totals">${[[`Linhas de ${reportLower}`, review.rows.length], ['CNPJs únicos', review.uniqueCnpjs], ['Linhas sem CNPJ válido', review.nonCnpjLines]].map(([l,v]) => `<div><b>${number(v)}</b><span>${l}</span></div>`).join('')}<div><b>${money(review.totalCents)}</b><span>${sales ? '' : 'Total original · '}${review.calculationVersion === 'Q_V1' ? 'Soma de Q · regra original' : 'Q − Y + AA − AB'}</span></div>${sales ? `<div><b>${money(review.balanceCents)}</b><span>Saldo das operações do relatório</span></div>` : ''}</div><div class="warning info purchase-validation">${groupingHelp} ${sales ? 'Todos os valores participam dos percentuais.' : 'Os percentuais usam somente as compras consideradas.'} Somente CNPJs válidos são consultados na API. O retorno original fica preservado nos detalhes.</div><div class="purchase-preview"><table><thead><tr><th>Documento</th><th>${partyHeading}</th><th>Quantidade</th><th>Q · Valor bruto</th><th>Y · Desconto</th><th>AA · Frete</th><th>AB · Abatimento</th><th>Natureza / CFOP</th><th>Operação</th><th>${review.calculationVersion === 'Q_V1' ? 'Total Q · original' : sales ? 'Novo total' : 'Valor original'}</th>${sales ? '' : '<th>Valor considerado nas compras</th>'}${sales ? '<th>Saldo</th><th>UF destinatário</th><th>DIFAL de saída</th>' : '<th>UF fornecedor</th><th>DIFAL de entrada — Antecipação de ICMS · 7,32%</th>'}</tr></thead><tbody>${review.previewRows.map(r => `<tr><td>${esc(r.document || 'Ausente')}</td><td>${esc(r.name || 'Não informada')}</td><td>${esc(r.quantity)}</td><td>${money(r.grossCents ?? r.totalCents)}</td><td>${review.calculationVersion === 'Q_V1' ? '—' : money(r.discountCents)}</td><td>${review.calculationVersion === 'Q_V1' ? '—' : money(r.freightCents)}</td><td>${review.calculationVersion === 'Q_V1' ? '—' : money(r.abatementCents)}</td>${operationCells(r)}<td>${money(r.totalCents)}</td>${sales ? '' : `<td>${consideredCell({purchaseSelection:selectPurchaseLine(r, !!selectedPurchases(review))})}</td>`}${sales ? `<td>${money(r.balanceCents)}</td><td>${esc(r.recipientUf || 'Não informada')}</td><td>${difalCell(review.difal ? r.difal : null, undefined, true)}</td>` : `<td>${esc(r.recipientUf || 'Não informada')}</td><td>${anticipationCell(review.anticipation ? r.anticipation : null, undefined, true)}</td>`}</tr>`).join('')}</tbody></table></div><button id="purchase-confirm" class="primary mt">Confirmar empresa e consultar ${number(review.uniqueCnpjs)} CNPJs</button></div>`;
   $('#purchase-confirm').onclick = () => upload().catch(error);
 }
 
@@ -440,7 +447,7 @@ async function upload() {
   clearError(); stopProcessing(); S.seq++; S.rowsSeq++;
   if (S.resume && (S.file.name !== S.resume.fileName || S.review.rows.length !== S.resume.expectedRows)) throw new Error('Para retomar, selecione o mesmo arquivo, com o mesmo nome e número de linhas. Para substituir os dados, cancele este relatório primeiro.');
   S.pending ??= {importId:S.resume?._id || crypto.randomUUID(), clientId:S.company, fileName:S.file.name, issuerUf:S.resume ? S.resume.issuerUf : S.issuerUf, expectedPayloadBytes:S.review.uploadBytes,
-    expectedUniqueCnpjs:S.review.uniqueCnpjs ?? undefined, rows:guided && S.review.uploadBytes ? S.review.rows : S.review.rows.map(({difal,anticipation,...row}) => row), offset:0};
+    expectedUniqueCnpjs:S.review.uniqueCnpjs ?? undefined, rows:S.review.uploadBytes ? S.review.rows : S.review.rows.map(({difal,anticipation,...row}) => row), offset:0};
   const pending = S.pending, button = $('#purchase-confirm');
   setBusy(true); button.disabled = true; button.hidden = true;
   const request = automaticFiscalRequest(api, message=>status(number(pending.offset)+' de '+number(pending.rows.length)+' linhas confirmadas. '+message));
@@ -450,8 +457,8 @@ async function upload() {
     const attached=await request(S.generation ? `/api/v4/generations/${S.generation}/${sales ? 'sales' : 'purchases'}` : path(), 'POST', {importId:pending.importId, clientId:pending.clientId, fileName:pending.fileName, expectedRows:pending.rows.length, expectedPayloadBytes:pending.expectedPayloadBytes,
       expectedUniqueCnpjs:pending.expectedUniqueCnpjs, type:reportType, issuerUf:pending.issuerUf});
     while (pending.offset < pending.rows.length) {
-      const d = await request(path(`/${pending.importId}/rows`), 'POST', {offset:pending.offset, rows:pending.rows.slice(pending.offset, pending.offset + 250)});
-      const nextOffset = Math.min(pending.rows.length, pending.offset + 250);
+      const nextOffset = nextFiscalOffset(pending.rows,pending.offset,attached?.job ?? attached);
+      const d = await request(path(`/${pending.importId}/rows`), 'POST', {offset:pending.offset, rows:pending.rows.slice(pending.offset,nextOffset)});
       if (!Number.isInteger(d.uploaded) || d.uploaded < nextOffset) throw new Error('O servidor não confirmou a quantidade de linhas enviada.');
       pending.offset = nextOffset;
       status(`${number(pending.offset)} / ${number(pending.rows.length)} linhas enviadas…`);
@@ -732,7 +739,7 @@ function saveBlob(blob, name) {
 async function downloadPdf() {
   const button = $('#purchase-pdf'), seq = S.seq;
   button.disabled = true; clearError(); $('#purchase-download-status').textContent = 'Gerando o resumo em PDF…';
-  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 55000);
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), requestTimeoutMs('/api/reports','POST'));
   try {
     const r = await fetch('/api/reports', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'pdf', jobId:S.job._id, clientId:S.job.clientId, layout:'summary', status:'ALL', kind:'ALL', part:1}), signal:controller.signal});
     if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.message || 'Não foi possível gerar o PDF. Confira a função de relatórios.'); }

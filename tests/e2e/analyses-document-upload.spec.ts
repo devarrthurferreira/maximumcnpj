@@ -128,21 +128,21 @@ for(const firstType of ['PURCHASES','SALES'] as const)test(`Adicionar ${firstTyp
   expect(purchases.totals.lines).toBe(1);expect(sales.totals.lines).toBe(1);expect(errors).toEqual([]);
 });
 
-test('Saídas no limite fiscal de 150 MiB entram na mesma geração após recusa de um arquivo maior',async({page,baseURL,documentAccounts},info)=>{
+test('Saídas no limite fiscal de 300 MiB entram na mesma geração após recusa de um arquivo maior',async({page,baseURL,documentAccounts},info)=>{
   test.setTimeout(90_000);
   const analysis=await create(page.request,baseURL!,documentAccounts.writer);
   await page.goto(documentsUrl(analysis.id));
   await selectDocument(page,'PURCHASES');await completeDocument(page,'PURCHASES');
   const initial=await generationFor(page.request,baseURL!,analysis.id);
   const sales=report('SALES'),limit=FISCAL_REPORT_LIMIT_MIB*1024*1024;
-  expect(FISCAL_REPORT_LIMIT_MIB).toBe(150);
+  expect(FISCAL_REPORT_LIMIT_MIB).toBe(300);
   // Use a file path because Playwright limits the size of in-memory file transfers.
   const path=info.outputPath(sales.name),input=page.locator('[data-analysis-document-file="SALES"]');
   const buffer=Buffer.alloc(limit+1,10);sales.buffer.copy(buffer);
   try{
     await writeFile(path,buffer);
     await input.setInputFiles(path);
-    await expect(card(page,'SALES')).toContainText('Arquivo acima de 150 MiB');
+    await expect(card(page,'SALES')).toContainText('Arquivo acima de 300 MiB');
     await completeDocument(page,'PURCHASES');
     await truncate(path,limit);
     const sent=page.waitForRequest(r=>r.method()==='POST'&&new URL(r.url()).pathname==='/api/v4/generations/'+initial._id+'/sales');
@@ -306,4 +306,25 @@ test('Consulta sem permissão de escrita não oferece envio nem prepara uma gera
   await page.goto(documentsUrl(analysis.id));await expect(card(page,'PURCHASES')).toContainText('Aguardando documento');
   await expect(page.locator('[data-analysis-add-document]')).toHaveCount(0);await expect(page.locator('[data-analysis-document-file]')).toHaveCount(0);
   await expect(page.locator('#analysis-start-import')).toHaveCount(0);await expect(page.locator('[data-analysis-document-retry]')).toHaveCount(0);expect(writes).toBe(0);
+});
+
+test('700.001 entradas em um arquivo chegam ao relatório com o último centavo',async({page,baseURL,documentAccounts},info)=>{
+  test.skip(process.env.RUN_MILLION_STORAGE_TEST!=='1','Requer MongoDB descartável e espaço para o CSV sintético.');
+  test.setTimeout(360_000);
+  const analysis=await create(page.request,baseURL!,documentAccounts.writer);
+  await page.goto(documentsUrl(analysis.id));
+  const file=report('PURCHASES'),[header,line]=file.buffer.toString('latin1').split('\r\n');
+  const path=info.outputPath(file.name),count=700_001;
+  const last=line.replace('200,67','200,68');
+  try{
+    await writeFile(path,header+'\r\n'+(line+'\r\n').repeat(count-1)+last,'latin1');
+    await page.locator('[data-analysis-document-file="PURCHASES"]').setInputFiles(path);
+    await expect(card(page,'PURCHASES')).toContainText('Leitura concluída',{timeout:280_000});
+    const generation=await generationFor(page.request,baseURL!,analysis.id);
+    const job=generation.companies[0].purchase;
+    expect(job).toMatchObject({lineFormat:'FISCAL_DEFLATE_V1',status:'COMPLETED',uploaded:count});
+    const summary=await api(page.request,baseURL!,'GET','/api/v4/purchases/'+job._id+'/summary');
+    expect(summary.totals).toMatchObject({lines:count,totalCents:count*20067+1});
+    expect(summary.purchaseSelection.totals.lines).toBe(count);
+  }finally{await rm(path,{force:true});}
 });

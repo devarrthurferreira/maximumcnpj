@@ -1,3 +1,4 @@
+import {requestTimeoutMs} from './dre-request-timing.js?fiscal=0.77.18-1m';
 import {mountNavigation,icon} from './navigation.js';
 import {formatCnpj,REPORTING_LABELS} from './domain.js';
 const $=q=>document.querySelector(q),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -7,7 +8,7 @@ const reportingLabels=REPORTING_LABELS;
 const kindLabels={ALL:'Todos os tipos',CLIENTE:'Clientes',FORNECEDOR:'Fornecedores',AMBOS:'Ambos',OUTROS:'Tipo não identificado'};
 function error(e){$('#report-error').textContent=e.message||String(e);}
 async function request(data,binary=false){
- const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),55000);
+ const ctrl=new AbortController(),t=setTimeout(()=>ctrl.abort(),requestTimeoutMs('/api/reports','POST'));
  try{const r=await fetch('/api/reports',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:ctrl.signal});
  if(!r.ok){let d;try{d=await r.json();}catch{d={message:'Falha no serviço de relatórios. Tente novamente.'};}if(r.status===401)throw new Error('Sessão expirada. Volte ao painel e entre novamente.');throw new Error(d.message||'Falha no relatório.');}
  return binary?r:r.json();}catch(e){if(e.name==='AbortError')throw new Error('O relatório excedeu o tempo de resposta. Escolha um grupo menor ou tente novamente.');throw e;}finally{clearTimeout(t);}}

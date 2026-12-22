@@ -1,4 +1,4 @@
-import {requestTimeoutMs} from './dre-request-timing.js';
+import {requestTimeoutMs} from './dre-request-timing.js?fiscal=0.77.18-1m';
 
 /** Shared transport for the analysis workspace and the existing PDF reader. */
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;

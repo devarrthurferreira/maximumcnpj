@@ -7,8 +7,11 @@ from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
 from functools import lru_cache
+import hashlib
+import json
 import math
 import re
+import zlib
 
 import reportlab
 from reportlab.lib import colors
@@ -39,7 +42,10 @@ GROUP_LABELS = {
     'NAO_CONSULTAVEL': 'CPF / documento não consultável',
 }
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
-MAX_REPORT_LINES = 500_000  # FISCAL_MAX_ROWS in src/domain.ts, for purchases and sales only.
+MAX_REPORT_LINES = 1_000_000  # FISCAL_MAX_ROWS in src/domain.ts, for purchases and sales only.
+PACKED_LINE_FORMAT = 'FISCAL_DEFLATE_V1'
+MAX_PACKED_ROWS = 2_000
+MAX_PACKED_BYTES = 8 * 1024 * 1024
 COMPONENT_FIELDS = ('grossCents', 'discountCents', 'accessoryCents', 'freightCents', 'abatementCents')
 COMPONENT_LABELS = ('Q - Valor bruto', 'Y - Desconto', 'Z - Despesa acessória', 'AA - Frete', 'AB - Abatimento', 'Novo total')
 MANAGEMENT_NOTE = ('Somente optantes confirmados integram Simples. Os demais documentos integram Não optante '
@@ -107,6 +113,8 @@ def _check(condition):
 
 
 def _signed_integer(value, maximum=MAX_SAFE_INTEGER):
+    if type(value) is int and -maximum <= value <= maximum and abs(value) <= MAX_SAFE_INTEGER:
+        return value
     _check(isinstance(value, (int, float)) and not isinstance(value, bool) and
            (not isinstance(value, float) or math.isfinite(value) and value.is_integer()) and
            -min(maximum, MAX_SAFE_INTEGER) <= value <= min(maximum, MAX_SAFE_INTEGER))
@@ -114,6 +122,8 @@ def _signed_integer(value, maximum=MAX_SAFE_INTEGER):
 
 
 def _integer(value, maximum=MAX_SAFE_INTEGER):
+    if type(value) is int and 0 <= value <= maximum and value <= MAX_SAFE_INTEGER:
+        return value
     # The Node MongoDB driver writes large JavaScript Numbers as BSON doubles.
     # Accept their exact integral values, then keep every calculation in Python ints.
     _check(isinstance(value, (int, float)) and not isinstance(value, bool) and
@@ -135,7 +145,8 @@ def _document_kind(document):
 class _PurchaseSelection:
     """Accumulate by nature and document while the MongoDB cursor is open."""
     def __init__(self, calculation_version):
-        self.nature_totals, self.selected_documents = {}, {}
+        self.nature_totals, self.selected_cnpjs = {}, {}
+        self.excluded_documents, self.excluded_by_kind = set(), {}
         self.report_total = self.report_lines = self.selected_total = self.selected_lines = 0
         self.complete = True
         self.components = {key: 0 for key in (*COMPONENT_FIELDS, 'totalCents')} if calculation_version == 'NET_V2' else None
@@ -166,12 +177,20 @@ class _PurchaseSelection:
         if self.components is not None:
             for key in self.components:
                 self.components[key] = _integer(self.components[key] + row[key])
-        identity = ('CNPJ', row['cnpj']) if row['valid'] else (
-            (row['documentKind'], row['document']) if row['document'] else ('AUSENTE', row['index']))
-        document = self.selected_documents.setdefault(identity, {'valid': row['valid'], 'cnpj': row['cnpj'],
-            'documentKind': row['documentKind'], 'lines': 0, 'totalCents': 0})
-        document['lines'] += 1
-        document['totalCents'] = _integer(document['totalCents'] + total)
+        # Only CNPJs depend on lookup results. For every other document, keep
+        # its distinct identity and add directly to its group, without a row copy.
+        if row['valid']:
+            group = self.selected_cnpjs.setdefault(row['cnpj'], {'lines': 0, 'totalCents': 0})
+        else:
+            kind, document = row['documentKind'], row['document']
+            group = self.excluded_by_kind.setdefault(kind, {'documentKind': kind, 'count': 0,
+                                                           'lines': 0, 'totalCents': 0})
+            if not document or document not in self.excluded_documents:
+                group['count'] += 1
+                if document:
+                    self.excluded_documents.add(document)
+        group['lines'] += 1
+        group['totalCents'] = _integer(group['totalCents'] + total)
 
 
 def select_purchase_snapshot(rows, statuses, calculation_version):
@@ -183,7 +202,7 @@ def select_purchase_snapshot(rows, statuses, calculation_version):
 
 def _finish_purchase_selection(selection, statuses):
     """Apply the validated lookup results only after reconciling the whole snapshot."""
-    nature_totals, selected_documents = selection.nature_totals, selection.selected_documents
+    nature_totals, selected_cnpjs = selection.nature_totals, selection.selected_cnpjs
     report_total, selected_total, selected_lines = selection.report_total, selection.selected_total, selection.selected_lines
     complete, components = selection.complete, selection.components
     base = {'version': PURCHASE_SELECTION_VERSION, 'catalogVersion': OPERATION_CATALOG_VERSION,
@@ -197,25 +216,21 @@ def _finish_purchase_selection(selection, statuses):
     groups = {status: {'status': status, 'count': 0, 'lines': 0, 'totalCents': 0,
                       'countPercent': 0, 'valuePercent': 0}
               for status in ('OPTANTE', 'NAO_OPTANTE', 'NAO_CONFIRMADO')}
-    excluded_by_kind = {}
-    cnpj_lines = cnpj_cents = unique_cnpjs = 0
-    for document in selected_documents.values():
-        if document['valid']:
-            status = statuses.get(document['cnpj'])
-            _check(status in groups)
-            group = groups[status]
-            unique_cnpjs += 1
-            cnpj_lines += document['lines']
-            cnpj_cents = _integer(cnpj_cents + document['totalCents'])
-        else:
-            kind = document['documentKind']
-            group = excluded_by_kind.setdefault(kind, {'documentKind': kind, 'count': 0,
-                                                       'lines': 0, 'totalCents': 0})
+    excluded_by_kind = selection.excluded_by_kind
+    cnpj_lines = cnpj_cents = 0
+    for cnpj, document in selected_cnpjs.items():
+        status = statuses.get(cnpj)
+        _check(status in groups)
+        group = groups[status]
+        cnpj_lines += document['lines']
+        cnpj_cents = _integer(cnpj_cents + document['totalCents'])
         group['count'] += 1
         group['lines'] += document['lines']
         group['totalCents'] = _integer(group['totalCents'] + document['totalCents'])
-    unique_documents = len(selected_documents)
-    non_cnpj_documents, non_cnpj_cents = unique_documents - unique_cnpjs, selected_total - cnpj_cents
+    unique_cnpjs = len(selected_cnpjs)
+    non_cnpj_documents = sum(group['count'] for group in excluded_by_kind.values())
+    unique_documents = unique_cnpjs + non_cnpj_documents
+    non_cnpj_cents = selected_total - cnpj_cents
     for group in groups.values():
         group['countPercent'] = percentage(group['count'], unique_cnpjs)
         group['valuePercent'] = percentage(group['totalCents'], cnpj_cents)
@@ -291,7 +306,8 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
     _integer(financial.get('totalCents'))
     _integer(financial.get('cnpjCents'))
 
-    by_cnpj, indexes, non_cnpj_documents, cpf_documents = {}, bytearray(expected), set(), set()
+    by_cnpj, indexes, non_cnpj_documents = {}, bytearray(expected), set()
+    missing_documents = cpf_count = 0
     selection = None if sales else _PurchaseSelection(version)
     statuses = {}
     revenue_evidence = RevenueEvidence(job)
@@ -312,8 +328,9 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
         _check(type(row.get('valid')) is bool)
         document = row.get('document')
         _check(isinstance(document, str) and len(document) <= 40)
-        _check(row.get('documentKind') == _document_kind(document))
-        valid = _valid_cnpj(document)
+        document_kind = _document_kind(document)
+        _check(row.get('documentKind') == document_kind)
+        valid = document_kind == 'CNPJ'
         _check(row['valid'] == valid and row.get('cnpj') == (document if valid else ''))
         raw_cents = _integer(row.get('totalCents'), 100_000_000_000)
         revenue_evidence.add(row, raw_cents)
@@ -411,11 +428,19 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
         else:
             excluded_lines += 1
             non_cnpj_cents = _signed_integer(non_cnpj_cents + balance_cents) if sales else _integer(non_cnpj_cents + balance_cents)
-            non_cnpj_documents.add((row['documentKind'], document) if document else ('AUSENTE', index))
-            if row['documentKind'] == 'CPF':
-                cpf_documents.add(document)
+            # The validated text determines its type. A missing document
+            # counts once per row, without storing an extra key for each index.
+            if not document:
+                missing_documents += 1
+            elif document not in non_cnpj_documents:
+                non_cnpj_documents.add(document)
+                if document_kind == 'CPF':
+                    cpf_count += 1
+            if document_kind == 'CPF':
                 cpf_lines += 1
                 cpf_cents = _signed_integer(cpf_cents + balance_cents) if sales else _integer(cpf_cents + balance_cents)
+    non_cnpj_count = len(non_cnpj_documents) + missing_documents
+    del non_cnpj_documents
     line_count, unique = indexes.count(1), len(by_cnpj)
     raw_cnpj_cents = _integer(sum(supplier['totalCents'] for supplier in by_cnpj.values()))
     cnpj_cents = total_cents - non_cnpj_cents
@@ -444,14 +469,15 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
             _check(_integer(stored_anticipation.get(key)) == anticipation[key])
     groups = {status: {'status': status, 'label': label, 'suppliers': 0, 'lines': 0, 'totalCents': 0}
               for status, label in GROUP_LABELS.items()}
-    seen, checks, sources = set(), [], set()
+    first_check = last_check = None
+    sources = set()
     for item in items:
         cnpj = item.get('cnpj')
         _check(item.get('workspaceId') == workspace and item.get('jobId') == job['_id'] and
-               item.get('clientId') == job['clientId'] and cnpj in by_cnpj and cnpj not in seen)
+               item.get('clientId') == job['clientId'] and cnpj in by_cnpj)
         _check(item.get('kind', None if sales else partner_kind) == partner_kind)
-        seen.add(cnpj)
-        supplier = by_cnpj[cnpj]
+        # Removing the matched identity also rejects a duplicate lookup.
+        supplier = by_cnpj.pop(cnpj)
         _check(item.get('state') == 'DONE' and item.get('status') in tuple(GROUP_LABELS)[:3] and
                _integer(item.get('occurrences')) == supplier['lines'] and
                _integer(item.get('totalCents')) == supplier['totalCents'])
@@ -462,21 +488,24 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
             _check(item['status'] == 'NAO_CONFIRMADO')
         checked_at = item.get('checkedAt')
         _check(isinstance(checked_at, datetime))
-        checks.append(checked_at)
+        if first_check is None or checked_at < first_check:
+            first_check = checked_at
+        if last_check is None or checked_at > last_check:
+            last_check = checked_at
         sources.add(snapshot_source(item, job))
         group = groups[item['status']]
         statuses[cnpj] = item['status']
         group['suppliers'] += 1
         group['lines'] += supplier['lines']
         group['totalCents'] += supplier['balanceCents'] if sales else supplier['totalCents']
-    _check(len(seen) == unique)
+    _check(not by_cnpj)
     groups['NAO_CONSULTAVEL'].update(lines=excluded_lines, totalCents=non_cnpj_cents)
     for group in groups.values():
         group['supplierPercent'] = percentage(group['suppliers'], unique)
         group['valuePercent'] = (signed_percentage(group['totalCents'], cnpj_cents) if sales else percentage(group['totalCents'], cnpj_cents)) if group['status'] != 'NAO_CONSULTAVEL' else None
         group['fileValuePercent'] = signed_percentage(group['totalCents'], total_cents) if sales else percentage(group['totalCents'], total_cents)
     unknown = dict(groups['NAO_CONFIRMADO'])
-    unique_documents = unique + len(non_cnpj_documents)
+    unique_documents = unique + non_cnpj_count
     optant = groups['OPTANTE']
     optant_count_basis_points = (optant['suppliers'] * 20_000 + unique_documents) // (unique_documents * 2) if unique_documents else 0
     optant_value_basis_points = (optant['totalCents'] * 20_000 + total_cents) // (total_cents * 2) if total_cents else 0
@@ -489,17 +518,17 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
          'countPercent': (10000 - optant_count_basis_points) / 100 if unique_documents else 0,
          'valuePercent': (10000 - optant_value_basis_points) / 100 if total_cents else 0,
          'unconfirmedCount': unknown['suppliers'], 'unconfirmedCents': unknown['totalCents'],
-         'nonCnpjCount': len(non_cnpj_documents), 'nonCnpjCents': non_cnpj_cents},
+         'nonCnpjCount': non_cnpj_count, 'nonCnpjCents': non_cnpj_cents},
     ]
     if sales:
         nonoptant = reporting_groups[1]
-        nonoptant.update(count=nonoptant['count'] - len(cpf_documents), lines=nonoptant['lines'] - cpf_lines,
+        nonoptant.update(count=nonoptant['count'] - cpf_count, lines=nonoptant['lines'] - cpf_lines,
                          totalCents=nonoptant['totalCents'] - cpf_cents,
-                         nonCnpjCount=nonoptant['nonCnpjCount'] - len(cpf_documents),
+                         nonCnpjCount=nonoptant['nonCnpjCount'] - cpf_count,
                          nonCnpjCents=nonoptant['nonCnpjCents'] - cpf_cents)
-        reporting_groups.append({'status': 'CPF', 'count': len(cpf_documents), 'lines': cpf_lines, 'totalCents': cpf_cents,
+        reporting_groups.append({'status': 'CPF', 'count': cpf_count, 'lines': cpf_lines, 'totalCents': cpf_cents,
                                  'unconfirmedCount': 0, 'unconfirmedCents': 0,
-                                 'nonCnpjCount': len(cpf_documents), 'nonCnpjCents': cpf_cents})
+                                 'nonCnpjCount': cpf_count, 'nonCnpjCents': cpf_cents})
         for group, value in zip(reporting_groups, reporting_percentages([group['count'] for group in reporting_groups])):
             group['countPercent'] = value
         values = signed_reporting_percentages([group['totalCents'] for group in reporting_groups], total_cents)
@@ -523,8 +552,8 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
             'reportType': 'SALES' if sales else 'PURCHASES', '_revenueEvidence': revenue_evidence.finish(statuses),
             'totalCents': total_cents, 'cnpjCents': cnpj_cents, 'nonCnpjCents': non_cnpj_cents,
             'lineCount': line_count, 'uniqueSuppliers': unique, 'groups': list(groups.values()),
-            'uniqueDocuments': unique_documents, 'nonCnpjDocumentCount': len(non_cnpj_documents),
-            'cpfCents': cpf_cents, 'cpfDocumentCount': len(cpf_documents), 'cpfLineCount': cpf_lines,
+            'uniqueDocuments': unique_documents, 'nonCnpjDocumentCount': non_cnpj_count,
+            'cpfCents': cpf_cents, 'cpfDocumentCount': cpf_count, 'cpfLineCount': cpf_lines,
             'reportingGroups': reporting_groups, 'managerialGroups': managerial_groups,
             'unconfirmed': unknown, 'components': components, 'operationTotals': list(operation_totals.values()) if sales else [], 'calculationVersion': version,
             'difal': difal,
@@ -535,7 +564,58 @@ def reconcile_purchase_snapshot(job, lines, items, workspace):
             'operationVersion': operation_version,
             'natureTotals': [nature_totals[code] for code in sorted(nature_totals)] if operation_version else None,
             'quantityDisplay': quantity_text.replace('.', ','), 'generatedAt': utcnow(), 'sources': sorted(sources),
-            'firstCheck': min(checks) if checks else None, 'lastCheck': max(checks) if checks else None}
+            'firstCheck': first_check, 'lastCheck': last_check}
+
+
+def _unpack_purchase_lines(chunks, job, workspace):
+    """Expand one verified batch at a time. Never trust identities inside the payload."""
+    expected = _integer(job.get('expectedRows'), MAX_REPORT_LINES)
+    expected_chunks = _integer(job.get('packedChunks'), expected)
+    _check(job.get('lineFormat') == PACKED_LINE_FORMAT and job.get('workspaceId') == workspace
+           and 0 < expected <= expected_chunks * MAX_PACKED_ROWS)
+    offset = chunk_count = 0
+    for chunk in chunks:
+        chunk_count += 1
+        _check(chunk_count <= expected_chunks and isinstance(chunk, dict) and
+               chunk.get('workspaceId') == workspace and chunk.get('jobId') == job['_id'] and
+               chunk.get('lineFormat') == PACKED_LINE_FORMAT and chunk.get('_id') == f"{job['_id']}:{offset}" and
+               _integer(chunk.get('index'), expected - 1) == offset)
+        count = _integer(chunk.get('count'), MAX_PACKED_ROWS)
+        _check(count > 0 and offset + count <= expected)
+        data = chunk.get('payload')
+        _check(isinstance(data, bytes) and getattr(data, 'subtype', 0) == 0)
+        try:
+            decoder = zlib.decompressobj()
+            raw = decoder.decompress(data, MAX_PACKED_BYTES + 1)
+            _check(len(raw) <= MAX_PACKED_BYTES and decoder.eof and not decoder.unused_data and
+                   not decoder.unconsumed_tail and hashlib.sha256(raw).hexdigest() == chunk.get('hash'))
+            rows = json.loads(raw.decode('utf-8'))
+        except (zlib.error, ValueError, RecursionError):
+            _check(False)
+        _check(isinstance(rows, list) and len(rows) == count)
+        for row in rows:
+            _check(isinstance(row, dict) and not any(key in row for key in ('_id', 'workspaceId', 'jobId', 'index')))
+            row.update(_id=f"{job['_id']}:{offset}", workspaceId=workspace, jobId=job['_id'], index=offset)
+            yield row
+            offset += 1
+    _check(offset == expected and chunk_count == expected_chunks)
+
+
+def _purchase_lines(payload, job, query):
+    # Read one extra record to catch overfull snapshots. Old reports have one
+    # MongoDB record per row and never change representation during a read.
+    expected = _integer(job.get('expectedRows'), MAX_REPORT_LINES)
+    if 'lineFormat' in job:
+        _check(job['lineFormat'] == PACKED_LINE_FORMAT)
+        count = _integer(job.get('packedChunks'), expected)
+        chunks = payload.purchaseLines.find(query).sort('index', 1).limit(count + 1).batch_size(16).max_time_ms(20000)
+        return _unpack_purchase_lines(chunks, job, query['workspaceId'])
+    lines = payload.purchaseLines.find(query, {'_id': 0, 'workspaceId': 1, 'jobId': 1, 'index': 1, 'document': 1,
+                                        'documentKind': 1, 'cnpj': 1, 'quantity': 1, 'operation': 1, 'balanceCents': 1, 'totalCents': 1, 'valid': 1, 'kind': 1,
+                                        'natureCode': 1, 'rawNatureCode': 1, 'issExemptRental': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
+                                        'natureOperation': 1, 'operationVersion': 1, 'anticipation': 1,
+                                        **{key: 1 for key in COMPONENT_FIELDS}})
+    return lines.limit(expected + 1).batch_size(500).max_time_ms(20000)
 
 
 def reconciled_purchase_metadata(db, job, workspace):
@@ -543,14 +623,7 @@ def reconciled_purchase_metadata(db, job, workspace):
     policy = report_difal_policy(db, job, workspace)
     payload = job_database(db, job, workspace)
     query = {'workspaceId': workspace, 'jobId': job['_id']}
-    lines = payload.purchaseLines.find(query, {'_id': 0, 'workspaceId': 1, 'jobId': 1, 'index': 1, 'document': 1,
-                                        'documentKind': 1, 'cnpj': 1, 'quantity': 1, 'operation': 1, 'balanceCents': 1, 'totalCents': 1, 'valid': 1, 'kind': 1,
-                                        'natureCode': 1, 'rawNatureCode': 1, 'issExemptRental': 1, 'description': 1, 'recipientUf': 1, 'difal': 1, 'serviceDate': 1,
-                                        'natureOperation': 1, 'operationVersion': 1, 'anticipation': 1,
-                                        **{key: 1 for key in COMPONENT_FIELDS}})
-    # Read one extra record to catch an overfull snapshot instead of truncating it.
-    expected = _integer(job.get('expectedRows'), MAX_REPORT_LINES)
-    lines = lines.limit(expected + 1).batch_size(500).max_time_ms(20000)
+    lines = _purchase_lines(payload, job, query)
     items = payload.lookupItems.aggregate([
         {'$match': query},
         {'$lookup': {'from': 'cnpjStates', 'let': {'ref': '$stateId', 'identity': '$cnpj'},

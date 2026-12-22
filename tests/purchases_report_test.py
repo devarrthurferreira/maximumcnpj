@@ -5,13 +5,15 @@ import os
 import secrets
 import unittest
 import uuid
+import zlib
 from datetime import timedelta
 from unittest.mock import patch
 
 from reporting.core import ReportError, utcnow, MAX_RESPONSE_BYTES
 from reporting.purchases import (reconcile_purchase_snapshot, render_purchase_pdf, purchase_story, purchase_pdf_styles,
                                 money, percentage, reporting_percentages, signed_percentage, signed_reporting_percentages,
-                                _integer, MAX_SAFE_INTEGER, MAX_REPORT_LINES, COMPONENT_FIELDS)
+                                _integer, MAX_SAFE_INTEGER, MAX_REPORT_LINES, COMPONENT_FIELDS,
+                                _unpack_purchase_lines, PACKED_LINE_FORMAT, MAX_PACKED_BYTES, MAX_PACKED_ROWS)
 
 JOB = '00000000-0000-4000-8000-000000000071'
 CLIENT = '00000000-0000-4000-8000-000000000072'
@@ -73,9 +75,20 @@ def large_double_fixture():
     return job, lines, items
 
 
+def packed_chunk(job, offset, rows):
+    raw = json.dumps(rows, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return {'_id': f"{job['_id']}:{offset}", 'workspaceId': job['workspaceId'], 'jobId': job['_id'],
+            'index': offset, 'count': len(rows), 'lineFormat': PACKED_LINE_FORMAT,
+            'hash': hashlib.sha256(raw).hexdigest(), 'payload': zlib.compress(raw)}
+
+
+def compact_row(line):
+    return {key: value for key, value in line.items() if key not in ('_id', 'workspaceId', 'jobId', 'index')}
+
+
 class PurchaseReportTests(unittest.TestCase):
-    def test_financial_reports_reconcile_120677_rows_including_the_last_cent(self):
-        count = 120_677
+    def test_financial_reports_reconcile_large_batches_including_the_last_cent(self):
+        count = 1_000_000 if os.getenv('RUN_LARGE_STORAGE_TEST') == '1' else 120_677
         for make_fixture, nature in ((net_fixture, '1102'), (sales_fixture, '5102')):
             with self.subTest(mode=make_fixture.__name__):
                 job, lines, _ = make_fixture()
@@ -88,12 +101,20 @@ class PurchaseReportTests(unittest.TestCase):
                            summary={'lines': count, 'unique': 0, 'invalid': count, 'duplicates': 0},
                            purchaseInput={'totalCents': total, 'cnpjCents': 0, 'components': components})
 
-                def stream():
-                    for index in range(count - 1):
-                        yield dict(row, index=index)
-                    yield dict(row, index=count - 1, grossCents=101, totalCents=101)
+                job.update(lineFormat=PACKED_LINE_FORMAT, packedChunks=(count + MAX_PACKED_ROWS - 1) // MAX_PACKED_ROWS)
+                row = compact_row(row)
+                row.update(serviceDate='2026-01-31', kind='CLIENTE' if job['mode'] == 'SALES_V1' else 'FORNECEDOR')
 
-                meta = reconcile_purchase_snapshot(job, stream(), [], WORKSPACE)
+                def batches():
+                    full = packed_chunk(job, 0, [row] * MAX_PACKED_ROWS)
+                    for offset in range(0, count, MAX_PACKED_ROWS):
+                        if offset + MAX_PACKED_ROWS < count:
+                            yield dict(full, index=offset, _id=f"{job['_id']}:{offset}")
+                        else:
+                            last = dict(row, grossCents=101, totalCents=101)
+                            yield packed_chunk(job, offset, [row] * (count - offset - 1) + [last])
+
+                meta = reconcile_purchase_snapshot(job, _unpack_purchase_lines(batches(), job, WORKSPACE), [], WORKSPACE)
                 self.assertEqual((meta['lineCount'], meta['totalCents'], meta['uniqueDocuments']), (count, total, 1))
                 if job['mode'] == 'PURCHASES_V1':
                     selected = meta['purchaseSelection']['totals']
@@ -102,11 +123,61 @@ class PurchaseReportTests(unittest.TestCase):
                     self.assertEqual((meta['cpfLineCount'], meta['cpfCents']), (count, total))
                 self.assertTrue(render_purchase_pdf(meta).startswith(b'%PDF'))
 
-    def test_financial_limit_rejects_500001_rows_before_reading_the_payload(self):
-        self.assertEqual(MAX_REPORT_LINES, 500_000)
+    def test_packed_batches_preserve_lookup_groups_and_missing_documents(self):
+        for make_fixture, nature in ((net_fixture, '1102'), (sales_fixture, '5102')):
+            job, rows, items = make_fixture()
+            for row in rows:
+                row.update(natureCode=nature)
+            for doc in ['12345678901', '', '']:
+                rows.append(dict(rows[-1], document=doc, documentKind='CPF' if doc else 'AUSENTE', index=len(rows)))
+            job.update(expectedRows=len(rows), uploaded=len(rows))
+            job['summary'].update(lines=len(rows), invalid=4)
+            job['purchaseInput'].update(totalCents=sum(row['totalCents'] for row in rows),
+                                        components={field: sum(row[field] for row in rows)
+                                                    for field in (*COMPONENT_FIELDS, 'totalCents')})
+            old = reconcile_purchase_snapshot(job, iter(rows), items, WORKSPACE)
+            job.update(lineFormat=PACKED_LINE_FORMAT, packedChunks=2)
+            chunks = [packed_chunk(job, index, [compact_row(row) for row in rows[index:index+4]]) for index in (0, 4)]
+            current = reconcile_purchase_snapshot(job, _unpack_purchase_lines(iter(chunks), job, WORKSPACE), items, WORKSPACE)
+            for report in (old, current):
+                report.pop('generatedAt')
+                self.assertEqual(report['uniqueDocuments'], 6)
+                if job['mode'] == 'PURCHASES_V1':
+                    self.assertEqual(report['purchaseSelection']['totals']['nonCnpjDocumentCount'], 3)
+            self.assertEqual(current, old)
+
+    def test_packed_batches_reject_tampering_and_mixed_snapshot_formats(self):
+        job, rows, _ = sales_fixture()
+        job.update(lineFormat=PACKED_LINE_FORMAT, packedChunks=2)
+        first = packed_chunk(job, 0, [compact_row(row) for row in rows[:2]])
+        last = packed_chunk(job, 2, [compact_row(row) for row in rows[2:]])
+        for chunks in ([first], [last, first], [first, first], [first, last, last], [rows[0], last]):
+            with self.assertRaises(ReportError):
+                list(_unpack_purchase_lines(chunks, job, WORKSPACE))
+        for key, value in [('lineFormat', 'other'), ('packedChunks', 1), ('packedChunks', None),
+                           ('packedChunks', 3), ('workspaceId', 'foreign'), ('expectedRows', 4)]:
+            with self.subTest(job_key=key), self.assertRaises(ReportError):
+                list(_unpack_purchase_lines([first, last], {**job, key: value}, WORKSPACE))
+        for change in ({'workspaceId': 'foreign'}, {'jobId': JOB}, {'_id': 'bad'}, {'index': 3},
+                       {'hash': '0' * 64}, {'lineFormat': None}, {'count': 1}, {'count': MAX_PACKED_ROWS + 1},
+                       {'payload': last['payload'] + b'extra'}, {'payload': last['payload'][:-1]},
+                       {'payload': b'not a compressed stream'}, {'payload': 'invalid'},
+                       packed_chunk(job, 2, rows[2:])):
+            with self.subTest(chunk_key=next(iter(change))), self.assertRaises(ReportError) as caught:
+                list(_unpack_purchase_lines([first, {**last, **change}], job, WORKSPACE))
+            self.assertEqual(caught.exception.code, 'RESULT_COUNT')
+        # A correct checksum cannot authorize a batch larger than the decoder limit.
+        large = b'[{}, {}, {}]' + b' ' * MAX_PACKED_BYTES
+        for raw in (b'{}', b'[1,2,3]', b'[{}, {}, {]', b'[{}, {}, {}]\xff', large):
+            modified = dict(last, payload=zlib.compress(raw), hash=hashlib.sha256(raw).hexdigest())
+            with self.assertRaises(ReportError):
+                list(_unpack_purchase_lines([first, modified], job, WORKSPACE))
+
+    def test_financial_limit_rejects_1000001_rows_before_reading_the_payload(self):
+        self.assertEqual(MAX_REPORT_LINES, 1_000_000)
         for make_fixture in (net_fixture, sales_fixture):
             job, _, _ = make_fixture()
-            job.update(expectedRows=500_001, uploaded=500_001)
+            job.update(expectedRows=1_000_001, uploaded=1_000_001)
             with self.subTest(mode=job['mode']), self.assertRaises(ReportError) as failure:
                 reconcile_purchase_snapshot(job, None, [], WORKSPACE)
             self.assertEqual((failure.exception.status, failure.exception.code), (409, 'RESULT_COUNT'))
@@ -456,6 +527,25 @@ class PurchaseMongoTests(unittest.TestCase):
                 purchase_metadata(self.db, job, WORKSPACE)
         finally:
             self.db.cnpjStates.update_one({'_id': 'synthetic-state-0'}, {'$set': {'workspaceId': WORKSPACE}})
+
+    def test_packed_batches_read_in_offset_order_and_never_mix_with_legacy_lines(self):
+        from reporting.purchases import purchase_metadata
+        job, rows, items = sales_fixture()
+        job.update(_id=str(uuid.uuid4()), lineFormat=PACKED_LINE_FORMAT, packedChunks=2)
+        self.db.lookupJobs.insert_one(job)
+        for item in items:
+            item.pop('_id')
+            item.pop('sourceState', None)
+            item.update(jobId=job['_id'])
+        self.db.lookupItems.insert_many(items)
+        chunks = [packed_chunk(job, index, [compact_row(row) for row in rows[index:index+3]]) for index in (3, 0)]
+        self.db.purchaseLines.insert_many(chunks)
+        metadata = purchase_metadata(self.db, job, WORKSPACE)
+        self.assertEqual((metadata['lineCount'], metadata['uniqueSuppliers'], metadata['totalCents']), (5, 3, 100000))
+        self.assertTrue(render_purchase_pdf(metadata).startswith(b'%PDF'))
+        self.db.purchaseLines.insert_one(dict(rows[1], _id=f"{job['_id']}:1", jobId=job['_id']))
+        with self.assertRaises(ReportError):
+            purchase_metadata(self.db, job, WORKSPACE)
 
     def test_difal_database_projection_reconciles_and_rejects_tampering(self):
         from difal_report_test import difal_fixture

@@ -1,12 +1,12 @@
 import {automaticFiscalRequest} from './fiscal-retry.js';
-import {assertFiscalReportSize,FISCAL_MAX_ROWS} from './domain.js?fiscal=150m500k-r3';
-import {analysisRequest} from './analyses-api.js';
+import {assertFiscalReportSize,FISCAL_MAX_ROWS} from './domain.js?fiscal=0.77.18-1m';
+import {analysisRequest} from './analyses-api.js?fiscal=0.77.18-1m';
 import {finalizeFinancialDocument,isReadyToFinalize} from './purchase-finalization.js';
 import {DIFAL_VERSION,normalizeUf} from './difal.js';
 import {ANTICIPATION_VERSION} from './icms-anticipation.js';
 import {OPERATION_CATALOG_VERSION} from './operation-catalog.js';
-import {assertAnalysisPurchaseCompetences} from './purchase-model.js';
-import {estimatePayloadBytes} from './import-payload-size.js';
+import {assertAnalysisPurchaseCompetences} from './purchase-model.js?fiscal=0.77.18-1m';
+import {estimatePayloadBytes,nextFiscalOffset} from './import-payload-size.js?fiscal=0.77.18-1m';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const types=['PURCHASES','SALES'];
@@ -27,7 +27,7 @@ function checkReview(review){
     const error=new Error(review.errors.length?`O arquivo tem ${number(review.errors.length)} pendência(s). Nenhuma linha foi enviada.\n${details}${review.errors.length>20?'\nExibindo as primeiras 20 pendências.':''}`:'O relatório não contém linhas de dados. Nenhuma linha foi enviada.');
     error.validationErrors=review.errors;error.review=review;throw error;
   }
-  if(review.rows.length>FISCAL_MAX_ROWS)throw new Error('Arquivo acima do limite de 500.000 linhas. Divida o relatório.');
+  if(review.rows.length>FISCAL_MAX_ROWS)throw new Error(`Arquivo acima do limite de ${number(FISCAL_MAX_ROWS)} linhas. Divida o relatório.`);
 }
 function ownedJob(job,{type,generationId,clientId,importId}){
   if(!job||!UUID.test(job._id||'')||(importId&&job._id!==importId)||job.clientId!==clientId||job.generationId!==generationId||job.mode!==type+'_V1'){
@@ -51,13 +51,14 @@ export async function readFiscalDocument(file,{type,companyCode,issuerUf,resume=
   onProgress('Lendo e conferindo o arquivo… Relatórios grandes podem levar mais tempo para leitura e processamento.');
   const buffer=await file.arrayBuffer();checkSignal(signal);
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('/purchase-import-worker.js?fiscal=150m500k-r3');
+    const worker=new Worker('/purchase-import-worker.js?fiscal=0.77.18-1m');
     const finish=(error,review)=>{worker.terminate();signal?.removeEventListener('abort',cancel);error?reject(error):resolve(review);};
     const cancel=()=>finish(aborted());
     signal?.addEventListener('abort',cancel,{once:true});
     worker.onerror=()=>finish(new Error('Não foi possível iniciar a leitura. Selecione o arquivo novamente.'));
     const received=[];
     worker.onmessage=({data})=>{
+      if(data.type==='progress'){onProgress(`${number(data.count)} linhas conferidas…`);return;}
       if(data.type==='rowBatch'){
         if(data.offset!==received.length||received.length+data.batch.length>FISCAL_MAX_ROWS){
           finish(new Error('Lote de linhas inválido. Selecione novamente o relatório.'));return;
@@ -136,7 +137,7 @@ export async function uploadFiscalDocument({file,review,type,generationId,client
       // A retry kept in memory repeats only its last unconfirmed chunk.
       while(pending.offset<pending.rows.length){
         checkSignal(signal);
-        const next=Math.min(pending.rows.length,pending.offset+250);
+        const next=nextFiscalOffset(pending.rows,pending.offset,job);
         const saved=await request(path+'/rows','POST',{offset:pending.offset,rows:pending.rows.slice(pending.offset,next)});
         if(!Number.isInteger(saved.uploaded)||saved.uploaded<next)throw new Error('O envio não avançou. Retome para continuar o mesmo documento.');
         pending.offset=next;onPending(pending);onProgress(`${number(next)} de ${number(pending.rows.length)} linhas salvas…`);

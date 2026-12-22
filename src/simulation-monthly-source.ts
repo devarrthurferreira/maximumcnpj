@@ -1,5 +1,6 @@
 import {reviewPurchases,type PurchaseReview} from './issuance-purchases.ts';
 import {scope} from './store.ts';
+import {PACKED_FORMAT,readPackedRows} from './packed-lines.ts';
 import {jobCollection} from './mongo-storage.ts';
 import {need} from './security.ts';
 import {exactCents, exactSignedCents, financialReportingStatus, SALES_MODE, PURCHASE_MODE, reportPeriod} from './purchase-domain.ts';
@@ -57,7 +58,7 @@ type ReconciledRows = {rows: any[]; statuses: Map<string,unknown>};
 export type MonthlySourceOptions={periodPolicy?:typeof JAN_SEP_POLICY;legacyAssetSales?:boolean;legacyRentalSales?:boolean;reviewPurchases?:boolean;outgoingDifalEligible?:boolean};
 /** Pure selection over frozen row values: descriptions and the old operation flag never override column D. */
 export function selectOperationMonths(purchases: ReconciledRows, sales: ReconciledRows, issuerUf?: string, purchaseIssuerUf=issuerUf, options:MonthlySourceOptions={}): OperationMonthlyReport[] | null {
-  if([...purchases.rows,...sales.rows].some(row=>!row.serviceDate))return null;
+  if(purchases.rows.some(row=>!row.serviceDate)||sales.rows.some(row=>!row.serviceDate))return null;
   const pp=reportPeriod(purchases.rows.map(row=>row.serviceDate)),sp=reportPeriod(sales.rows.map(row=>row.serviceDate));
   need(options.periodPolicy===JAN_SEP_POLICY||sameReportCompetences(pp,sp),`Compras e vendas cobrem competências diferentes pela coluna H (${pp.startMonth} a ${pp.endMonth} vs. ${sp.startMonth} a ${sp.endMonth}). Use arquivos com o mesmo mês/ano inicial e final.`,409,'SIMULATOR_PERIOD');
   const [year,month]=pp.startMonth.split('-').map(Number);
@@ -98,7 +99,12 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
       const key=`${side}:${natureCode}:${operation}`,natures=auditNatures.get(target.sourceMonth)!;
       const entry=natures.get(key)||{side,natureCode,operation,lines:0,sourceCents:0,sourceBalanceCents:0,salesCents:0,purchasesCents:0,salesReturnsCents:0,excludedCents:0};
       entry.lines++;entry.sourceCents=exactCents(entry.sourceCents+total);entry.sourceBalanceCents=exactSignedCents(entry.sourceBalanceCents+balance);natures.set(key,entry);
-      const group=financialReportingStatus({...row,status},mode),salesGroup=financialReportingStatus({...row,status},SALES_MODE);
+      // Keep only the month-level inputs. The immutable evidence and tax objects
+      // already live in the source snapshot, and do not need a second copy.
+      const monthlyRow={valid:row.valid,documentKind:row.documentKind,status,document:row.document,
+        serviceDate:row.serviceDate,natureCode:row.natureCode,rawNatureCode:row.rawNatureCode,
+        totalCents:row.totalCents,recipientUf:row.recipientUf,description:row.description,documentSpecies:row.documentSpecies};
+      const group=financialReportingStatus(monthlyRow,mode),salesGroup=financialReportingStatus(monthlyRow,SALES_MODE);
       const salesField=salesGroup==='CPF'?'salesCpfCents':salesGroup==='OPTANTE'?'salesOptantCents':'salesNonOptantCents';
       if(mode===SALES_MODE){
         target.salesLines++;
@@ -125,7 +131,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
           audit.excludedSalesCents=exactCents(audit.excludedSalesCents+total);entry.excludedCents=exactCents(entry.excludedCents+total);
           if(operation==='NAO_CLASSIFICADA')audit.unknownSalesLines++;
         }
-        const list=salesByMonth.get(target.sourceMonth)||[];list.push({...row,status});salesByMonth.set(target.sourceMonth,list);
+        const list=salesByMonth.get(target.sourceMonth)||[];list.push(monthlyRow);salesByMonth.set(target.sourceMonth,list);
       }else{
         target.purchaseLines++;
         audit.reportPurchasesCents=exactCents(audit.reportPurchasesCents+total);
@@ -141,7 +147,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
           audit.excludedPurchaseCents=exactCents(audit.excludedPurchaseCents+total);entry.excludedCents=exactCents(entry.excludedCents+total);
           if(operation==='NAO_CLASSIFICADA')audit.unknownPurchaseLines++;
         }
-        const list=purchasesByMonth.get(target.sourceMonth)||[];list.push({...row,status,creditGroup:group});purchasesByMonth.set(target.sourceMonth,list);
+        const list=purchasesByMonth.get(target.sourceMonth)||[];list.push({...monthlyRow,creditGroup:group});purchasesByMonth.set(target.sourceMonth,list);
       }
     }
   }
@@ -149,7 +155,7 @@ export function selectOperationMonths(purchases: ReconciledRows, sales: Reconcil
     if(options.periodPolicy===JAN_SEP_POLICY)month.commercialComposition=summarizeCommercialMonth(month.sourceMonth,
       purchasesByMonth.get(month.sourceMonth)||[],salesByMonth.get(month.sourceMonth)||[],options.legacyAssetSales,options.legacyRentalSales);
     month.operationAudit.natures=[...auditNatures.get(month.sourceMonth)!.values()].sort((a,b)=>natureKey(a).localeCompare(natureKey(b)));
-    month.difal=summarizeDifal((salesByMonth.get(month.sourceMonth)||[]).map(row=>({...row,operation:undefined})),issuerUf,difalVersion);
+    month.difal=summarizeDifal(salesByMonth.get(month.sourceMonth)||[],issuerUf,difalVersion);
     month.anticipation=summarizeAnticipation(purchasesByMonth.get(month.sourceMonth)||[],purchaseIssuerUf);
     month.icmsOperations=summarizeIcmsOperations({sourceMonth:month.sourceMonth,purchases:purchasesByMonth.get(month.sourceMonth)||[],
       sales:salesByMonth.get(month.sourceMonth)||[],issuerUf,purchaseIssuerUf,legacyAssetSales:options.legacyAssetSales});
@@ -167,7 +173,7 @@ export async function monthlyReportSource(purchases: any, sales: any, _currentSa
   reconciled?:readonly [ReconciledRows,ReconciledRows]): Promise<OperationMonthlyReport[] | null> {
   const read = async (summary: any): Promise<ReconciledRows> => {
     const [rows, items] = await Promise.all([
-      (await jobCollection('purchaseLines',summary.job)).find(scope({jobId:summary.job._id})).sort({index:1}).maxTimeMS(20000).toArray(),
+      summary.job.lineFormat===PACKED_FORMAT?readPackedRows(summary.job):(await jobCollection('purchaseLines',summary.job)).find(scope({jobId:summary.job._id})).sort({index:1}).maxTimeMS(20000).toArray(),
       (await jobCollection('lookupItems',summary.job)).find(scope({jobId:summary.job._id})).project({cnpj:1,status:1}).maxTimeMS(20000).toArray()
     ]);
     return {rows,statuses:new Map(items.map(item=>[item.cnpj,item.status]))};

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { collection, scope, audit } from './store.ts';
 import type { Doc } from './store.ts';
+import {PACKED_FORMAT,PACKED_THRESHOLD,PACKED_PART_ROWS,encodeBlock,decodeBlock,packedBlocks} from './packed-lines.ts';
 import { insertStoredJob, jobCollection } from './mongo-storage.ts';
 import { need, text, integer, digest } from './security.ts';
 import { VERSION, MAX_ROWS, FISCAL_MAX_ROWS } from './domain.ts';
@@ -27,7 +28,7 @@ export function validateExpectedPayloadBytes(value:unknown):number|undefined {
   return value;
 }
 /** The source is reserved before copying, so retries cannot adopt an ordinary upload. */
-async function createLookupRecord(actor:LookupActor,input:any,mode:string,repeatedFrom?:string, sourceDifalPolicy?:DifalPolicy){
+async function createLookupRecord(actor:LookupActor,input:any,mode:string,repeatedFrom?:string, sourceDifalPolicy?:DifalPolicy,packedSource?:Doc){
   need([LOOKUP_MODE,PURCHASE_MODE,SALES_MODE].includes(mode),'Tipo de consulta inválido.');
   write(actor);await ensureLookupIndexes();
   const id=text(input.importId);need(/^[a-f0-9-]{36}$/.test(id),'Identificador inválido.');
@@ -43,7 +44,9 @@ async function createLookupRecord(actor:LookupActor,input:any,mode:string,repeat
   };
   if(old)return sameInput(old);
   const expectedUniqueCnpjs=isFinancialMode(mode)?input.expectedUniqueCnpjs:undefined;
-  let job:Doc={_id:id,...scope(),mode,...(repeatedFrom?{repeatedFrom}:{}),...(repeatedFrom && sourceDifalPolicy !== undefined ? {difalPolicy:parseDifalPolicy(sourceDifalPolicy),difalPolicyOrigin:'RECHECK_SOURCE'} : {}),...(isFinancialMode(mode)?{calculationVersion:PURCHASE_CALCULATION_VERSION,operationVersion:OPERATION_CATALOG_VERSION,issuerUf}:{}),...(mode===SALES_MODE?{difalVersion:DIFAL_VERSION}:mode===PURCHASE_MODE?{anticipationVersion:ANTICIPATION_VERSION}:{}),clientId:c._id,clientCode:c.code||null,clientName:c.name,fileName,expectedRows:expected,...(expectedPayloadBytes===undefined?{}:{expectedPayloadBytes}),
+  const packed=isFinancialMode(mode)&&(repeatedFrom?packedSource?.lineFormat===PACKED_FORMAT:
+    expected>=PACKED_THRESHOLD&&expectedUniqueCnpjs!==undefined&&expectedPayloadBytes!==undefined);
+  let job:Doc={_id:id,...(packed?{lineFormat:PACKED_FORMAT,packedChunks:packedSource?.packedChunks??0,packedBytes:packedSource?.packedBytes??0}:{}),...scope(),mode,...(repeatedFrom?{repeatedFrom}:{}),...(repeatedFrom && sourceDifalPolicy !== undefined ? {difalPolicy:parseDifalPolicy(sourceDifalPolicy),difalPolicyOrigin:'RECHECK_SOURCE'} : {}),...(isFinancialMode(mode)?{calculationVersion:PURCHASE_CALCULATION_VERSION,operationVersion:OPERATION_CATALOG_VERSION,issuerUf}:{}),...(mode===SALES_MODE?{difalVersion:DIFAL_VERSION}:mode===PURCHASE_MODE?{anticipationVersion:ANTICIPATION_VERSION}:{}),clientId:c._id,clientCode:c.code||null,clientName:c.name,fileName,expectedRows:expected,...(expectedPayloadBytes===undefined?{}:{expectedPayloadBytes}),
     ...(expectedUniqueCnpjs===undefined?{}:{expectedUniqueCnpjs}),uploaded:0,status:'UPLOADING',createdAt:new Date(),createdBy:actor._id,version:VERSION,source:SOURCE_NAME,received:0};
   try{job=await insertStoredJob(job);}catch(error:any){
     if(error.code!==11000)throw error;
@@ -59,9 +62,17 @@ export async function uploadLookup(actor:LookupActor,id:string,input:any){
   write(actor);return withJob(id,async j=>{
     need(!j.repeatedFrom,'Uma reconsulta recebe somente as linhas do relatório de origem.',409,'RECHECK_SOURCE');
     need(j.status==='UPLOADING','Este lote não aceita novas linhas.',409);
-    need(Array.isArray(input.rows)&&input.rows.length>0&&input.rows.length<=250,'Envie até 250 linhas por parte.');
+    const packed=j.lineFormat===PACKED_FORMAT,limit=packed?PACKED_PART_ROWS:250;
+    need(Array.isArray(input.rows)&&input.rows.length>0&&input.rows.length<=limit,'Envie até '+limit+' linhas por parte.');
     const offset=integer(input.offset,0,j.expectedRows-1);need(offset+input.rows.length<=j.expectedRows,'Linhas excedem o tamanho do lote.');
-    const lines=input.rows.map((row:any)=>isFinancialMode(j.mode)?compactPurchaseLine(row,calculationVersion(j),j.mode,{issuerUf:j.issuerUf,difalVersion:j.difalVersion,operationVersion:j.operationVersion,anticipationVersion:j.anticipationVersion}):compactLine(row)),hash=digest(JSON.stringify(lines)),chunks=await collection('chunks'),key=`lookup:${id}:${offset}`;
+    const lines=input.rows.map((row:any)=>{
+      if(!isFinancialMode(j.mode))return compactLine(row);
+      const line=compactPurchaseLine(row,calculationVersion(j),j.mode,{issuerUf:j.issuerUf,difalVersion:j.difalVersion,operationVersion:j.operationVersion,anticipationVersion:j.anticipationVersion});
+      if(!packed)return line;
+      const {uf,reason,documentHint,...financial}=line;
+      return financial;
+    });
+    const json=JSON.stringify(lines),hash=digest(json),chunks=await collection('chunks'),key=`lookup:${id}:${offset}`;
     const old=await chunks.findOne(scope({_id:key}));if(old){need(old.hash===hash,'Parte já enviada com outros dados.',409);if(old.complete)return {uploaded:j.uploaded};}
     need(offset===j.uploaded || (old && offset+lines.length===j.uploaded),'Retome a próxima parte esperada.',409,'UPLOAD_OFFSET');
     const advances=offset===j.uploaded,uploadedPayloadBytes=j.uploadedPayloadBytes??0;
@@ -72,11 +83,19 @@ export async function uploadLookup(actor:LookupActor,id:string,input:any){
     need(Number.isSafeInteger(nextBytes),'O tamanho deste relatório excede o limite de armazenamento.',503,'STORAGE_RESERVATION_EXCEEDED');
     if(j.expectedPayloadBytes!==undefined)need(nextBytes<=j.expectedPayloadBytes,
       'O tamanho enviado ultrapassa o espaço reservado para este relatório. Revise o tamanho informado e inicie uma nova importação. O progresso anterior foi preservado.',503,'STORAGE_RESERVATION_EXCEEDED');
+    const block=packed?encodeBlock(j,offset,lines.length,json,hash):undefined;
+    const packedBytes=block?j.packedBytes+(advances?block.payload.length()+2048:0):0;
+    if(block)need(Number.isSafeInteger(packedBytes)&&packedBytes+j.expectedUniqueCnpjs*4096<=j.storageReservedBytes,
+      'O tamanho compactado excedeu a reserva do relatório. As partes confirmadas foram preservadas.',503,'STORAGE_RESERVATION_EXCEEDED');
     await chunks.updateOne(scope({_id:key}),{$setOnInsert:{...scope(),hash,complete:false,createdAt:new Date()}},{upsert:true});
-    await (await jobCollection('lookupStage',j)).bulkWrite(lines.map((line:any,i:number)=>({updateOne:{filter:scope({_id:`${id}:${offset+i}`}),update:{$setOnInsert:{...line,...scope(),jobId:id,index:offset+i,expiresAt:new Date(Date.now()+7*86400000)}},upsert:true}})),{ordered:false});
+    if(block){
+      const target=await jobCollection('purchaseLines',j);
+      const filter=scope({_id:block._id,jobId:id,index:offset,hash,count:lines.length,lineFormat:PACKED_FORMAT});
+      await target.updateOne(filter,{$setOnInsert:block},{upsert:true});
+    }else await (await jobCollection('lookupStage',j)).bulkWrite(lines.map((line:any,i:number)=>({updateOne:{filter:scope({_id:`${id}:${offset+i}`}),update:{$setOnInsert:{...line,...scope(),jobId:id,index:offset+i,expiresAt:new Date(Date.now()+7*86400000)}},upsert:true}})),{ordered:false});
     const jobs=await collection('lookupJobs'),now=new Date();
     const committed=await jobs.updateOne(scope({_id:id,status:'UPLOADING',uploaded:j.uploaded,leaseOwner:j.leaseOwner,leaseUntil:{$gt:now}}),
-      {$set:{leaseUntil:new Date(now.getTime()+120000),...(advances?{uploaded:offset+lines.length,uploadedPayloadBytes:nextBytes}:{})}});
+      {$set:{leaseUntil:new Date(now.getTime()+120000),...(advances?{uploaded:offset+lines.length,uploadedPayloadBytes:nextBytes,...(packed?{packedBytes,packedChunks:j.packedChunks+1}:{})}:{})}});
     need(committed.matchedCount===1,'Este envio foi atualizado por outra requisição. Retome o mesmo relatório para conferir o progresso salvo.',409,'JOB_BUSY');
     need(await jobs.findOne(scope({_id:id,status:'UPLOADING',uploaded:offset+lines.length,leaseOwner:j.leaseOwner,leaseUntil:{$gt:new Date()}}),{projection:{_id:1}}),
       'A posse deste envio expirou antes de confirmar a parte. Retome o mesmo relatório.',409,'JOB_BUSY');
@@ -98,12 +117,16 @@ export async function finalizeLookup(actor:LookupActor,id:string){
     const summary={lines:count,unique:unique.length,invalid,duplicates:count-invalid-unique.length};
     await (await collection('lookupJobs')).updateOne(scope({_id:id}),{$set:{summary,diagnostics:errors,status:unique.length?'PROCESSING':'INVALID',received:0,startedAt:new Date()}});
     await stage.deleteMany(scope({jobId:id}));await audit(actor._id,'lookup.validated',id);return getJob(id);
-  });
+  },310_000);
 }
 export async function processLookup(actor:LookupActor,id:string,transport:typeof fetch=fetch){
   return processLookupBatch(actor,id,transport);
 }
-export async function cancelLookup(actor:LookupActor,id:string){write(actor);return withJob(id,async j=>{need(j.status!=='COMPLETED','Consulta concluída fica preservada.',409);await (await collection('lookupJobs')).updateOne(scope({_id:id}),{$set:{status:'CANCELLED',updatedAt:new Date()}});await (await jobCollection('lookupStage',j)).deleteMany(scope({jobId:id}));await audit(actor._id,'lookup.cancel',id);return getJob(id);});}
+export async function cancelLookup(actor:LookupActor,id:string){write(actor);return withJob(id,async j=>{need(j.status!=='COMPLETED','Consulta concluída fica preservada.',409);await (await collection('lookupJobs')).updateOne(scope({_id:id}),{$set:{status:'CANCELLED',updatedAt:new Date()}});await (await jobCollection('lookupStage',j)).deleteMany(scope({jobId:id}));
+  if(j.lineFormat===PACKED_FORMAT){
+    for(const name of ['purchaseLines','lookupItems'])await (await jobCollection(name,j)).deleteMany(scope({jobId:id}));
+  }
+  await audit(actor._id,'lookup.cancel',id);return getJob(id);});}
 export async function repeatLookup(actor:LookupActor,id:string){
   write(actor);const old=await getJob(id);
   need(!isFinancialMode(old.mode),'Para novo relatório financeiro, importe novamente as linhas e os valores.',409,'PURCHASE_REIMPORT');
@@ -129,7 +152,19 @@ async function renewRecheckLeases(source:Doc,target:Doc) {
 }
 /** Copy between fixed destinations in bounded, idempotent batches; never run a cross-database $merge. */
 async function copyRecheckData(source:Doc,target:Doc,financial:boolean,expectedItems:number) {
-  if(financial){
+  if(financial&&source.lineFormat===PACKED_FORMAT){
+    need(target.lineFormat===PACKED_FORMAT,'Formato de reconsulta inválido.',409,'RECHECK_SOURCE');
+    const to=await jobCollection('purchaseLines',target);
+    let count=0;
+    for await(const {block} of packedBlocks(source)){
+      if(count++%20===0)await renewRecheckLeases(source,target);
+      const copy={...block,_id:target._id+':'+block.index,jobId:target._id};
+      const persisted=await to.findOneAndUpdate(scope({_id:copy._id}),{$setOnInsert:copy},{upsert:true,returnDocument:'after'});
+      need(persisted&&persisted.hash===block.hash,'Bloco divergente na reconsulta.',409,'RESULT_COUNT');
+      decodeBlock(target,persisted,block.index);
+    }
+    need(count===await to.countDocuments(scope({jobId:target._id})),'Cópia financeira incompleta.',409,'RESULT_COUNT');
+  }else if(financial){
     const from=await jobCollection('purchaseLines',source),to=await jobCollection('purchaseLines',target);
     let offset=0;
     while(offset<source.expectedRows){
@@ -181,13 +216,13 @@ export async function recheckLookup(actor: LookupActor, id: string, input: any =
     const expectedPayloadBytes=await recheckPayloadBytes(old,financial);
     const fresh = await createLookupRecord(actor, {importId, clientId: old.clientId,
       fileName: 'Reconsulta · ' + old.fileName.slice(0,170), expectedRows: financial ? old.expectedRows : count,
-      issuerUf: old.issuerUf,expectedPayloadBytes,expectedUniqueCnpjs:count}, old.mode, id, sourceSummary?.difalPolicy);
+      issuerUf: old.issuerUf,expectedPayloadBytes,expectedUniqueCnpjs:count}, old.mode, id, sourceSummary?.difalPolicy,old);
     // A lost HTTP response must return the same job, including one already processed.
     if (['PROCESSING', 'COMPLETED'].includes(fresh.status)) return fresh;
     return withJob(fresh._id, async locked => {
       need(locked.status === 'UPLOADING', 'Esta reconsulta foi cancelada ou alterada. Inicie outra reconsulta.', 409, 'RECHECK_CANCELLED');
       await copyRecheckData(old,locked,financial,count);
-      const rows = financial ? await (await jobCollection('purchaseLines',locked)).countDocuments(scope({jobId: fresh._id})) : count;
+      const rows = locked.lineFormat===PACKED_FORMAT ? old.expectedRows : financial ? await (await jobCollection('purchaseLines',locked)).countDocuments(scope({jobId: fresh._id})) : count;
       const items = await (await jobCollection('lookupItems',locked)).countDocuments(scope({jobId: fresh._id}));
       need(rows === fresh.expectedRows && items === count, 'Revalidação incompleta. Tente novamente para retomar o mesmo lote.', 409, 'RESULT_COUNT');
       // A delayed copy must not publish over a cancellation or a replacement
@@ -207,6 +242,6 @@ export async function recheckLookup(actor: LookupActor, id: string, input: any =
       need(committed.matchedCount===1,'A reconsulta foi atualizada por outra requisição. Retome o mesmo documento.',409,'JOB_BUSY');
       await audit(actor._id, 'lookup.recheck', fresh._id);
       return getJob(fresh._id);
-    });
-  });
+    },310_000);
+  },310_000);
 }
